@@ -1,0 +1,12 @@
+# Local development database.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: auxzon_owner
+      POSTGRES_PASSWORD: dev-owner
+      POSTGRES_DB: auxzon_legal
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["pg:/var/lib/postgresql/data"]
+volumes:
+  pg:

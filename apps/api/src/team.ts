@@ -1,0 +1,94 @@
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch, Post, Query } from "@nestjs/common";
+import { z } from "zod";
+import { sha256, token } from "./crypto";
+import { audit, Db, Q, ROLES } from "./db";
+import { email, id, Me, parse, Roles, Session } from "./http";
+import { Mail } from "./mail";
+
+@Controller("team")
+export class TeamController {
+  constructor(private db: Db, private mail: Mail) {}
+
+  @Get()
+  list(@Me() me: Session) {
+    return this.db.as(me, async (q) => ({
+      people: await q("select id, name, email, role, active, totp_confirmed_at is not null as two_step from users order by active desc, name"),
+      invites: await q("select id, email, role, expires_at from email_tokens where used_at is null and expires_at > now() order by created_at desc"), // partners only, by database policy
+    }));
+  }
+
+  @Roles("partner") @Post("invites")
+  async invite(@Me() me: Session, @Body() body: unknown) {
+    const b = parse(z.object({ email, role: z.enum(ROLES) }), body), t = token();
+    const firm = await this.db.as(me, async (q) => {
+      if ((await q("select 1 from users where email = $1", [b.email])).length) throw new ConflictException("This person is already in your team.");
+      await q("delete from email_tokens where email = $1 and used_at is null", [b.email]); // a new invitation replaces the old one
+      await audit(q, me, "team.invited", { detail: b });
+      return (await q("select name from firms"))[0].name;
+    });
+    await this.db.identity((q) => q("insert into email_tokens (purpose, email, token_hash, firm_id, role, invited_by, expires_at) values ('invite',$1,$2,$3,$4,$5, now() + interval '7 days')", [b.email, sha256(t), me.firmId, b.role, me.userId]));
+    await this.mail.send(b.email, `Join ${firm} on Auxzon Legal`.replace(/[\r\n]/g, " "), `${me.name} has invited you to join ${firm}. Open this link within 7 days:\n\n${this.mail.link("/invite", t)}`);
+    return {};
+  }
+  @Roles("partner") @Delete("invites/:id")
+  cancel(@Me() me: Session, @Param("id") i: string) {
+    return this.db.as(me, async (q) => {
+      const [r] = await q("delete from email_tokens where id = $1 and used_at is null returning email", [id(i)]);
+      if (!r) throw new NotFoundException("Not found.");
+      await audit(q, me, "team.invite_cancelled", { detail: { email: r.email } });
+      return {};
+    });
+  }
+
+  @Roles("partner") @Patch(":id")
+  update(@Me() me: Session, @Param("id") u: string, @Body() body: unknown) {
+    const b = parse(z.object({ role: z.enum(ROLES).optional(), active: z.boolean().optional() }), body);
+    return this.db.as(me, async (q) => {
+      await q("select pg_advisory_xact_lock(hashtextextended('team:' || $1, 0))", [me.firmId]); // two partners cannot remove each other at once
+      const [p] = await q("select name, role, active from users where id = $1", [id(u)]);
+      if (!p) throw new NotFoundException("Not found.");
+      const next = { role: b.role ?? p.role, active: b.active ?? p.active };
+      if (p.role === "partner" && p.active && (next.role !== "partner" || !next.active) && Number((await q("select count(*) from users where role = 'partner' and active"))[0].count) < 2)
+        throw new BadRequestException("A firm needs at least one active partner.");
+      if (p.active && !next.active) {
+        const [{ n }] = await q("select restricted_only_with($1) as n", [u]) as [{ n: number }];
+        if (n) throw new BadRequestException(`${p.name} is the only person on ${n} restricted case${n > 1 ? "s" : ""}. They must add someone else first.`);
+      }
+      await q("update users set role = $2, active = $3 where id = $1", [u, next.role, next.active]);
+      await audit(q, me, "team.changed", { entityId: u, detail: { from: { role: p.role, active: p.active }, to: next } });
+      return {};
+    });
+  }
+
+  /** For someone who lost both their phone and their recovery codes. Signs them out and makes them set it up again. */
+  @Roles("partner") @Post(":id/reset-two-step") @HttpCode(200)
+  async resetTwoStep(@Me() me: Session, @Param("id") u: string) {
+    if (u === me.userId) throw new BadRequestException("Ask another partner to do this for you.");
+    const p = await this.db.as(me, async (q) => {
+      const [p] = await q("select email from users where id = $1", [id(u)]);
+      if (!p) throw new NotFoundException("Not found.");
+      await audit(q, me, "two_step.reset", { entityId: u });
+      return p;
+    });
+    await this.db.identity(async (q: Q) => {
+      await q("update users set totp_secret = null, totp_confirmed_at = null where id = $1 and firm_id = $2", [u, me.firmId]);
+      await q("delete from recovery_codes where user_id = $1", [u]);
+      await q("delete from sessions where user_id = $1", [u]);
+    });
+    this.mail.later(p.email, "Your two-step sign-in was reset", `${me.name} reset your two-step sign-in. You will set it up again when you next sign in. If you did not expect this, contact your firm.`);
+    return {};
+  }
+}
+
+@Controller("activity")
+export class ActivityController {
+  constructor(private db: Db) {}
+  @Roles("partner") @Get()
+  list(@Me() me: Session, @Query("before") before?: string) {
+    return this.db.as(me, (q) => q(`select a.id, a.at, a.action, a.detail, a.ip, u.name as person, m.title as matter
+      from audit_log a left join users u on u.id = a.user_id left join matters m on m.id = a.matter_id
+      where ($1::bigint is null or a.id < $1) order by a.id desc limit 100`, [before && /^\d{1,18}$/.test(before) ? before : null]));
+  }
+  @Roles("partner") @Get("check")
+  async check(@Me() me: Session) { return { brokenAt: (await this.db.as(me, (q) => q("select audit_broken_at() as at")))[0].at }; }
+}

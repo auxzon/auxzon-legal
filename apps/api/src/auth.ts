@@ -1,0 +1,210 @@
+import { hash, verify } from "@node-rs/argon2";
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Injectable, Post, Req, Res, UnauthorizedException } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
+import type { Request, Response } from "express";
+import { randomBytes } from "node:crypto";
+import { toDataURL } from "qrcode";
+import { z } from "zod";
+import { CONFIG, Config } from "./config";
+import { base32, matchTotp, open, seal, sha256, token } from "./crypto";
+import { audit, Db, Q } from "./db";
+import { BeforeTwoStep, email, Me, parse, Public, Session, setCookie } from "./http";
+import { Mail } from "./mail";
+
+const password = z.string().min(12, "use at least 12 characters").max(200);
+const person = z.string().trim().min(2).max(120);
+const ARGON = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
+const BAD_LOGIN = "Wrong email or password, or the account is locked for 15 minutes after too many tries.";
+const BAD_LINK = "This link has expired or was already used.";
+const normal = (code: string) => code.replace(/[\s-]/g, "").toLowerCase();
+
+@Injectable()
+export class Auth {
+  private key: Buffer;
+  // Checked when the email is unknown, so both cases take the same time.
+  private dummy = hash(token(), ARGON);
+  constructor(private db: Db, private mail: Mail, @Inject(CONFIG) private c: Config) { this.key = Buffer.from(c.MASTER_KEY, "base64"); }
+
+  private async startSession(q: Q, userId: string, req: Request, mfa: boolean) {
+    const t = token();
+    await q(`insert into sessions (token_hash, user_id, mfa_at, expires_at, ip, user_agent)
+      values ($1, $2, case when $3 then now() end, now() + case when $3 then interval '12 hours' else interval '10 minutes' end, $4, $5)`,
+      [sha256(t), userId, mfa, req.ip, (req.headers["user-agent"] ?? "").slice(0, 300)]);
+    return t;
+  }
+  private fail(q: Q, userId: string) {
+    return q(`update users set failed_count = case when failed_count >= 4 then 0 else failed_count + 1 end,
+      locked_until = case when failed_count >= 4 then now() + interval '15 minutes' else locked_until end where id = $1`, [userId]);
+  }
+
+  async login(mail: string, pw: string, req: Request) {
+    const [u] = await this.db.identity((q) => q("select id, firm_id, active, password_hash, totp_confirmed_at, coalesce(locked_until > now(), false) as locked from users where email = $1", [mail]));
+    const ok = await verify(u?.password_hash ?? (await this.dummy), pw);
+    const t = await this.db.identity(async (q) => {
+      if (u && ok && u.active && !u.locked) return this.startSession(q, u.id, req, false);
+      if (u && !u.locked) {
+        if (!ok) await this.fail(q, u.id);
+        await audit(q, { firmId: u.firm_id, userId: u.id, ip: req.ip ?? "" }, "login.failed");
+      }
+      return null;
+    });
+    if (!t) throw new UnauthorizedException(BAD_LOGIN);
+    return { token: t, enrolled: !!u.totp_confirmed_at };
+  }
+
+  /** A new secret for someone who has not finished setup. It counts only once a code confirms it. */
+  async enrol(s: Session) {
+    if (s.enrolled) throw new BadRequestException("Two-step sign-in is already set up.");
+    const secret = randomBytes(20);
+    await this.db.identity((q) => q("update users set totp_secret = $2 where id = $1 and totp_confirmed_at is null", [s.userId, seal(this.key, secret, `totp:${s.userId}`).toString("base64")]));
+    const label = encodeURIComponent(`Auxzon Legal:${s.email}`), code = base32(secret);
+    return { secret: code, qr: await toDataURL(`otpauth://totp/${label}?secret=${code}&issuer=Auxzon%20Legal`, { margin: 1, width: 220 }) };
+  }
+
+  async twoStep(s: Session, code: string, req: Request) {
+    // Failures must be saved, so the transaction returns a result and the error is raised afterwards.
+    const r = await this.db.identity(async (q) => {
+      const [u] = await q("select totp_secret, totp_confirmed_at, totp_last_step, coalesce(locked_until > now(), false) as locked from users where id = $1 for update", [s.userId]);
+      if (u.locked || !u.totp_secret) return null;
+      const step = matchTotp(open(this.key, Buffer.from(u.totp_secret, "base64"), `totp:${s.userId}`), normal(code));
+      let how = "";
+      if (step && step > Number(u.totp_last_step)) { // each code works once
+        await q("update users set totp_last_step = $2 where id = $1", [s.userId, step]); how = "app";
+      } else if (u.totp_confirmed_at) {
+        const used = await q("update recovery_codes set used_at = now() where user_id = $1 and code_hash = $2 and used_at is null returning 1", [s.userId, sha256(normal(code))]);
+        if (used.length) how = "recovery code";
+      }
+      if (!how) { await this.fail(q, s.userId); await audit(q, s, "login.code_failed"); return null; }
+      let recovery: string[] | undefined;
+      if (!u.totp_confirmed_at) {
+        recovery = Array.from({ length: 10 }, () => randomBytes(5).toString("hex").replace(/(.{5})/, "$1-"));
+        await q("delete from recovery_codes where user_id = $1", [s.userId]);
+        await q("insert into recovery_codes (user_id, code_hash) select $1, unnest($2::text[])", [s.userId, recovery.map((x) => sha256(normal(x)))]);
+        await q("update users set totp_confirmed_at = now() where id = $1", [s.userId]);
+        await audit(q, s, "two_step.set_up");
+      }
+      await q("update users set failed_count = 0, locked_until = null where id = $1", [s.userId]);
+      await q("delete from sessions where token_hash = $1", [s.tokenHash]); // a fresh token after the second step
+      const t = await this.startSession(q, s.userId, req, true);
+      await audit(q, s, "login", { detail: { with: how } });
+      return { token: t, recovery };
+    });
+    if (!r) throw new UnauthorizedException("That code did not work. Wait for a new one and try again.");
+    return r;
+  }
+
+  private async issue(q: Q, purpose: "signup" | "reset", mail: string) {
+    const t = token();
+    await q("insert into email_tokens (purpose, email, token_hash, expires_at) values ($1, $2, $3, now() + interval '1 hour')", [purpose, mail, sha256(t)]);
+    return t;
+  }
+  /** The answer is the same for known and unknown emails. Only the email itself differs. */
+  async askSignup(mail: string) {
+    await this.db.identity(async (q) => {
+      const known = (await q("select 1 from users where email = $1", [mail])).length > 0, t = await this.issue(q, "signup", mail);
+      if (known) this.mail.later(mail, "You already have an Auxzon Legal account", `Someone asked to open an account with this email. You already have one: ${this.c.WEB_ORIGIN}/login`);
+      else this.mail.later(mail, "Open your firm's Auxzon Legal account", `Open this link within one hour to set up your firm:\n\n${this.mail.link("/signup/complete", t)}\n\nIf you did not ask for this, ignore this email.`);
+    });
+  }
+  async askReset(mail: string) {
+    await this.db.identity(async (q) => {
+      const known = (await q("select 1 from users where email = $1 and active", [mail])).length > 0, t = await this.issue(q, "reset", mail);
+      if (known) this.mail.later(mail, "Reset your Auxzon Legal password", `Open this link within one hour to choose a new password:\n\n${this.mail.link("/reset", t)}\n\nIf you did not ask for this, ignore this email.`);
+    });
+  }
+  private async redeem(q: Q, purpose: string, t: string) {
+    const [r] = await q("update email_tokens set used_at = now() where token_hash = $1 and purpose = $2 and used_at is null and expires_at > now() returning *", [sha256(t), purpose]);
+    if (!r) throw new BadRequestException(BAD_LINK);
+    return r;
+  }
+  private async addUser(q: Q, firmId: string, mail: string, name: string, role: string, pwHash: string) {
+    const [u] = await q("insert into users (firm_id, email, name, role, password_hash) values ($1,$2,$3,$4,$5) on conflict (email) do nothing returning id", [firmId, mail, name, role, pwHash]);
+    if (!u) throw new BadRequestException("This email already has an account. Each email can belong to one firm.");
+    return u.id as string;
+  }
+  async completeSignup(b: { token: string; firm: string; name: string; password: string }, req: Request) {
+    const h = await hash(b.password, ARGON);
+    return this.db.identity(async (q) => {
+      const r = await this.redeem(q, "signup", b.token);
+      const [f] = await q("insert into firms (name) values ($1) returning id", [b.firm]);
+      const userId = await this.addUser(q, f.id, r.email, b.name, "partner", h);
+      await audit(q, { firmId: f.id, userId, ip: req.ip ?? "" }, "firm.created");
+      return this.startSession(q, userId, req, false);
+    });
+  }
+  async acceptInvite(b: { token: string; name: string; password: string }, req: Request) {
+    const h = await hash(b.password, ARGON);
+    return this.db.identity(async (q) => {
+      const r = await this.redeem(q, "invite", b.token);
+      const userId = await this.addUser(q, r.firm_id, r.email, b.name, r.role, h);
+      await audit(q, { firmId: r.firm_id, userId, ip: req.ip ?? "" }, "team.joined", { entityId: userId, detail: { role: r.role } });
+      return this.startSession(q, userId, req, false);
+    });
+  }
+  async reset(b: { token: string; password: string }, ip: string) {
+    const h = await hash(b.password, ARGON);
+    await this.db.identity(async (q) => {
+      const r = await this.redeem(q, "reset", b.token);
+      const [u] = await q("update users set password_hash = $2, failed_count = 0, locked_until = null where email = $1 and active returning id, firm_id", [r.email, h]);
+      if (!u) throw new BadRequestException(BAD_LINK);
+      await q("delete from sessions where user_id = $1", [u.id]);
+      await q("update email_tokens set used_at = now() where email = $1 and purpose = 'reset' and used_at is null", [r.email]);
+      await audit(q, { firmId: u.firm_id, userId: u.id, ip }, "password.reset");
+    });
+  }
+  async logout(s: Session, everywhere: boolean) {
+    await this.db.identity(async (q) => {
+      await q(everywhere ? "delete from sessions where user_id = $1" : "delete from sessions where token_hash = $1", [everywhere ? s.userId : s.tokenHash]);
+      if (s.mfa) await audit(q, s, everywhere ? "logout.everywhere" : "logout");
+    });
+  }
+}
+
+@Controller("auth")
+export class AuthController {
+  constructor(private auth: Auth, private db: Db, @Inject(CONFIG) private c: Config) {}
+
+  @Public() @Throttle({ default: { limit: 20, ttl: 60_000 } }) @Post("login") @HttpCode(200)
+  async login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const b = parse(z.object({ email, password: z.string().min(1).max(200) }), body);
+    const r = await this.auth.login(b.email, b.password, req);
+    setCookie(res, this.c, r.token);
+    return { enrolled: r.enrolled };
+  }
+  @BeforeTwoStep() @Post("two-step/setup") @HttpCode(200)
+  enrol(@Me() s: Session) { return this.auth.enrol(s); }
+
+  @BeforeTwoStep() @Throttle({ default: { limit: 20, ttl: 60_000 } }) @Post("two-step") @HttpCode(200)
+  async twoStep(@Me() s: Session, @Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const r = await this.auth.twoStep(s, parse(z.object({ code: z.string().min(6).max(20) }), body).code, req);
+    setCookie(res, this.c, r.token);
+    return { recoveryCodes: r.recovery ?? null };
+  }
+  @Public() @Throttle({ default: { limit: 5, ttl: 60_000 } }) @Post("signup") @HttpCode(202)
+  async signup(@Body() body: unknown) { await this.auth.askSignup(parse(z.object({ email }), body).email); return {}; }
+
+  @Public() @Throttle({ default: { limit: 5, ttl: 60_000 } }) @Post("forgot") @HttpCode(202)
+  async forgot(@Body() body: unknown) { await this.auth.askReset(parse(z.object({ email }), body).email); return {}; }
+
+  @Public() @Throttle({ default: { limit: 10, ttl: 60_000 } }) @Post("signup/complete") @HttpCode(200)
+  async complete(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    setCookie(res, this.c, await this.auth.completeSignup(parse(z.object({ token: z.string().max(100), firm: z.string().trim().min(2).max(200), name: person, password }), body), req));
+    return {};
+  }
+  @Public() @Throttle({ default: { limit: 10, ttl: 60_000 } }) @Post("invite/accept") @HttpCode(200)
+  async accept(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    setCookie(res, this.c, await this.auth.acceptInvite(parse(z.object({ token: z.string().max(100), name: person, password }), body), req));
+    return {};
+  }
+  @Public() @Throttle({ default: { limit: 10, ttl: 60_000 } }) @Post("reset") @HttpCode(200)
+  async reset(@Body() body: unknown, @Req() req: Request) { await this.auth.reset(parse(z.object({ token: z.string().max(100), password }), body), req.ip ?? ""); return {}; }
+
+  @BeforeTwoStep() @Post("logout") @HttpCode(200)
+  async logout(@Me() s: Session, @Body() body: any, @Res({ passthrough: true }) res: Response) { await this.auth.logout(s, body?.everywhere === true); setCookie(res, this.c, null); return {}; }
+
+  @BeforeTwoStep() @Get("me")
+  async me(@Me() s: Session) {
+    const firm = s.mfa ? (await this.db.as(s, (q) => q("select name from firms")))[0]?.name : null;
+    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled };
+  }
+}

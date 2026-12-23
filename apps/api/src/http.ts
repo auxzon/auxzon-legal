@@ -1,0 +1,80 @@
+import { ArgumentsHost, BadRequestException, CanActivate, Catch, createParamDecorator, ExceptionFilter, ExecutionContext, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, SetMetadata, UnauthorizedException } from "@nestjs/common";
+import { Reflector } from "@nestjs/core";
+import type { Request, Response } from "express";
+import { z } from "zod";
+import { CONFIG, Config } from "./config";
+import { sha256 } from "./crypto";
+import { Db, Role, Who } from "./db";
+
+export interface Session extends Who { tokenHash: string; mfa: boolean; enrolled: boolean; name: string; email: string }
+type Req = Request & { session?: Session };
+
+/** No sign-in needed. */
+export const Public = () => SetMetadata("open", "public");
+/** Signed in with a password, second step not done yet. */
+export const BeforeTwoStep = () => SetMetadata("open", "pending");
+export const Roles = (...roles: Role[]) => SetMetadata("roles", roles);
+export const Me = createParamDecorator((_: unknown, c: ExecutionContext) => c.switchToHttp().getRequest<Req>().session!);
+
+const COOKIE = "auxzon_session";
+export const cookieName = (c: Config) => (c.WEB_ORIGIN.startsWith("https://") ? `__Host-${COOKIE}` : COOKIE);
+export function setCookie(res: Response, c: Config, value: string | null) {
+  const o = { httpOnly: true, secure: c.WEB_ORIGIN.startsWith("https://"), sameSite: "lax" as const, path: "/" };
+  if (value) res.cookie(cookieName(c), value, o); else res.clearCookie(cookieName(c), o);
+}
+function readCookie(req: Request, name: string) {
+  for (const p of (req.headers.cookie ?? "").split(";")) { const i = p.indexOf("="); if (p.slice(0, i).trim() === name) return p.slice(i + 1).trim(); }
+}
+
+/** Runs before every request. A route is closed unless it says otherwise. */
+@Injectable()
+export class Gate implements CanActivate {
+  constructor(private reflect: Reflector, private db: Db, @Inject(CONFIG) private c: Config) {}
+  async canActivate(ctx: ExecutionContext) {
+    const req = ctx.switchToHttp().getRequest<Req>();
+    const meta = <T>(k: string) => this.reflect.getAllAndOverride<T>(k, [ctx.getHandler(), ctx.getClass()]);
+    // Browsers attach Origin to every change. Another site cannot forge it, which stops cross-site requests.
+    if (!["GET", "HEAD"].includes(req.method) && req.headers.origin !== this.c.WEB_ORIGIN) throw new ForbiddenException("Request came from another site.");
+    const open = meta<string>("open");
+    if (open === "public") return true;
+
+    const raw = readCookie(req, cookieName(this.c));
+    if (!raw) throw new UnauthorizedException("Please sign in.");
+    const hash = sha256(raw);
+    const [s] = await this.db.identity(async (q) => {
+      const rows = await q(`select s.user_id, s.mfa_at, s.last_seen_at < now() - interval '1 minute' as stale, u.firm_id, u.role, u.name, u.email, u.totp_confirmed_at
+        from sessions s join users u on u.id = s.user_id
+        where s.token_hash = $1 and s.expires_at > now() and s.last_seen_at > now() - interval '2 hours' and u.active`, [hash]);
+      if (rows[0]?.stale) await q("update sessions set last_seen_at = now() where token_hash = $1", [hash]);
+      return rows;
+    });
+    if (!s) throw new UnauthorizedException("Please sign in again.");
+    if (!s.mfa_at && open !== "pending") throw new UnauthorizedException("Finish two-step sign-in first.");
+    req.session = { tokenHash: hash, userId: s.user_id, firmId: s.firm_id, role: s.role, name: s.name, email: s.email, mfa: !!s.mfa_at, enrolled: !!s.totp_confirmed_at, ip: req.ip ?? "" };
+    const roles = meta<Role[]>("roles");
+    if (roles && !roles.includes(s.role)) throw new ForbiddenException("Your role does not allow this.");
+    return true;
+  }
+}
+
+export function parse<T extends z.ZodTypeAny>(schema: T, body: unknown): z.output<T> {
+  const r = schema.safeParse(body);
+  if (r.success) return r.data;
+  const i = r.error.issues[0]!;
+  throw new BadRequestException(`${i.path.join(".") || "Request"}: ${i.message}`);
+}
+export const id = (v: string) => { if (!z.string().uuid().safeParse(v).success) throw new NotFoundException("Not found."); return v; };
+export const email = z.string().trim().toLowerCase().email().max(254);
+
+/** Database refusals become plain answers. Anything unexpected is logged here and stays vague to the caller. */
+@Catch()
+export class Errors implements ExceptionFilter {
+  catch(e: any, host: ArgumentsHost) {
+    const res = host.switchToHttp().getResponse<Response>();
+    if (res.headersSent) { res.end(); return; }
+    if (e instanceof HttpException) { const b: any = e.getResponse(); res.status(e.getStatus()).json({ message: typeof b === "string" ? b : b.message }); return; }
+    if (e?.code === "42501") { res.status(403).json({ message: "You do not have access to do this." }); return; }
+    console.error(e?.stack ?? e);
+    res.status(500).json({ message: "Something went wrong. Please try again." });
+  }
+}
