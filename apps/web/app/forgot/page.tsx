@@ -8,6 +8,6 @@ export default function Forgot() {
   return <Card title="Reset your password">
     {sent ? <p>If that email has an account, a link is on its way. It works for one hour.</p>
       : <Form label="Send me a link" submit={async (v) => { await api("/auth/forgot", "POST", v); setSent(true); }}><Field label="Email" name="email" type="email" autoComplete="username" /></Form>}
-    <p><Link href="/login">Back to sign in</Link></p>
+    <p className="alt line"><Link href="/login">Back to sign in</Link></p>
   </Card>;
 }

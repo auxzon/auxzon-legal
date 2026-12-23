@@ -1,5 +1,5 @@
 "use client";
-import { ChevronDown, Ellipsis, LoaderCircle, X } from "lucide-react";
+import { ChevronDown, Ellipsis, Eye, EyeOff, LoaderCircle, ShieldCheck, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { ComponentType, createContext, FormEvent, Fragment, ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, Tone, User } from "./api";
@@ -11,7 +11,7 @@ export interface Ask { title: string; body: ReactNode; action: string; safe?: bo
 export const Tools = createContext<{ toast: (m: string) => void; confirm: (a: Ask) => void }>({ toast: () => {}, confirm: () => {} });
 export const useTools = () => useContext(Tools);
 
-export const Mark = ({ size = 28 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#4d5fd6" /><path d="M9 7h10l5 5v13H9z" fill="#fff" /><path d="M19 7v5h5" fill="#b9c2f5" /><path d="M12 16h9M12 20h9" stroke="#2f3fae" strokeWidth="2" /></svg>;
+export const Mark = ({ size = 28 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2447d8" /><path d="M9 7h10l5 5v13H9z" fill="#fff" /><path d="M19 7v5h5" fill="#b9c2f5" /><path d="M12 16h9M12 20h9" stroke="#2447d8" strokeWidth="2" /></svg>;
 
 /** Title, facts and actions at the top of a page. */
 export function Head({ title, crumbs, tags, sub, children }: { title: string; crumbs?: [string, string][]; tags?: ReactNode; sub?: ReactNode; children?: ReactNode }) {
@@ -45,8 +45,11 @@ export function Form({ submit, label, children, onDone, onCancel }: { submit: (v
   const go = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const f = e.currentTarget, v = Object.fromEntries(new FormData(f)) as Record<string, string>; a.run(async () => { await submit(v); onDone?.(); }); };
   return <form onSubmit={go}><div className="fields">{children}{a.note}</div><div className="foot">{onCancel && <button type="button" onClick={onCancel}>Cancel</button>}<button className="primary" disabled={a.busy}>{a.busy ? "Please wait…" : label}</button></div></form>;
 }
-export const Field = ({ label, hint, optional, wide, ...p }: { label: string; hint?: string; optional?: boolean; wide?: boolean } & React.InputHTMLAttributes<HTMLInputElement>) =>
-  <label className={wide ? "field wide" : "field"}><span>{label}{optional && <em> (optional)</em>}</span><input required={!optional} {...p} />{hint && <small>{hint}</small>}</label>;
+export function Field({ label, hint, optional, wide, type, ...p }: { label: string; hint?: string; optional?: boolean; wide?: boolean } & React.InputHTMLAttributes<HTMLInputElement>) {
+  const id = useId(), [seen, setSeen] = useState(false), secret = type === "password";
+  return <div className={wide ? "field wide" : "field"}><label htmlFor={id}>{label}{optional && <em> (optional)</em>}</label>
+    <span className={secret ? "secret" : undefined}><input id={id} required={!optional} aria-describedby={hint && id + "h"} type={secret && seen ? "text" : type} {...p} />{secret && <button type="button" className="icon" aria-label={seen ? "Hide password" : "Show password"} onClick={() => setSeen(!seen)}>{seen ? <EyeOff size={18} /> : <Eye size={18} />}</button>}</span>{hint && <small id={id + "h"}>{hint}</small>}</div>;
+}
 export const Select = ({ label, children, ...p }: { label: string; children: ReactNode } & React.SelectHTMLAttributes<HTMLSelectElement>) =>
   <label className="field"><span>{label}</span><span className="select"><select {...p}>{children}</select><ChevronDown size={16} aria-hidden="true" /></span></label>;
 export const Switch = ({ label, hint, checked, disabled, onChange }: { label: string; hint?: ReactNode; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) =>
@@ -103,23 +106,18 @@ export function useLinkToken() {
 }
 
 /** Sign-in, sign-up and links from emails. */
-export function Card({ title, children }: { title: string; children: ReactNode }) {
+export function Card({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   useEffect(() => { document.title = `${title} | Auxzon Legal`; }, [title]);
   return <div className="gate">
-    <aside><p className="brand"><Mark size={32} />Auxzon Legal</p>
-      <div><h2>Every case paper, readable and in one place.</h2><p>English and Malayalam, typed or scanned. The page and its text stay side by side, so you can check one against the other.</p></div>
-      <Art /></aside>
-    <main><div className="card"><p className="brand small"><Mark />Auxzon Legal</p><h1>{title}</h1>{children}</div></main>
+    <main><p className="brand"><Mark size={32} />Auxzon Legal</p><div className="card"><h1>{title}</h1>{sub && <p className="lead">{sub}</p>}{children}</div><p className="base"><ShieldCheck size={16} aria-hidden="true" />Every account is protected by two-step sign-in</p></main>
+    <aside><h2>AI reads the scanned papers. You check them against the page.</h2><Demo /></aside>
   </div>;
 }
-/** A scanned page on the left, the text taken from it on the right. */
-const Art = () => <svg className="art" viewBox="0 0 520 300" aria-hidden="true">
-  <g transform="rotate(-3 150 170)"><path d="M46 34h168l40 40v266H46z" fill="#ede7d8" /><path d="M214 34v40h40z" fill="#cfc6b1" /><text x="150" y="92" textAnchor="middle" fontSize="22" fontWeight="600" fill="#3b3a4a">രസീത്</text>
-    {[118, 138, 158, 178, 198, 218, 238].map((y, i) => <path key={y} d={`M72 ${y}h${[156, 148, 158, 120, 152, 158, 90][i]}`} stroke={i === 2 || i === 3 ? "#3b3a4a" : "#a59d8b"} strokeWidth="5" />)}
-    <path d="M66 149h170v38H66z" fill="#f3b63f" opacity=".45" /><circle cx="206" cy="276" r="24" fill="none" stroke="#9a4a52" strokeWidth="3" opacity=".7" /></g>
-  <path d="M244 160C280 160 276 124 306 124" fill="none" stroke="#f3b63f" strokeWidth="2.5" /><circle cx="306" cy="124" r="5" fill="#f3b63f" />
-  <path d="M306 62h260v300H306z" fill="#fff" /><text x="330" y="98" fontSize="15" fontWeight="600" fill="#1b2147">Text of page 1</text>
-  <path d="M330 114h176v44H330z" fill="#fdefcf" /><text x="338" y="132" fontSize="13" fill="#1b2147">അഡ്വാൻസ് തുകയായി</text><text x="338" y="150" fontSize="13" fill="#1b2147">5,00,000 രൂപ</text>
-  {[180, 200, 220, 240, 260].map((y, i) => <path key={y} d={`M330 ${y}h${[190, 170, 190, 180, 110][i]}`} stroke="#d5d8ea" strokeWidth="5" />)}
-</svg>;
+/** What the product does, played once: a scanned receipt is read line by line. The receipt is invented. */
+const Demo = () => <div className="demo" aria-hidden="true">
+  <div className="paper"><h3>രസീത്</h3><p>പുത്തൻകാവല വില്ലേജിൽ റീസർവ്വെ നമ്പർ 218/4-ൽ പെട്ട 12.40 സെന്റ് വസ്തുവിന്റെ വിൽപ്പന കരാർ പ്രകാരം</p><p><mark>അഡ്വാൻസ് തുകയായി 5,00,000/- രൂപ</mark> 12-03-2025 തീയതി ഞാൻ കൈപ്പറ്റിയിരിക്കുന്നു.</p><p>ബാക്കി തുക 11-09-2025-ന് മുമ്പായി നൽകേണ്ടതാണ്.</p><p className="sign">സുമ ദേവി കെ.ആർ.<br />(ഒപ്പ്)</p><i className="scan" /></div>
+  <div className="result"><header><b>Text of page 1</b><Badge tone="info"><Sparkles size={12} />Read by AI</Badge></header>
+    <p>രസീത്</p><p>റീസർവ്വെ നമ്പർ 218/4, 12.40 സെന്റ്</p><p><mark>അഡ്വാൻസ് തുകയായി 5,00,000/- രൂപ</mark></p><p>ബാക്കി തുക 11-09-2025-ന് മുമ്പായി <mark className="unclear">[unclear]</mark></p>
+    <footer><span>1 word to check</span><span className="fake">Check or correct</span></footer></div>
+</div>;
 export { api };

@@ -9,6 +9,8 @@ const HOW: Record<string, [Tone, string, string]> = {
   file: ["good", "From the file", "This text was stored in the file itself."], ai: ["info", "Read by AI", "Compare it with the page before relying on it."],
   scan: ["warn", "Not read", "This page is a picture and has not been read."], font: ["warn", "Not read", "This page uses an old font that turns into wrong letters, so its text cannot be used. AI can read it from the picture."],
 };
+/** Words the AI could not read stand out, so they are checked first. */
+const marked = (t: string) => t.split(/(\[unclear\])/i).map((x, i) => (i % 2 ? <mark key={i} className="unclear">{x}</mark> : x));
 const blank = (how: string) => how === "scan" || how === "font";
 export default function Page() { return <Suspense><Paper /></Suspense>; }
 function Paper() {
@@ -25,7 +27,7 @@ function Paper() {
   return <>
     <Head title={d.title} crumbs={[["/cases", "Cases"], [`/cases/${id}`, d.matter]]} tags={<><Badge tone={r.tone} busy={busy}>{r.label}</Badge>{d.do_not_quote && <Badge>Do not quote</Badge>}{d.no_ai && <Badge>Kept from AI</Badge>}</>} sub={r.note}>
       <a className="button" href={`/api${base}/file`}><Download size={16} />Download</a>
-      {ai && unread > 0 && <button className="primary" disabled={busy || a.busy} onClick={() => a.run(() => read())}><Sparkles size={16} />Read {plural(unread, "page")} with AI</button>}
+      {ai && unread > 0 && <button className="ai" disabled={busy || a.busy} onClick={() => a.run(() => read())}><Sparkles size={16} />Read {plural(unread, "page")} with AI</button>}
     </Head>
     {a.note}
     {!d.pages.length && (busy ? <Loading rows={3} /> : <button onClick={() => a.run(() => api(base + "/retry", "POST").then(reload))}><RotateCcw size={16} />Try reading it again</button>)}
@@ -48,7 +50,7 @@ function Text({ base, n, edit, again, done }: { base: string; n: number; edit: b
   return <section className="words" aria-label={`Text of page ${n}`}>
     <div className="how"><Badge tone={tone}>{label}</Badge><span>{say}</span></div>
     {draft !== null ? <textarea aria-label={`Text of page ${n}`} maxLength={100000} value={draft} autoFocus onChange={(e) => setDraft(e.target.value)} />
-      : p.text ? <div className="text">{old && <p className="soft">Text before correction</p>}{old ? p.before : p.text}</div> : <p className="text soft">{unread ? "There is no text for this page yet." : "Nothing is written on this page."}</p>}
+      : p.text ? <div className="text">{old && <p className="soft">Text before correction</p>}{marked(old ? p.before : p.text)}</div> : <p className="text soft">{unread ? "There is no text for this page yet." : "Nothing is written on this page."}</p>}
     {a.note}
     <div className="foot">{draft !== null ? <><button onClick={() => setDraft(null)}>Cancel</button><button className="primary" disabled={a.busy} onClick={save}>{a.busy ? "Please wait…" : "Save as checked"}</button></> : <>
       {p.before !== null && <button onClick={() => setOld(!old)}>{old ? "Show the checked text" : "Show the text before correction"}</button>}
