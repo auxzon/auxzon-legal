@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
-import type { Body, Found, Kind, Source } from "./analysis";
+import type { Body, Found, Kind, Line, Source } from "./analysis";
 import { Q, Who } from "./db";
 import { dateOn, find, flat } from "./quotes";
 import { Vault } from "./vault";
@@ -16,27 +16,62 @@ export interface Item {
 @Injectable()
 export class Findings {
   constructor(private vault: Vault) {}
-  private async key(q: Q, who: Who, m: string) {
+  async key(q: Q, who: Who, m: string) {
     const p = { firm: who.firmId, matter: m }, [r] = await q("select matter_notes_key($1, $2) as k", [m, this.vault.newNotesKey(p)]);
     if (!r?.k) throw new NotFoundException("Not found.");
-    return { seal: (id: string, b: Body) => this.vault.sealNote(p, r.k, id, JSON.stringify(b)), open: (id: string, b: Buffer) => JSON.parse(this.vault.openNote(p, r.k, id, b)) as Body };
+    return { seal: (id: string, b: Body) => this.vault.sealNote(p, r.k, id, JSON.stringify(b)), open: (id: string, b: Buffer) => JSON.parse(this.vault.openNote(p, r.k, id, b)) as Body,
+      sealText: (id: string, s: string) => this.vault.sealNote(p, r.k, id, s), openText: (id: string, b: Buffer) => this.vault.openNote(p, r.k, id, b) };
+  }
+
+  /** Looks for each quote on its page as the page is now. `shown` is the text of the pages where one was found. */
+  private async check(q: Q, who: Who, m: string, src: any[]) {
+    const place = (d: string) => ({ firm: who.firmId, matter: m, doc: d }), by = new Map<string, Item["sources"]>(), shown = new Map<string, string>();
+    if (!src.length) return { by, shown };
+    const pages = new Map((await q(`select p.document_id, p.n, p.body, p.how, d.file_key from pages p join documents d on d.id = p.document_id
+      where d.matter_id = $1 and (p.document_id, p.n) in (select * from unnest($2::uuid[], $3::int[]))`, [m, src.map((s) => s.document_id), src.map((s) => s.n)]))
+      .map((p) => [`${p.document_id}#${p.n}`, { how: p.how as string, text: this.vault.openPage(place(p.document_id), p.file_key, p.n, p.body) }]));
+    for (const s of src) {
+      const quote = this.vault.openQuote(place(s.document_id), s.file_key, s.id, s.quote), p = pages.get(`${s.document_id}#${s.n}`);
+      const check: Check = !p || p.how === "scan" || p.how === "font" || !find(p.text, quote) ? "missing" : p.how === "ai" ? "ai" : "found";
+      if (check !== "missing") shown.set(s.owner, (shown.get(s.owner) ?? "") + "\n" + p!.text);
+      by.set(s.owner, [...(by.get(s.owner) ?? []), { id: s.id, doc: s.document_id, title: s.title, page: s.n, quote, check, doNotQuote: s.do_not_quote }]);
+    }
+    return { by, shown };
+  }
+  /** Checked sources of saved answers, by `question/line`. */
+  async answerSources(q: Q, who: Who, m: string, questions: string[]) {
+    return (await this.check(q, who, m, await q(`select s.id, s.question_id || '/' || s.line as owner, s.document_id, s.n, s.quote, d.title, d.file_key, d.do_not_quote from answer_sources s
+      join questions x on x.id = s.question_id join documents d on d.id = s.document_id where x.matter_id = $1 and x.id = any($2) order by s.line, s.ord`, [m, questions]))).by;
+  }
+  /** Puts an answer in place of any earlier one. */
+  async answer(q: Q, who: Who, m: string, question: string, lines: Line[], read: number, total: number) {
+    const k = await this.key(q, who, m);
+    await q("delete from answer_sources where question_id = $1", [question]);
+    const done = await q("update questions set answer = $2, unsourced = $3, pages_read = $4, pages_total = $5, withdrawn = false, answered_at = now() where id = $1 and matter_id = $6 returning id",
+      [question, k.sealText(`a/${question}`, JSON.stringify(lines.map(({ kind, text }) => ({ kind, text })))), lines.some((l) => l.kind === "fact" && !l.sources.length), read, total, m]);
+    if (!done.length) return; // deleted while it was being answered
+    for (const [line, l] of lines.entries()) for (const [ord, s] of l.sources.entries()) {
+      const [d] = await q("select file_key from documents where id = $1 and matter_id = $2", [s.doc, m]), id = randomUUID();
+      await q("insert into answer_sources (id, question_id, document_id, firm_id, line, ord, n, quote) values ($1,$2,$3,$4,$5,$6,$7,$8)", [id, question, s.doc, who.firmId, line, ord, s.page, this.vault.sealQuote({ firm: who.firmId, matter: m, doc: s.doc }, d!.file_key, id, s.quote)]);
+    }
+  }
+  /** The case's papers with their text. `ok` says whether AI may be given the paper. */
+  async papers(q: Q, who: Who, m: string) {
+    const docs = await q("select id, title, file_key, do_not_quote, ai_may_read(id) as ok from documents where matter_id = $1 order by created_at, id", [m]);
+    const rows = await q("select p.document_id, p.n, p.body, p.how from pages p join documents d on d.id = p.document_id where d.matter_id = $1 order by p.n", [m]), by = new Map<string, typeof rows>();
+    for (const p of rows) { const l = by.get(p.document_id); if (l) l.push(p); else by.set(p.document_id, [p]); }
+    return docs.map((d) => {
+      const all = by.get(d.id) ?? [], read = all.filter((p) => p.how !== "scan" && p.how !== "font");
+      return { id: d.id as string, title: d.title as string, restricted: d.do_not_quote as boolean, ok: d.ok as boolean, unread: all.length - read.length,
+        pages: read.map((p) => ({ n: p.n as number, text: this.vault.openPage({ firm: who.firmId, matter: m, doc: d.id }, d.file_key, p.n, p.body) })).filter((p) => p.text.trim()) };
+    });
   }
 
   async load(q: Q, who: Who, m: string): Promise<Item[]> {
     const rows = await q("select f.id, f.kind, f.body, f.first_body, f.origin, f.state, f.reviewed_at, u.name from findings f left join users u on u.id = coalesce(f.reviewed_by, case when f.origin = 'person' then f.made_by end) where f.matter_id = $1 order by f.created_at, f.id", [m]);
     if (!rows.length) return [];
-    const k = await this.key(q, who, m), place = (d: string) => ({ firm: who.firmId, matter: m, doc: d });
-    const src = await q("select s.id, s.finding_id, s.document_id, s.n, s.quote, d.title, d.file_key, d.do_not_quote from finding_sources s join findings f on f.id = s.finding_id join documents d on d.id = s.document_id where f.matter_id = $1 order by s.ord", [m]);
-    const pages = new Map((await q(`select p.document_id, p.n, p.body, p.how, d.file_key from pages p join documents d on d.id = p.document_id
-      where (p.document_id, p.n) in (select s.document_id, s.n from finding_sources s join findings f on f.id = s.finding_id where f.matter_id = $1)`, [m]))
-      .map((p) => [`${p.document_id}#${p.n}`, { how: p.how as string, text: this.vault.openPage(place(p.document_id), p.file_key, p.n, p.body) }]));
-    const by = new Map<string, Item["sources"]>(), shown = new Map<string, string>();
-    for (const s of src) {
-      const quote = this.vault.openQuote(place(s.document_id), s.file_key, s.id, s.quote), p = pages.get(`${s.document_id}#${s.n}`);
-      const check: Check = !p || p.how === "scan" || p.how === "font" || !find(p.text, quote) ? "missing" : p.how === "ai" ? "ai" : "found";
-      if (check !== "missing") shown.set(s.finding_id, (shown.get(s.finding_id) ?? "") + "\n" + p!.text);
-      by.set(s.finding_id, [...(by.get(s.finding_id) ?? []), { id: s.id, doc: s.document_id, title: s.title, page: s.n, quote, check, doNotQuote: s.do_not_quote }]);
-    }
+    const k = await this.key(q, who, m), { by, shown } = await this.check(q, who, m, await q(`select s.id, s.finding_id as owner, s.document_id, s.n, s.quote, d.title, d.file_key, d.do_not_quote from finding_sources s
+      join findings f on f.id = s.finding_id join documents d on d.id = s.document_id where f.matter_id = $1 order by s.ord`, [m]));
     const items = rows.map((r): Item => { const body = k.open(r.id, r.body); return { id: r.id, kind: r.kind, body, first: r.first_body && k.open(r.id, r.first_body), origin: r.origin, state: r.state, by: r.name, at: r.reviewed_at, dateSeen: !body.date || dateOn(shown.get(r.id) ?? "", body.date), sources: by.get(r.id) ?? [] }; });
     return items.map((x, i) => ({ x, i })).sort((a, b) => (a.x.body.date || "9999").localeCompare(b.x.body.date || "9999") || a.i - b.i).map((e) => e.x); // undated last
   }

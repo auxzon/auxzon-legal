@@ -9,6 +9,7 @@
     "dev:web": "npm run dev -w apps/web",
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
+    "eval": "npm run eval -w apps/api",
     "test": "npm test -w apps/api"
   }
 }

@@ -1,17 +1,15 @@
 "use client";
 import { CalendarDays, Check, ChevronDown, CircleSlash, Download, FileText, ListChecks, Pencil, Plus, Scale, Sparkles, Undo2, Users } from "lucide-react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { day, plural, Tone, useApi, working } from "@/lib/api";
+import { Source, Sources } from "@/lib/sources";
 import { api, Badge, CaseTabs, Dialog, Empty, Field, Form, Head, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
 
 type Kind = "event" | "point" | "party" | "dispute" | "summary";
-interface Source { id: string; doc: string; title: string; page: number; quote: string; check: "found" | "ai" | "missing"; doNotQuote: boolean }
 interface Entry { id: string; kind: Kind; body: Record<string, string>; first: Record<string, string> | null; origin: "ai" | "person"; state: "new" | "accepted" | "rejected"; by: string | null; at: string | null; dateSeen: boolean; sources: Source[] }
 const BASIS: [string, string][] = [["record", "On record"], ["ours", "Our side"], ["theirs", "Other side"], ["both", "Both sides"], ["unclear", "Not clear"]];
 const TYPE: [string, string, Tone][] = [["Deadline", "Deadline, to be confirmed", "bad"], ["Contradiction", "Contradiction", "warn"], ["Weakness", "Weakness", "warn"], ["Missing", "Missing paper", "info"], ["Handling", "Handle with care", "plain"]];
-const CHECK: Record<Source["check"], [Tone, string, string]> = { found: ["good", "Quote found", "These words are on the page."], ai: ["info", "Found in AI reading", "These words are in the AI's reading of a scan. Compare them with the page picture."], missing: ["bad", "Quote not found", "These words are not on the page. Do not rely on this source."] };
 const ADD: Record<Kind, string> = { event: "Add event", point: "Add point", party: "Add party", dispute: "Add dispute", summary: "Write summary" };
 const TABS: [string, Kind[]][] = [["Events", ["event"]], ["Points to check", ["point"]], ["Parties and disputes", ["party", "dispute"]], ["Summary", ["summary"]]];
 const show = (d?: string) => (d ? day(d + "T00:00:00") : "Undated");
@@ -32,7 +30,7 @@ export default function Chronology() {
     <Menu label={`Actions for ${e.body.title ?? e.body.text}`} items={[{ label: "Edit", icon: Pencil, run: () => setOpen({ kind: e.kind, entry: e }) },
       ...(e.state === "rejected" ? [{ label: "Accept after all", icon: Undo2, run: () => review(e, "accepted", "Accepted") }] : [{ label: "Reject", icon: CircleSlash, danger: true, run: () => review(e, "rejected", "Rejected. You can find it under “Rejected”.") }])]} /></span>;
   const none = (icon: any, title: string, kind: Kind) => <Empty icon={icon} title={only === "new" ? "Nothing left to review here" : only === "rejected" ? "Nothing rejected" : title}>{only === "all" && lawyer && <button onClick={() => setOpen({ kind })}><Plus size={16} />{ADD[kind]}</button>}</Empty>;
-  const block = (e: Entry, tags: React.ReactNode, title: string, more?: React.ReactNode) => <li key={e.id} className="entry"><div><p className="line">{tags}<State e={e} /></p><h3>{title}</h3>{more}<Sources id={id} e={e} /></div>{act(e)}</li>;
+  const block = (e: Entry, tags: React.ReactNode, title: string, more?: React.ReactNode) => <li key={e.id} className="entry"><div><p className="line">{tags}<State e={e} /></p><h3>{title}</h3>{more}<Sources id={id} list={e.sources} none={cited(e)} /></div>{act(e)}</li>;
   const adding = TABS[tab]![1][0]!;
   return <>
     <Head title={c.title} crumbs={[["/cases", "Cases"]]} sub={[c.case_number, c.court].filter(Boolean).join(", ")}>
@@ -51,7 +49,7 @@ export default function Chronology() {
         {lawyer && <button onClick={() => setOpen({ kind: adding })}><Plus size={16} />{ADD[adding]}</button>}</div></div>
     {tab === 0 && (list("event").length ? <div className="grid"><table className="chron"><thead><tr><th>Date</th><th>Event</th><th>Asserted by</th><th>Review</th>{lawyer && <th><span className="hide">Actions</span></th>}</tr></thead><tbody>{list("event").map((e) => <tr key={e.id}>
       <td className="when date"><b>{show(e.body.date)}</b>{!e.dateSeen && <Badge tone="warn">Check date</Badge>}</td>
-      <td className="what"><p>{e.body.text}</p><Sources id={id} e={e} /></td>
+      <td className="what"><p>{e.body.text}</p><Sources id={id} list={e.sources} none={cited(e)} /></td>
       <td data-l="Asserted by" className="when">{BASIS.find(([k]) => k === e.body.basis)?.[1]}</td><td data-l="Review"><State e={e} /></td>{lawyer && <td className="acting">{act(e)}</td>}</tr>)}</tbody></table></div>
       : <section className="panel">{none(CalendarDays, "No events yet", "event")}</section>)}
     {tab === 1 && <Panel flush>{list("point").length ? <ul>{list("point").map((e) => { const [, l, t] = TYPE.find(([k]) => k === e.body.type) ?? TYPE[1]!; return block(e, <Badge tone={t}>{l}</Badge>, e.body.title!, <p>{e.body.text}</p>); })}</ul> : none(ListChecks, "No points to check yet", "point")}</Panel>}
@@ -64,10 +62,7 @@ export default function Chronology() {
 }
 
 const State = ({ e }: { e: Entry }) => <span className="state"><Badge tone={e.state === "new" ? "warn" : e.state === "accepted" ? "good" : "plain"}>{e.state === "new" ? "To review" : e.state === "accepted" ? "Accepted" : "Rejected"}</Badge>{e.by && <small>{e.first ? "Edited by " : e.origin === "person" ? "By " : ""}{e.by}</small>}</span>;
-function Sources({ id, e }: { id: string; e: Entry }) {
-  if (!e.sources.length) return e.kind === "summary" || (e.kind === "point" && e.body.type === "Missing") ? null : <p className="src"><Badge tone="warn">No source</Badge></p>;
-  return <ul className="src">{e.sources.map((s) => { const [tone, label, say] = CHECK[s.check]; return <li key={s.id}><Link href={`/cases/${id}/documents/${s.doc}?page=${s.page}&source=${s.id}`}>{s.title}, page {s.page}</Link><Badge tone={tone}><span title={say}>{label}</span></Badge>{s.doNotQuote && <Badge>Do not quote</Badge>}<q>{s.quote}</q></li>; })}</ul>;
-}
+const cited = (e: Entry) => e.kind !== "summary" && !(e.kind === "point" && e.body.type === "Missing");
 
 function Edit({ kind, entry, base, docs, onClose, done }: { kind: Kind; entry?: Entry; base: string; docs: { id: string; title: string; pages: number }[]; onClose: () => void; done: () => Promise<void> }) {
   const b = entry?.body ?? {}, [cite, setCite] = useState(false), first = entry?.first, papers = docs.filter((d) => d.pages);
