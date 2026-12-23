@@ -27,7 +27,8 @@ Auxzon Legal should **know the case**. The advocate uploads the bundle once. Aft
 | Cases, people on a case, restricted cases | Done |
 | Encrypted document storage, activity log | Done |
 | AI chronology, drafting and questions | Clickable prototype only, on an invented case, never run by our tests against a real AI model |
-| AI in the real product | Not started: step 1 below |
+| Reading documents, with AI for scans | Built, accuracy not measured |
+| Chronology, questions, drafting in the real product | Not started |
 | Hosting, billing, real users | Not started |
 
 ## The whole product
@@ -50,15 +51,17 @@ Each step ends with a test. We do not start selling a step that has not passed i
 
 ### Step 1. Read documents
 
-- [ ] Extract text page by page from PDF, Word and text files, in a separate locked-down process
-- [ ] Detect scans, and old Malayalam fonts that come out as wrong letters
-- [ ] AI transcription of those pages in the original language, with `[unclear]` where unreadable
-- [ ] Page image beside the text, so a person can correct it. Record who corrected what
-- [ ] Encrypt page text with the document's own key
-- [ ] AI off by default for each case. A senior or partner turns it on. Any paper can be kept from the AI
-- [ ] Log every sending of pages to the AI
-- [ ] Background jobs with progress and retry
-- [ ] Record the AI cost of every job
+- [x] Extract text page by page from PDF, Word and text files, in a separate locked-down process
+- [x] Detect scans, and old Malayalam fonts that come out as wrong letters
+- [x] AI transcription of those pages in the original language, with `[unclear]` where unreadable
+- [x] Page image beside the text, so a person can correct it. Record who corrected what
+- [x] Encrypt page text with the document's own key
+- [x] AI off by default for each case. A senior or partner turns it on. Any paper can be kept from the AI
+- [x] Log every sending of pages to the AI
+- [x] Background jobs with progress and retry
+- [x] Record the AI cost of every job
+
+The building is done. The measuring below is not.
 
 **Done when:** on at least 100 real-looking pages (clean scan, poor scan, handwriting, Malayalam, English, mixed) we have measured the reading errors for each kind, and advocates say which kinds are good enough to use.
 

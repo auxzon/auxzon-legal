@@ -28,5 +28,14 @@ export function useApi<T = any>(path: string | null) {
   useEffect(() => { reload(); }, [reload]);
   return { data, error, reload };
 }
+export interface Job { kind: "extract" | "transcribe"; status: "queued" | "running" | "done" | "failed"; done: number; total: number; message: string }
+export const working = (j?: Job | null) => j?.status === "queued" || j?.status === "running";
+/** One line on how far a document has been read. */
+export function readState(d: { pages: number; unread: number; job: Job | null }) {
+  const j = d.job, count = (n: number) => `${n} page${n === 1 ? "" : "s"}`;
+  if (working(j)) return j!.kind === "extract" ? "Reading the file…" : j!.total ? `AI is reading: ${j!.done} of ${count(j!.total)}` : "Waiting for AI…";
+  const now = !d.pages ? "Not read" : !d.unread ? `${count(d.pages)}, all read` : `${count(d.pages)}, ${d.unread} scanned and not read`;
+  return j?.message ? `${now}. ${j.message}` : now;
+}
 export const day = (v: string) => new Date(v).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 export const size = (n: number) => (n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");

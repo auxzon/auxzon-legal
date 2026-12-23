@@ -4,23 +4,28 @@ import { APP_FILTER, APP_GUARD, NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import helmet from "helmet";
+import { Ai, AI, claude } from "./ai";
 import { Auth, AuthController } from "./auth";
 import { CONFIG, Config } from "./config";
 import { Db } from "./db";
 import { Errors, Gate, Public } from "./http";
+import { Jobs } from "./jobs";
 import { Mail } from "./mail";
 import { DocumentsController, MattersController } from "./matters";
+import { Reader } from "./reader";
+import { ReadingController } from "./reading";
 import { Storage } from "./storage";
 import { ActivityController, TeamController } from "./team";
+import { Vault } from "./vault";
 
 @Controller("health")
 class HealthController { @Public() @Get() ok() { return { ok: true }; } }
 
-export async function createApp(config: Config) {
+export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null) {
   @Module({
     imports: [ThrottlerModule.forRoot([{ limit: 300, ttl: 60_000 }])],
-    controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, MattersController],
-    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Storage, Auth,
+    controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, MattersController],
+    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Storage, Vault, Reader, Jobs, Auth, { provide: AI, useValue: ai },
       { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })
   class AppModule {}

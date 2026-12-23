@@ -17,10 +17,14 @@ const schema = z.object({
   S3_ACCESS_KEY_ID: z.preprocess(blank, z.string().optional()),
   S3_SECRET_ACCESS_KEY: z.preprocess(blank, z.string().optional()),
   SMTP_URL: z.preprocess(blank, z.string().optional()),
+  AI_PROVIDER: z.enum(["none", "claude"]).default("none"),
+  ANTHROPIC_API_KEY: z.preprocess(blank, z.string().optional()),
+  AI_MODEL: z.preprocess(blank, z.string().optional()),
   MAIL_FROM: z.string().default("Auxzon Legal <no-reply@example.com>"),
 }).superRefine((c, ctx) => {
   const need = (ok: unknown, message: string) => { if (!ok) ctx.addIssue({ code: "custom", message }); };
   if (c.STORAGE === "s3") need(c.S3_BUCKET, "S3_BUCKET is needed when STORAGE=s3");
+  if (c.AI_PROVIDER === "claude") need(c.ANTHROPIC_API_KEY && c.AI_MODEL, "ANTHROPIC_API_KEY and AI_MODEL are needed when AI_PROVIDER=claude");
   if (c.NODE_ENV === "production") {
     need(c.WEB_ORIGIN.startsWith("https://"), "WEB_ORIGIN must be https in production");
     need(c.STORAGE === "s3", "STORAGE must be s3 in production");

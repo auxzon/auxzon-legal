@@ -24,3 +24,6 @@ input[type=checkbox] { width: 20px; height: 20px; vertical-align: -4px; accent-c
 .panel { background: var(--panel); border-radius: 8px; padding: 16px 18px; margin: 16px 0; } .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
 .codes { columns: 2; font: 17px/1.9 ui-monospace, monospace; padding: 14px 18px; background: var(--panel); border-radius: 8px; list-style: none; } .qr { display: block; margin: 12px auto; border-radius: 6px; background: #fff; } code { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: no-preference) { a, button { transition: border-color .12s; } }
+.pager { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0; } .pager select { width: auto; }
+.sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 24px; align-items: start; } .sheet img { width: 100%; min-height: 200px; border: 1px solid var(--line); background: #fff; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 17px; line-height: 1.65; margin: 12px 0 18px; max-width: 72ch; } section .note { margin-top: 0; }

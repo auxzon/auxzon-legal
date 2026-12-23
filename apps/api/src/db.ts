@@ -36,6 +36,8 @@ export class Db implements OnModuleInit, OnApplicationShutdown {
       return fn(q);
     });
   }
+  /** Takes the next background job, from any firm. Returns ids only. The work then goes through `as`. */
+  claim<T>(): Promise<T[]> { return this.tx(this.app, (q) => q<T>("select * from claim_job()")); }
   /** Sign-in and tokens only. */
   identity<T>(fn: (q: Q) => Promise<T>): Promise<T> { return this.tx(this.auth, fn); }
 

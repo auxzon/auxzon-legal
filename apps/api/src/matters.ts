@@ -1,13 +1,14 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Optional, Param, Patch, Post, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { CONFIG, Config } from "./config";
-import { open, seal, sha256 } from "./crypto";
+import { Ai, AI } from "./ai";
+import { sha256 } from "./crypto";
 import { audit, Db, Q } from "./db";
 import { id, Me, parse, Roles, Session } from "./http";
-import { Storage } from "./storage";
+import { Jobs } from "./jobs";
+import { Vault } from "./vault";
 
 const text = (n: number) => z.string().trim().max(n);
 const fields = z.object({ title: text(300).min(1), caseNumber: text(100), court: text(200), side: text(100), about: text(5000) });
@@ -22,7 +23,7 @@ async function visible(q: Q, m: string) {
 
 @Controller("matters")
 export class MattersController {
-  constructor(private db: Db) {}
+  constructor(private db: Db, @Optional() @Inject(AI) private ai: Ai | null) {}
 
   @Get()
   list(@Me() me: Session) {
@@ -45,23 +46,27 @@ export class MattersController {
     return this.db.as(me, async (q) => {
       await visible(q, m);
       return {
-        ...(await q("select id, title, case_number, court, side, about, status, restricted, created_at from matters where id = $1", [m]))[0],
+        ...(await q("select id, title, case_number, court, side, about, status, restricted, ai_allowed, created_at from matters where id = $1", [m]))[0],
+        ai: !!this.ai,
         people: await q("select u.id, u.name, u.role, u.active from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
-        documents: await q("select d.id, d.title, d.filename, d.mime, d.size, d.do_not_quote, d.created_at, u.name as uploaded_by from documents d join users u on u.id = d.uploaded_by where d.matter_id = $1 order by d.created_at, d.id", [m]),
+        documents: await q(`select d.id, d.title, d.filename, d.mime, d.size, d.do_not_quote, d.no_ai, d.created_at, u.name as uploaded_by,
+          (select count(*)::int from pages p where p.document_id = d.id) as pages, (select count(*)::int from pages p where p.document_id = d.id and p.how in ('scan', 'font')) as unread,
+          (select jsonb_build_object('kind', j.kind, 'status', j.status, 'done', j.done, 'total', j.total, 'message', j.message) from jobs j where j.document_id = d.id order by j.created_at desc, j.id limit 1) as job
+          from documents d join users u on u.id = d.uploaded_by where d.matter_id = $1 order by d.created_at, d.id`, [m]),
       };
     });
   }
   @Roles("partner", "senior") @Patch(":id")
   update(@Me() me: Session, @Param("id") m: string, @Body() body: unknown) {
-    const b = parse(fields.extend({ status: z.enum(["open", "closed"]), restricted: z.boolean() }).partial(), body);
+    const b = parse(fields.extend({ status: z.enum(["open", "closed"]), restricted: z.boolean(), aiAllowed: z.boolean() }).partial(), body);
     return this.db.as(me, async (q) => {
       const old = await visible(q, m);
       // Whoever restricts a case stays on it, so it cannot end up with nobody.
       if (b.restricted && !old.restricted) await q("insert into matter_members (matter_id, user_id, firm_id) values ($1,$2,$3) on conflict do nothing", [m, me.userId, me.firmId]);
       await q(`update matters set title = coalesce($2, title), case_number = coalesce($3, case_number), court = coalesce($4, court), side = coalesce($5, side),
-        about = coalesce($6, about), status = coalesce($7, status), restricted = coalesce($8, restricted), updated_at = now() where id = $1`,
-        [m, b.title, b.caseNumber, b.court, b.side, b.about, b.status, b.restricted]);
-      await audit(q, me, "case.changed", { matterId: m, detail: { fields: Object.keys(b), ...(b.status && { status: b.status }), ...(b.restricted !== undefined && { restricted: b.restricted }) } });
+        about = coalesce($6, about), status = coalesce($7, status), restricted = coalesce($8, restricted), ai_allowed = coalesce($9, ai_allowed), updated_at = now() where id = $1`,
+        [m, b.title, b.caseNumber, b.court, b.side, b.about, b.status, b.restricted, b.aiAllowed]);
+      await audit(q, me, "case.changed", { matterId: m, detail: { fields: Object.keys(b), ...(b.status && { status: b.status }), ...(b.restricted !== undefined && { restricted: b.restricted }), ...(b.aiAllowed !== undefined && { aiAllowed: b.aiAllowed }) } });
       return {};
     });
   }
@@ -107,9 +112,7 @@ export function sniff(b: Buffer): string | null {
 
 @Controller("matters/:id/documents")
 export class DocumentsController {
-  private master: Buffer;
-  constructor(private db: Db, private store: Storage, @Inject(CONFIG) c: Config) { this.master = Buffer.from(c.MASTER_KEY, "base64"); }
-  private key(firm: string, m: string, d: string) { return `${firm}/${m}/${d}`; }
+  constructor(private db: Db, private vault: Vault, private jobs: Jobs) {}
 
   @Post() @UseInterceptors(FileInterceptor("file", { limits: { fileSize: LIMIT, files: 1 } }))
   async upload(@Me() me: Session, @Param("id") m: string, @UploadedFile() f?: Express.Multer.File) {
@@ -119,16 +122,17 @@ export class DocumentsController {
     if (!mime) throw new BadRequestException("This type of file is not accepted. Use PDF, Word (.docx), text, JPEG, PNG or WebP.");
     // Multer reads names as Latin-1, which breaks Malayalam file names.
     const name = Buffer.from(f.originalname, "latin1").toString("utf8").replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 200) || "document";
-    const d = randomUUID(), where = this.key(me.firmId, m, d), fileKey = randomBytes(32);
-    await this.store.put(where, seal(fileKey, f.buffer, where));
+    const d = randomUUID(), place = { firm: me.firmId, matter: m, doc: d }, key = await this.vault.put(place, f.buffer);
     try {
-      return await this.db.as(me, async (q) => {
+      await this.db.as(me, async (q) => {
         await q("insert into documents (id, firm_id, matter_id, title, filename, mime, size, sha256, file_key, uploaded_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-          [d, me.firmId, m, name.replace(/\.[^.]+$/, "") || name, name, mime, f.size, sha256(f.buffer), seal(this.master, fileKey, where).toString("base64"), me.userId]);
+          [d, me.firmId, m, name.replace(/\.[^.]+$/, "") || name, name, mime, f.size, sha256(f.buffer), key, me.userId]);
         await audit(q, me, "document.added", { matterId: m, entityId: d, detail: { filename: name } });
-        return { id: d };
+        await q("insert into jobs (firm_id, matter_id, document_id, kind, requested_by) values ($1,$2,$3,'extract',$4)", [me.firmId, m, d, me.userId]);
       });
-    } catch (e) { await this.store.remove(where).catch(() => {}); throw e; }
+    } catch (e) { await this.vault.remove(place).catch(() => {}); throw e; }
+    this.jobs.kick();
+    return { id: d };
   }
 
   @Get(":doc/file")
@@ -139,17 +143,16 @@ export class DocumentsController {
       await audit(q, me, "document.opened", { matterId: m, entityId: d, detail: { filename: r.filename } });
       return r;
     });
-    const where = this.key(me.firmId, m, d);
-    const data = open(open(this.master, Buffer.from(r.file_key, "base64"), where), await this.store.get(where), where);
+    const data = await this.vault.get({ firm: me.firmId, matter: m, doc: d }, r.file_key);
     res.set({ "Content-Type": r.mime, "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(r.filename).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16))}`, "Cache-Control": "no-store" });
     res.end(data);
   }
 
   @Roles("partner", "senior", "junior") @Patch(":doc")
   update(@Me() me: Session, @Param("id") m: string, @Param("doc") d: string, @Body() body: unknown) {
-    const b = parse(z.object({ title: text(300).min(1), doNotQuote: z.boolean() }).partial(), body);
+    const b = parse(z.object({ title: text(300).min(1), doNotQuote: z.boolean(), noAi: z.boolean() }).partial(), body);
     return this.db.as(me, async (q) => {
-      const r = await q("update documents set title = coalesce($3, title), do_not_quote = coalesce($4, do_not_quote) where id = $1 and matter_id = $2 returning 1", [id(d), id(m), b.title, b.doNotQuote]);
+      const r = await q("update documents set title = coalesce($3, title), do_not_quote = coalesce($4, do_not_quote), no_ai = coalesce($5, no_ai) where id = $1 and matter_id = $2 returning 1", [id(d), id(m), b.title, b.doNotQuote, b.noAi]);
       if (!r.length) throw new NotFoundException("Not found.");
       await audit(q, me, "document.changed", { matterId: m, entityId: d, detail: b });
       return {};
@@ -164,7 +167,7 @@ export class DocumentsController {
       if (!r) throw new NotFoundException("Not found.");
       await audit(q, me, "document.deleted", { matterId: m, entityId: d, detail: { filename: r.filename } });
     });
-    await this.store.remove(this.key(me.firmId, m, d)).catch((e) => console.error("Encrypted file left behind:", e.message));
+    await this.vault.remove({ firm: me.firmId, matter: m, doc: d }).catch((e) => console.error("Encrypted file left behind:", e.message));
     return {};
   }
 }
