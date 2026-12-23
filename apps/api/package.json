@@ -7,17 +7,21 @@
     "migrate": "npm run build && node --env-file-if-exists=../../.env dist/src/migrate.js",
     "dev": "npm run build && node --env-file-if-exists=../../.env dist/src/main.js",
     "start": "node dist/src/main.js",
-    "test": "npm run build && node --test --test-concurrency=1 dist/test/*.test.js"
+    "test": "npm run build && node --test --test-concurrency=1 --test-timeout=60000 dist/test/*.test.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@aws-sdk/client-s3": "^3.1196.0",
+    "@napi-rs/canvas": "^1.2.1",
     "@nestjs/common": "^12.7.6",
     "@nestjs/core": "^12.7.6",
     "@nestjs/platform-express": "^12.7.6",
     "@nestjs/throttler": "^6.8.0",
     "@node-rs/argon2": "^2.2.2",
+    "fflate": "^0.8.4",
     "helmet": "^9.0.0",
     "nodemailer": "^11.1.0",
+    "pdfjs-dist": "^6.5.438",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "reflect-metadata": "^0.2.2",

@@ -28,5 +28,18 @@ export function useApi<T = any>(path: string | null) {
   useEffect(() => { reload(); }, [reload]);
   return { data, error, reload };
 }
+export interface Job { kind: "extract" | "transcribe"; status: "queued" | "running" | "done" | "failed"; done: number; total: number; message: string }
+export const working = (j?: Job | null) => j?.status === "queued" || j?.status === "running";
+export type Tone = "good" | "warn" | "bad" | "info" | "plain";
+/** How far a document has been read, as a short label and, if something went wrong, why. */
+export function reading(d: { pages: number; unread: number; unchecked: number; job: Job | null }): { tone: Tone; label: string; note?: string } {
+  const j = d.job, note = j?.message || undefined;
+  if (working(j)) return { tone: "info", label: j!.kind === "extract" ? "Reading file" : j!.total ? `AI reading ${j!.done} of ${j!.total}` : "Waiting for AI" };
+  if (!d.pages) return j?.status === "failed" ? { tone: "bad", label: "Could not read", note } : { tone: "plain", label: "Not read" };
+  if (d.unread) return { tone: "warn", label: d.unread === d.pages ? "Not read" : `${d.unread} of ${d.pages} not read`, note };
+  if (d.unchecked) return { tone: "info", label: `${d.unchecked} to check`, note };
+  return { tone: "good", label: "Read", note };
+}
+export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 export const day = (v: string) => new Date(v).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 export const size = (n: number) => (n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");

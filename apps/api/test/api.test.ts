@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { Client } from "pg";
 import type { NestExpressApplication } from "@nestjs/platform-express";
+import { createCanvas } from "@napi-rs/canvas";
+import { strToU8, zipSync } from "fflate";
+import { Ai, AiDown } from "../src/ai";
 import { createApp } from "../src/app";
 import { loadConfig } from "../src/config";
 import { currentStep, totp } from "../src/crypto";
@@ -58,12 +61,36 @@ async function raw(who: { id: string } | null, firmId: string | null, sql: strin
   finally { await c.end(); }
 }
 
+/** Stands in for the AI service. `says` decides the answer for each picture it is sent. */
+const sent: Buffer[] = []; let says: (nth: number, signal: AbortSignal) => Promise<string | null> | string | null = () => "വായിച്ചു";
+const fakeAi: Ai = { model: "fake", async transcribe(jpeg, signal) { sent.push(jpeg); return { model: "fake", tokensIn: 10, tokensOut: 5, text: await says(sent.length, signal) }; } };
+
+/** A small real PDF. Each page is a line of text, a picture, or a picture with a stamp of real text on it. */
+async function pdf(pages: { text?: string; image?: boolean }[]) {
+  const c = createCanvas(300, 400), g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 300, 400); g.fillStyle = "#000"; g.fillRect(40, 40, 200, 20);
+  const jpg = await c.encode("jpeg", 80), objs: Buffer[] = [], obj = (s: string, stream?: Buffer) => objs.push(stream ? Buffer.concat([Buffer.from(s.replace("LEN", String(stream.length)) + "\nstream\n", "latin1"), stream, Buffer.from("\nendstream")]) : Buffer.from(s, "latin1"));
+  obj("<< /Type /Catalog /Pages 2 0 R >>"); obj(`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${5 + i * 2} 0 R`).join(" ")}] >>`);
+  obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"); obj("<< /Type /XObject /Subtype /Image /Width 300 /Height 400 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length LEN >>", jpg);
+  pages.forEach((p, i) => { obj(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${6 + i * 2} 0 R /Resources << /Font << /F1 3 0 R >> /XObject << /I 4 0 R >> >> >>`);
+    obj("<< /Length LEN >>", Buffer.from(`${p.image ? "q 500 0 0 700 40 60 cm /I Do Q " : ""}${p.text ? `BT /F1 12 Tf 40 800 Td (${p.text}) Tj ET` : ""}`, "latin1")); });
+  let out = Buffer.from("%PDF-1.4\n"); const at: number[] = [];
+  objs.forEach((o, i) => { at.push(out.length); out = Buffer.concat([out, Buffer.from(`${i + 1} 0 obj\n`), o, Buffer.from("\nendobj\n")]); });
+  return Buffer.concat([out, Buffer.from(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map((a) => String(a).padStart(10, "0") + " 00000 n \n").join("")}trailer << /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${out.length}\n%%EOF`)]);
+}
+/** Waits until the document's background work is over. */
+async function settled(p: Person, m: string, d: string) {
+  for (let i = 0; i < 300; i++) { const r = await p.call("GET", `/matters/${m}/documents/${d}`); if (r.json.job && !["queued", "running"].includes(r.json.job.status)) return r.json; await new Promise((r) => setTimeout(r, 50)); }
+  throw new Error("the job never ended");
+}
+const add = async (p: Person, m: string, name: string, data: Buffer | string) => { const d = (await upload(p, m, name, data)).json.id as string; return { d, ...(await settled(p, m, d)) }; };
+const pageOf = async (p: Person, m: string, d: string, n: number) => (await p.call("GET", `/matters/${m}/documents/${d}/pages/${n}`)).json;
+
 let A: Person, B: Person, senior: Person, junior: Person, intern: Person, firmA: string, firmB: string, caseA: string, docA: string;
 before(async () => {
   owner = new Client({ connectionString: ownerUrl }); await owner.connect();
   await owner.query("drop schema public cascade; create schema public");
   await migrate(ownerUrl, as("auxzon_app"), as("auxzon_auth"));
-  app = await createApp(loadConfig({ NODE_ENV: "test", DATABASE_APP_URL: as("auxzon_app"), DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: randomBytes(32).toString("base64"), WEB_ORIGIN: ORIGIN, LOCAL_STORAGE_DIR: files, TRUST_PROXY: "1" }));
+  app = await createApp(loadConfig({ NODE_ENV: "test", DATABASE_APP_URL: as("auxzon_app"), DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: randomBytes(32).toString("base64"), WEB_ORIGIN: ORIGIN, LOCAL_STORAGE_DIR: files, TRUST_PROXY: "1" }), fakeAi);
   // The per-minute limits would stop the tests themselves. They have their own test below.
   const { ThrottlerStorage } = await import("@nestjs/throttler"); const st: any = app.get(ThrottlerStorage), inc = st.increment.bind(st);
   let limited = false; (globalThis as any).limit = (v: boolean) => (limited = v);
@@ -203,4 +230,101 @@ test("tampering with the activity log is detected", async () => {
 
 test("the API refuses to run with a database role that skips the rules", async () => {
   await assert.rejects((async () => (await createApp(loadConfig({ NODE_ENV: "test", DATABASE_APP_URL: ownerUrl, DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: randomBytes(32).toString("base64"), WEB_ORIGIN: ORIGIN }))).init())(), /bypasses row-level security/);
+});
+
+let other: Person, docR: string;
+test("text is read from PDF, Word and text files, and pages that need eyes are spotted", async () => {
+  other = await join_(A, "other@firm-a.test", "junior"); docR = (await add(senior, caseA, "രസീത്.txt", "രസീത് secret words")).d;
+  const p = await add(senior, caseA, "bundle.pdf", await pdf([{ text: "Agreement dated 12 March 2025 " + "for sale of land ".repeat(4) }, { image: true }, { image: true, text: "Digitally signed by the Registry" }, { text: "tIcf sslt\u00a1mSXn hn[n \u00af\u00a8 " }, { text: "ANNEXURE A" }, {}]));
+  assert.deepEqual(p.pages.map((x: any) => x.how), ["file", "scan", "scan", "font", "file", "file"]);
+  assert.match((await pageOf(senior, caseA, p.d, 1)).text, /^Agreement dated 12 March 2025/);
+  const xml = `<w:document><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t xml:space="preserve">കരാർ &amp; </w:t></w:r><w:r><w:tab/><w:t>&#8377;5</w:t></w:r><w:r><w:delText>removed</w:delText></w:r></w:p><w:p><w:r><w:br w:type="page"/><w:t>Second</w:t></w:r></w:p></w:body></w:document>`;
+  const w = await add(senior, caseA, "draft.docx", Buffer.from(zipSync({ "word/document.xml": strToU8(xml) })));
+  assert.equal(w.pages.length, 2); assert.equal((await pageOf(senior, caseA, w.d, 1)).text, "കരാർ & \t₹5"); assert.equal((await pageOf(senior, caseA, w.d, 2)).text, "Second");
+  assert.equal((await pageOf(senior, caseA, docR, 1)).text, "രസീത് secret words");
+  const shot = await senior.call("GET", `/matters/${caseA}/documents/${p.d}/pages/2/picture`);
+  assert.equal(shot.status, 200); assert.equal(shot.buf.readUInt16BE(0), 0xffd8, "a JPEG");
+  assert.equal((await senior.call("GET", `/matters/${caseA}/documents/${w.d}/pages/1/picture`)).status, 404);
+});
+
+test("damaged and hostile files fail with a plain message and harm nothing", async () => {
+  const bad = await add(senior, caseA, "broken.pdf", "%PDF-1.4 nonsense"); assert.equal(bad.job.status, "failed"); assert.match(bad.job.message, /damaged/);
+  const bomb = Buffer.alloc(60); bomb.write("\x89PNG\r\n\x1a\n", "latin1"); bomb.writeUInt32BE(60000, 16); bomb.writeUInt32BE(60000, 20);
+  const b = await add(senior, caseA, "bomb.png", bomb), r = await senior.call("GET", `/matters/${caseA}/documents/${b.d}/pages/1/picture`);
+  assert.equal(r.status, 400); assert.match(r.json.message, /too large/);
+  assert.equal((await senior.call("POST", `/matters/${caseA}/documents/${bad.d}/retry`)).status, 200);
+  assert.equal((await settled(senior, caseA, bad.d)).job.status, "failed");
+});
+
+test("nothing is sent to AI until a partner or senior allows it, and a paper can be kept back", async () => {
+  const p = await add(senior, caseA, "scan.pdf", await pdf([{ image: true }, { image: true }])), before = sent.length;
+  assert.equal((await senior.call("POST", `/matters/${caseA}/read-scans`)).status, 403);
+  assert.equal((await senior.call("POST", `/matters/${caseA}/documents/${p.d}/read`)).status, 403);
+  assert.equal((await intern.call("PATCH", `/matters/${caseA}`, { aiAllowed: true })).status, 403);
+  await assert.rejects(raw(senior, firmA, "insert into jobs (firm_id,matter_id,document_id,kind,requested_by) values ($1,$2,$3,'transcribe',$4)", [firmA, caseA, p.d, senior.id]), /row-level security/, "and in the database");
+  assert.equal((await senior.call("PATCH", `/matters/${caseA}`, { aiAllowed: true })).status, 200);
+  await senior.call("PATCH", `/matters/${caseA}/documents/${p.d}`, { noAi: true });
+  assert.equal((await senior.call("POST", `/matters/${caseA}/documents/${p.d}/read`)).status, 403, "kept from AI");
+  assert.equal((await intern.call("POST", `/matters/${caseA}/read-scans`)).status, 403, "interns cannot start it");
+  assert.equal(sent.length, before);
+  await senior.call("PATCH", `/matters/${caseA}/documents/${p.d}`, { noAi: false });
+  assert.equal((await senior.call("POST", `/matters/${caseA}/documents/${p.d}/read`)).status, 200);
+  const done = await settled(senior, caseA, p.d); assert.deepEqual(done.pages.map((x: any) => x.how), ["ai", "ai"]); assert.equal(sent.length, before + 2);
+  assert.equal((await pageOf(senior, caseA, p.d, 1)).text, "വായിച്ചു");
+  const [j] = (await owner.query("select * from jobs where document_id = $1 and kind = 'transcribe'", [p.d])).rows; assert.equal(Number(j.tokens_in), 20); assert.equal(j.model, "fake");
+  const log = (await A.call("GET", "/activity")).json.find((e: any) => e.action === "ai.pages_sent"); assert.deepEqual(log.detail.pages, [1, 2]);
+});
+
+test("a page the AI cannot read stays unread, and one that fails does not stop the rest", async () => {
+  const p = await add(senior, caseA, "mixed.pdf", await pdf([{ image: true }, { image: true }, { image: true }])), start = sent.length;
+  says = (n) => (n === start + 1 ? null : n === start + 2 ? "[blank page]" : "text");
+  await senior.call("POST", `/matters/${caseA}/documents/${p.d}/read`); let r = await settled(senior, caseA, p.d);
+  assert.equal(r.pages.filter((x: any) => x.how === "scan").length, 1); assert.match(r.job.message, /^Could not read page \d\.$/);
+  says = () => { throw new AiDown("The AI service is busy."); };
+  await senior.call("POST", `/matters/${caseA}/documents/${p.d}/read`); r = await settled(senior, caseA, p.d); assert.equal(r.job.status, "failed"); assert.equal(r.job.message, "The AI service is busy.");
+  says = () => "വായിച്ചു";
+});
+
+test("turning AI off stops a job that is already running", async () => {
+  const p = await add(senior, caseA, "long.pdf", await pdf(Array.from({ length: 9 }, () => ({ image: true })))), start = sent.length; let go = () => {}; const gate = new Promise<void>((r) => (go = r));
+  says = async () => { await gate; return "x"; };
+  await senior.call("POST", `/matters/${caseA}/documents/${p.d}/read`);
+  assert.equal((await senior.call("POST", `/matters/${caseA}/documents/${p.d}/read`)).status, 400, "not twice at once");
+  while (sent.length < start + 1) await new Promise((r) => setTimeout(r, 20));
+  await senior.call("PATCH", `/matters/${caseA}`, { aiAllowed: false }); go();
+  const r = await settled(senior, caseA, p.d); assert.equal(r.job.status, "failed"); assert.match(r.job.message, /no longer allowed/); assert.ok(sent.length - start <= 4, "only pages already on their way");
+  says = () => "വായിച്ചു"; await senior.call("PATCH", `/matters/${caseA}`, { aiAllowed: true });
+});
+
+test("a person's correction wins, keeps what was there before, and is recorded", async () => {
+  const p = await add(senior, caseA, "fix.pdf", await pdf([{ image: true }])), at = `/matters/${caseA}/documents/${p.d}/pages/1`;
+  await senior.call("POST", `/matters/${caseA}/documents/${p.d}/read`); await settled(senior, caseA, p.d);
+  assert.equal((await intern.call("PATCH", at, { text: "x" })).status, 403);
+  await senior.call("PATCH", at, { text: "first fix" }); await senior.call("PATCH", at, { text: "second fix" });
+  const t = (await senior.call("GET", at)).json; assert.equal(t.text, "second fix"); assert.equal(t.before, "വായിച്ചു"); assert.equal(t.how, "person"); assert.equal(t.by, "senior person");
+  const n = sent.length; await senior.call("POST", `/matters/${caseA}/read-scans`); await new Promise((r) => setTimeout(r, 200)); assert.equal((await senior.call("GET", at)).json.text, "second fix"); assert.equal((await settled(senior, caseA, p.d)).pages[0].how, "person");
+  assert.ok(sent.length >= n);
+});
+
+test("page text is encrypted, and other firms and unassigned people cannot reach it", async () => {
+  const rows = (await owner.query("select body from pages where document_id = $1", [docR])).rows; assert.equal(rows.length, 1); assert.ok(!rows[0].body.includes("secret"));
+  assert.equal((await other.call("GET", `/matters/${caseA}`)).status, 404, "other is not on this case");
+  for (const who of [B, other]) for (const [m, p, b] of [["GET", ""], ["GET", "/pages/1"], ["GET", "/pages/1/picture"], ["PATCH", "/pages/1", { text: "x" }], ["POST", "/read"], ["POST", "/retry"]] as const)
+    assert.equal((await who.call(m, `/matters/${caseA}/documents/${docR}${p}`, b)).status, 404, `${m} ${p}`);
+  for (const who of [B, other]) assert.equal((await who.call("POST", `/matters/${caseA}/read-scans`)).status, 404);
+  const own = (await B.call("POST", "/matters", { title: "B2", })).json.id; assert.equal((await B.call("GET", `/matters/${own}/documents/${docR}/pages/1`)).status, 404, "page under one's own case");
+  for (const t of ["pages", "jobs"]) { assert.equal((await raw(null, null, `select * from ${t}`)).length, 0); assert.equal((await raw(B, firmB, `select * from ${t} where firm_id = $1`, [firmA])).length, 0); assert.equal((await raw(other, firmA, `select * from ${t}${t === "pages" ? "" : " where matter_id = '" + caseA + "'"}`)).length, 0); }
+  assert.equal((await raw(B, firmB, "update pages set body = '', how = 'person', edited_by = $1 returning 1", [B.id])).length, 0);
+  await assert.rejects(raw(B, firmB, "insert into jobs (firm_id,matter_id,document_id,kind,requested_by) values ($1,$2,$3,'extract',$4)", [firmB, caseA, docR, B.id]), /row-level security/);
+  await assert.rejects(raw(B, firmB, "insert into pages (document_id,firm_id,n,body,how) values ($1,$2,99,'','file')", [docR, firmB]), /row-level security/);
+});
+
+test("a job left behind by a crash is picked up again, and stops if the person has lost access", async () => {
+  const c = (await senior.call("POST", "/matters", { title: "Crash" })).json.id; await senior.call("POST", `/matters/${c}/people`, { userId: other.id }); await senior.call("PATCH", `/matters/${c}`, { aiAllowed: true });
+  const p = await add(other, c, "s.pdf", await pdf([{ image: true }]));
+  const crash = "insert into jobs (firm_id,matter_id,document_id,kind,requested_by,status,beat_at,attempts) values ($1,$2,$3,'transcribe',$4,'running',now() - interval '10 minutes',1) returning id";
+  let j = (await owner.query(crash, [firmA, c, p.d, other.id])).rows[0].id; const state = async () => { for (let i = 0; i < 200; i++) { const r = (await owner.query("select status, message from jobs where id = $1", [j])).rows[0]; if (["done", "failed"].includes(r.status)) return r; await new Promise((r) => setTimeout(r, 50)); } throw new Error("stuck"); };
+  assert.equal((await state()).status, "done");
+  await owner.query("update pages set how = 'scan' where document_id = $1", [p.d]); await senior.call("DELETE", `/matters/${c}/people/${other.id}`); const n = sent.length;
+  j = (await owner.query(crash, [firmA, c, p.d, other.id])).rows[0].id; const r = await state(); assert.equal(r.status, "failed"); assert.match(r.message, /no longer has access/); assert.equal(sent.length, n);
 });
