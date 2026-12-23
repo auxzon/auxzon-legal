@@ -6,8 +6,10 @@ import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import helmet from "helmet";
 import { Ai, AI, claude } from "./ai";
 import { Auth, AuthController } from "./auth";
+import { ChronologyController } from "./chronology";
 import { CONFIG, Config } from "./config";
 import { Db } from "./db";
+import { Findings } from "./findings";
 import { Errors, Gate, Public } from "./http";
 import { Jobs } from "./jobs";
 import { Mail } from "./mail";
@@ -24,8 +26,8 @@ class HealthController { @Public() @Get() ok() { return { ok: true }; } }
 export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null) {
   @Module({
     imports: [ThrottlerModule.forRoot([{ limit: 300, ttl: 60_000 }])],
-    controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, MattersController],
-    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Storage, Vault, Reader, Jobs, Auth, { provide: AI, useValue: ai },
+    controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, MattersController],
+    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Storage, Vault, Reader, Findings, Jobs, Auth, { provide: AI, useValue: ai },
       { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })
   class AppModule {}

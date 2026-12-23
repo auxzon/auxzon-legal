@@ -1,6 +1,7 @@
 "use client";
 import { Check, ChevronDown, Ellipsis, Eye, EyeOff, FileText, LoaderCircle, X } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { ComponentType, createContext, FormEvent, Fragment, ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, Tone, User } from "./api";
 
@@ -21,6 +22,11 @@ export function Head({ title, crumbs, tags, sub, children }: { title: string; cr
       <h1>{title}{tags && <span className="tags">{tags}</span>}</h1>{sub && <p className="sub">{sub}</p>}</div>
     {children && <div className="acts">{children}</div>}
   </header>;
+}
+/** The parts of one case. */
+export function CaseTabs({ id }: { id: string }) {
+  const at = usePathname();
+  return <nav className="tabs" aria-label="Parts of this case">{[[`/cases/${id}`, "Documents"], [`/cases/${id}/chronology`, "Chronology"]].map(([href, label]) => <Link key={href} href={href!} aria-current={at === href ? "page" : undefined}>{label}</Link>)}</nav>;
 }
 export const Badge = ({ tone = "plain", busy, children }: { tone?: Tone; busy?: boolean; children: ReactNode }) => <span className={`badge ${tone}`}>{busy && <LoaderCircle size={13} className="spin" aria-hidden="true" />}{children}</span>;
 export function Avatar({ name, off }: { name: string; off?: boolean }) {

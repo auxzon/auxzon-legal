@@ -169,6 +169,8 @@ export class DocumentsController {
   @Roles("partner", "senior") @Delete(":doc")
   async remove(@Me() me: Session, @Param("id") m: string, @Param("doc") d: string) {
     await this.db.as(me, async (q) => {
+      // Unreviewed AI writing that rests on this paper goes with it. So does what names no source, and the summary, since they may draw on any paper.
+      await q("delete from findings where matter_id = $2 and origin = 'ai' and state = 'new' and first_body is null and (kind = 'summary' or id in (select finding_id from finding_sources where document_id = $1) or not exists (select 1 from finding_sources s where s.finding_id = findings.id))", [id(d), id(m)]);
       const [r] = await q("delete from documents where id = $1 and matter_id = $2 returning filename", [id(d), id(m)]);
       if (!r) throw new NotFoundException("Not found.");
       await audit(q, me, "document.deleted", { matterId: m, entityId: d, detail: { filename: r.filename } });

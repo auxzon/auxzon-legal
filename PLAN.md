@@ -67,13 +67,15 @@ The building is done. The measuring below is not.
 
 ### Step 2. Chronology and points to check
 
-- [ ] Events with date, short text, who asserts it, and quoted sources
-- [ ] Automatic check of each quote against its page: found, found only in an AI reading of a scan, or not found
-- [ ] Click a source, see the page with the words marked
-- [ ] Accept, edit, reject or add events. A new run never overwrites reviewed ones
-- [ ] Contradictions, weaknesses, missing papers, possible deadlines (always "to be confirmed")
-- [ ] Parties, facts in dispute, one-page case summary
-- [ ] Export to Word
+- [x] Events with date, short text, who asserts it, and quoted sources
+- [x] Automatic check of each quote against its page: found, found only in an AI reading of a scan, or not found
+- [x] Click a source, see the page with the words marked
+- [x] Accept, edit, reject or add events. A new run never overwrites reviewed ones
+- [x] Contradictions, weaknesses, missing papers, possible deadlines (always "to be confirmed")
+- [x] Parties, facts in dispute, one-page case summary
+- [x] Export to Word
+
+The building is done, and tested only with a stand-in AI. The measuring below is not.
 
 **Done when:** advocates have made a chronology by hand for 10 test bundles, and we have measured what the AI missed and what it got wrong against theirs. No false quote is ever shown as found.
 
