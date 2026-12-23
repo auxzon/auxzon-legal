@@ -1,0 +1,39 @@
+import { z } from "zod";
+
+const blank = (v: unknown) => (v === "" ? undefined : v);
+const schema = z.object({
+  NODE_ENV: z.string().default("development"),
+  DATABASE_APP_URL: z.string().min(1),
+  DATABASE_AUTH_URL: z.string().min(1),
+  MASTER_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes in base64"),
+  WEB_ORIGIN: z.string().url().transform((u) => new URL(u).origin),
+  API_PORT: z.coerce.number().default(4000),
+  TRUST_PROXY: z.coerce.number().int().min(0).default(1),
+  STORAGE: z.enum(["local", "s3"]).default("local"),
+  LOCAL_STORAGE_DIR: z.string().default("../../.data/files"),
+  S3_BUCKET: z.preprocess(blank, z.string().optional()),
+  S3_REGION: z.string().default("ap-south-1"),
+  S3_ENDPOINT: z.preprocess(blank, z.string().url().optional()),
+  S3_ACCESS_KEY_ID: z.preprocess(blank, z.string().optional()),
+  S3_SECRET_ACCESS_KEY: z.preprocess(blank, z.string().optional()),
+  SMTP_URL: z.preprocess(blank, z.string().optional()),
+  MAIL_FROM: z.string().default("Auxzon Legal <no-reply@example.com>"),
+}).superRefine((c, ctx) => {
+  const need = (ok: unknown, message: string) => { if (!ok) ctx.addIssue({ code: "custom", message }); };
+  if (c.STORAGE === "s3") need(c.S3_BUCKET, "S3_BUCKET is needed when STORAGE=s3");
+  if (c.NODE_ENV === "production") {
+    need(c.WEB_ORIGIN.startsWith("https://"), "WEB_ORIGIN must be https in production");
+    need(c.STORAGE === "s3", "STORAGE must be s3 in production");
+    need(c.SMTP_URL, "SMTP_URL is needed in production");
+  }
+});
+
+export type Config = z.infer<typeof schema>;
+export const CONFIG = Symbol("config");
+
+export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+  const r = schema.safeParse(env);
+  // Names and reasons only: never print the values, they are secrets.
+  if (!r.success) throw new Error("Bad configuration:\n" + r.error.issues.map((i) => `  ${i.path.join(".")} ${i.message}`).join("\n"));
+  return r.data;
+}

@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { Client } from "pg";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import { createApp } from "../src/app";
+import { loadConfig } from "../src/config";
+import { currentStep, totp } from "../src/crypto";
+import { Mail } from "../src/mail";
+import { migrate } from "../src/migrate";
+
+const ORIGIN = "http://web.test", PW = "correct horse battery";
+const ownerUrl = process.env.TEST_DATABASE_URL!;
+if (!ownerUrl || !/test/.test(new URL(ownerUrl).pathname)) throw new Error("Set TEST_DATABASE_URL to a database with 'test' in its name. It will be wiped.");
+const as = (user: string) => { const u = new URL(ownerUrl); u.username = user; u.password = "test-" + user; return u.toString(); };
+const files = mkdtempSync(join(tmpdir(), "auxzon-"));
+let app: NestExpressApplication, base: string, owner: Client, mail: Mail;
+
+const unbase32 = (s: string) => { const bits = [...s].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join(""); return Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2))); };
+class Person {
+  cookie = ""; secret = Buffer.alloc(0); id = ""; codes: string[] = []; step = 0;
+  constructor(public email: string) {}
+  async call(method: string, path: string, body?: unknown, origin: string | null = ORIGIN) {
+    const form = body instanceof FormData;
+    const r = await fetch(base + path, { method, headers: { ...(origin && { origin }), ...(this.cookie && { cookie: this.cookie }), ...(body && !form ? { "content-type": "application/json" } : {}) }, body: form ? body : body ? JSON.stringify(body) : undefined });
+    const set = r.headers.get("set-cookie"); if (set) this.cookie = set.split(";")[0]!;
+    const buf = Buffer.from(await r.arrayBuffer()); let json: any; try { json = JSON.parse(buf.toString()); } catch { /* a file */ }
+    return { status: r.status, json, buf, headers: r.headers };
+  }
+  /** A code not used before. The server accepts one step ahead. */
+  code() { const s = Math.max(currentStep(), this.step + 1); this.step = s; return totp(this.secret, s); }
+  async setUp() {
+    this.secret = unbase32((await this.call("POST", "/auth/two-step/setup")).json.secret);
+    const r = await this.call("POST", "/auth/two-step", { code: this.code() });
+    assert.equal(r.status, 200, r.json?.message); this.codes = r.json.recoveryCodes;
+    this.id = (await this.call("GET", "/auth/me")).json.id; return this;
+  }
+}
+const link = async (to: string) => { for (let i = 0; i < 50; i++) { const m = [...mail.outbox].reverse().find((m) => m.to === to && m.text.includes("#")); if (m) return m.text.match(/#(\S+)/)![1]!; await new Promise((r) => setTimeout(r, 10)); } throw new Error("no email to " + to); };
+async function firm(name: string, email: string) {
+  const p = new Person(email); await p.call("POST", "/auth/signup", { email });
+  const r = await p.call("POST", "/auth/signup/complete", { token: await link(email), firm: name, name: "Partner " + name, password: PW });
+  assert.equal(r.status, 200, r.json?.message); return p.setUp();
+}
+async function join_(by: Person, email: string, role: string) {
+  assert.equal((await by.call("POST", "/team/invites", { email, role })).status, 201);
+  const p = new Person(email); const r = await p.call("POST", "/auth/invite/accept", { token: await link(email), name: role + " person", password: PW });
+  assert.equal(r.status, 200, r.json?.message); return p.setUp();
+}
+const upload = (p: Person, m: string, name: string, data: Buffer | string) => { const f = new FormData(); f.set("file", new Blob([data as any]), name); return p.call("POST", `/matters/${m}/documents`, f); };
+/** Straight to the database with the API's own role, as if the API had a hole in it. */
+async function raw(who: { id: string } | null, firmId: string | null, sql: string, params: unknown[] = []) {
+  const c = new Client({ connectionString: as("auxzon_app") }); await c.connect();
+  try { await c.query("begin"); if (who) await c.query("select set_config('app.firm_id',$1,true), set_config('app.user_id',$2,true)", [firmId, who.id]); return (await c.query(sql, params)).rows; }
+  finally { await c.end(); }
+}
+
+let A: Person, B: Person, senior: Person, junior: Person, intern: Person, firmA: string, firmB: string, caseA: string, docA: string;
+before(async () => {
+  owner = new Client({ connectionString: ownerUrl }); await owner.connect();
+  await owner.query("drop schema public cascade; create schema public");
+  await migrate(ownerUrl, as("auxzon_app"), as("auxzon_auth"));
+  app = await createApp(loadConfig({ NODE_ENV: "test", DATABASE_APP_URL: as("auxzon_app"), DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: randomBytes(32).toString("base64"), WEB_ORIGIN: ORIGIN, LOCAL_STORAGE_DIR: files, TRUST_PROXY: "1" }));
+  // The per-minute limits would stop the tests themselves. They have their own test below.
+  const { ThrottlerStorage } = await import("@nestjs/throttler"); const st: any = app.get(ThrottlerStorage), inc = st.increment.bind(st);
+  let limited = false; (globalThis as any).limit = (v: boolean) => (limited = v);
+  st.increment = async (...a: any[]) => (limited ? inc(...a) : { totalHits: 1, timeToExpire: 60, isBlocked: false, timeToBlockExpire: 0 });
+  await app.listen(0, "127.0.0.1"); base = (await app.getUrl()) + "/api"; mail = app.get(Mail);
+  A = await firm("Firm A", "a@firm-a.test"); B = await firm("Firm B", "b@firm-b.test");
+  senior = await join_(A, "senior@firm-a.test", "senior"); junior = await join_(A, "junior@firm-a.test", "junior"); intern = await join_(A, "intern@firm-a.test", "intern");
+  const f = await owner.query("select id, name from firms"); firmA = f.rows.find((r) => r.name === "Firm A").id; firmB = f.rows.find((r) => r.name === "Firm B").id;
+  caseA = (await senior.call("POST", "/matters", { title: "Secret case A" })).json.id;
+  docA = (await upload(senior, caseA, "രസീത്.txt", "രസീത് secret words")).json.id;
+});
+after(async () => { await app?.close(); await owner?.end(); });
+
+test("another firm cannot see, change or guess at a case", async () => {
+  assert.deepEqual((await B.call("GET", "/matters")).json, []);
+  for (const [m, p, b] of [["GET", `/matters/${caseA}`], ["PATCH", `/matters/${caseA}`, { title: "x" }], ["POST", `/matters/${caseA}/people`, { userId: B.id }], ["DELETE", `/matters/${caseA}/people/${senior.id}`], ["GET", `/matters/${caseA}/documents/${docA}/file`], ["PATCH", `/matters/${caseA}/documents/${docA}`, { title: "x" }], ["DELETE", `/matters/${caseA}/documents/${docA}`], ["PATCH", `/team/${senior.id}`, { role: "intern" }], ["POST", `/team/${senior.id}/reset-two-step`]] as const)
+    assert.equal((await B.call(m, p, b)).status, 404, `${m} ${p}`);
+  assert.equal((await upload(B, caseA, "x.txt", "x")).status, 404);
+  const own = (await B.call("POST", "/matters", { title: "B" })).json.id;
+  assert.equal((await B.call("POST", `/matters/${own}/people`, { userId: senior.id })).status, 404, "cannot add another firm's person");
+  assert.equal((await B.call("GET", `/matters/${own}/documents/${docA}/file`)).status, 404, "document id under one's own case");
+  assert.ok(!JSON.stringify((await B.call("GET", "/activity")).json).includes("Secret"));
+});
+
+test("the database itself refuses, even if the API had a hole", async () => {
+  for (const t of ["firms", "matters", "matter_members", "documents", "audit_log"]) assert.equal((await raw(null, null, `select * from ${t}`)).length, 0, t + " with nobody signed in");
+  assert.equal((await raw(B, firmB, "select * from matters where id = $1", [caseA])).length, 0);
+  assert.equal((await raw(B, firmA, "select * from matters")).length, 0, "claiming another firm's id does not help");
+  assert.equal((await raw(B, firmB, "select id from users where firm_id = $1", [firmA])).length, 0);
+  const denied = (p: Promise<unknown>) => assert.rejects(p, /permission denied|row-level security|foreign key/);
+  await denied(raw(B, firmB, "insert into documents (id,firm_id,matter_id,title,filename,mime,size,sha256,file_key,uploaded_by) values (gen_random_uuid(),$1,$2,'x','x','x',1,'x','x',$3)", [firmB, caseA, B.id]));
+  await denied(raw(B, firmB, "insert into matters (id,firm_id,title,created_by) values (gen_random_uuid(),$1,'x',$2)", [firmA, B.id]));
+  await denied(raw(A, firmA, "select password_hash from users")); await denied(raw(A, firmA, "select totp_secret from users")); await denied(raw(A, firmA, "select * from sessions")); await denied(raw(A, firmA, "select token_hash from email_tokens"));
+  const forge = (firm: string, user: string) => raw(B, firmB, "insert into audit_log (firm_id, user_id, action) values ($1,$2,'login')", [firm, user]);
+  await denied(forge(firmA, B.id)); await denied(forge(firmB, senior.id));
+  await denied(raw(A, firmA, "update audit_log set action = 'x'")); await denied(raw(A, firmA, "delete from audit_log")); await denied(raw(A, firmA, "update matters set firm_id = $1", [firmB]));
+  const c = new Client({ connectionString: as("auxzon_auth") }); await c.connect();
+  await denied(c.query("select * from matters")); await denied(c.query("select * from documents")); await c.end();
+});
+
+test("inside a firm, a case is visible only to assigned people and partners", async () => {
+  assert.equal((await junior.call("GET", `/matters/${caseA}`)).status, 404); assert.equal((await intern.call("GET", `/matters/${caseA}`)).status, 404);
+  assert.equal((await A.call("GET", `/matters/${caseA}`)).status, 200, "partner");
+  await senior.call("POST", `/matters/${caseA}/people`, { userId: intern.id });
+  assert.equal((await intern.call("GET", `/matters/${caseA}`)).status, 200); assert.equal((await intern.call("GET", "/matters")).json.length, 1);
+  assert.equal((await senior.call("DELETE", `/matters/${caseA}/people/${intern.id}`)).status, 200);
+  assert.equal((await intern.call("GET", `/matters/${caseA}/documents/${docA}/file`)).status, 404, "access ends at once");
+});
+
+test("roles limit what a person can do", async () => {
+  await senior.call("POST", `/matters/${caseA}/people`, { userId: intern.id });
+  for (const [m, p, b] of [["POST", "/matters", { title: "x" }], ["PATCH", `/matters/${caseA}`, { title: "x" }], ["POST", `/matters/${caseA}/people`, { userId: junior.id }], ["DELETE", `/matters/${caseA}/documents/${docA}`], ["PATCH", `/matters/${caseA}/documents/${docA}`, { title: "x" }], ["POST", "/team/invites", { email: "x@x.test", role: "partner" }], ["PATCH", `/team/${intern.id}`, { role: "partner" }], ["GET", "/activity"]] as const)
+    assert.equal((await intern.call(m, p, b)).status, 403, `${m} ${p}`);
+  assert.equal((await raw(intern, firmA, "update users set role = 'partner' where id = $1 returning id", [intern.id])).length, 0, "and in the database");
+  assert.equal((await raw(intern, firmA, "delete from documents returning id")).length, 0);
+  assert.equal((await upload(intern, caseA, "note.txt", "work")).status, 201, "an assigned intern can add documents");
+  assert.deepEqual((await intern.call("GET", "/team")).json.invites, []);
+});
+
+test("a restricted case is hidden from other partners and never left with nobody", async () => {
+  const p2 = await join_(A, "p2@firm-a.test", "partner"), m = (await senior.call("POST", "/matters", { title: "Wall" })).json.id;
+  assert.equal((await p2.call("GET", `/matters/${m}`)).status, 200);
+  assert.equal((await senior.call("PATCH", `/matters/${m}`, { restricted: true })).status, 200);
+  assert.equal((await p2.call("GET", `/matters/${m}`)).status, 404);
+  assert.ok(!(await p2.call("GET", "/activity")).json.some((e: any) => e.detail.title === "Wall"));
+  assert.equal((await senior.call("DELETE", `/matters/${m}/people/${senior.id}`)).status, 400);
+  const r = await p2.call("PATCH", `/team/${senior.id}`, { active: false }); assert.equal(r.status, 400); assert.match(r.json.message, /1 restricted case/);
+  // A partner who restricts a case they were not assigned to stays on it.
+  const o = (await senior.call("POST", "/matters", { title: "Other" })).json.id;
+  await p2.call("PATCH", `/matters/${o}`, { restricted: true }); assert.equal((await p2.call("GET", `/matters/${o}`)).status, 200);
+});
+
+test("documents are encrypted where they are stored and come back unchanged", async () => {
+  const all = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? all(join(d, f)) : [join(d, f)]));
+  const stored = all(files); assert.ok(stored.length); for (const f of stored) assert.ok(!readFileSync(f).includes("secret words"));
+  const r = await senior.call("GET", `/matters/${caseA}/documents/${docA}/file`);
+  assert.equal(r.buf.toString(), "രസീത് secret words"); assert.match(r.headers.get("content-disposition")!, /^attachment; filename\*=UTF-8''%E0%B4%B0/);
+  const f = stored.find((f) => f.endsWith(docA))!;
+  assert.equal((await upload(senior, caseA, "a.pdf", Buffer.from("MZ\0\0evil"))).status, 400, "type comes from the content");
+  assert.equal((await upload(senior, caseA, "big.txt", Buffer.alloc(26 * 1024 * 1024, 97))).status, 413);
+  assert.equal((await senior.call("DELETE", `/matters/${caseA}/documents/${docA}`)).status, 200); assert.throws(() => statSync(f));
+});
+
+test("nothing opens without the second step, and codes work once", async () => {
+  const p = new Person(junior.email); p.secret = junior.secret; p.step = junior.step;
+  assert.equal((await p.call("GET", "/matters")).status, 401);
+  assert.equal((await p.call("POST", "/auth/login", { email: p.email, password: PW })).status, 200);
+  assert.equal((await p.call("GET", "/matters")).status, 401, "password alone is not enough");
+  assert.equal((await p.call("POST", "/auth/two-step/setup")).status, 400, "cannot replace the second step with only a password");
+  assert.equal((await p.call("POST", "/auth/two-step", { code: totp(p.secret, p.step) })).status, 401, "a used code");
+  const before = p.cookie; assert.equal((await p.call("POST", "/auth/two-step", { code: junior.codes[0] })).status, 200, "a recovery code");
+  assert.equal((await p.call("GET", "/matters")).status, 200);
+  const old = new Person(p.email); old.cookie = before; assert.equal((await old.call("GET", "/auth/me")).status, 401, "the first token is gone");
+  await old.call("POST", "/auth/login", { email: p.email, password: PW }); assert.equal((await old.call("POST", "/auth/two-step", { code: junior.codes[0] })).status, 401, "a used recovery code");
+  await p.call("POST", "/auth/logout", { everywhere: true }); assert.equal((await junior.call("GET", "/matters")).status, 401);
+});
+
+test("guessing is stopped", async () => {
+  const p = new Person("intern@firm-a.test"); for (let i = 0; i < 5; i++) assert.equal((await p.call("POST", "/auth/login", { email: p.email, password: "wrong" })).status, 401);
+  const right = await p.call("POST", "/auth/login", { email: p.email, password: PW }), unknown = await p.call("POST", "/auth/login", { email: "nobody@x.test", password: PW });
+  assert.equal(right.status, 401, "locked"); assert.equal(right.json.message, unknown.json.message, "the answer does not reveal who has an account");
+  (globalThis as any).limit(true); let last = 0; for (let i = 0; i < 22; i++) last = (await p.call("POST", "/auth/login", { email: "n@x.test", password: "x" })).status; (globalThis as any).limit(false); assert.equal(last, 429);
+});
+
+test("requests from another site are refused", async () => {
+  assert.equal((await A.call("POST", "/matters", { title: "x" }, "https://evil.test")).status, 403); assert.equal((await A.call("POST", "/matters", { title: "x" }, null)).status, 403);
+});
+
+test("password reset signs everyone out and its link works once", async () => {
+  const p = await firm("Firm C", "c@firm-c.test"), q = new Person(p.email); mail.outbox.length = 0;
+  assert.equal((await q.call("POST", "/auth/forgot", { email: p.email })).status, 202); assert.equal((await q.call("POST", "/auth/forgot", { email: "nobody@x.test" })).status, 202);
+  const t = await link(p.email); assert.ok(!mail.outbox.some((m) => m.to === "nobody@x.test"));
+  assert.equal((await q.call("POST", "/auth/reset", { token: t, password: "short" })).status, 400);
+  assert.equal((await q.call("POST", "/auth/reset", { token: t, password: "another long password" })).status, 200);
+  assert.equal((await q.call("POST", "/auth/reset", { token: t, password: "another long password" })).status, 400);
+  assert.equal((await p.call("GET", "/matters")).status, 401); assert.equal((await q.call("POST", "/auth/login", { email: p.email, password: PW })).status, 401);
+});
+
+test("the team stays manageable, and leaving ends access at once", async () => {
+  assert.equal((await B.call("PATCH", `/team/${B.id}`, { role: "senior" })).status, 400, "last partner");
+  const x = await join_(B, "x@firm-b.test", "assistant"); assert.equal((await x.call("GET", "/matters")).status, 200);
+  assert.equal((await B.call("PATCH", `/team/${x.id}`, { active: false })).status, 200); assert.equal((await x.call("GET", "/matters")).status, 401);
+  assert.equal((await new Person("y@y.test").call("POST", "/auth/invite/accept", { token: "nope", name: "Someone", password: PW })).status, 400);
+  await B.call("POST", "/team/invites", { email: "a@firm-a.test", role: "partner" });
+  assert.equal((await new Person("a").call("POST", "/auth/invite/accept", { token: await link("a@firm-a.test"), name: "Someone", password: PW })).status, 400, "an existing account cannot be taken over by inviting it");
+  const y = await join_(B, "z@firm-b.test", "junior"); assert.equal((await B.call("POST", `/team/${y.id}/reset-two-step`)).status, 200); assert.equal((await y.call("GET", "/auth/me")).status, 401);
+});
+
+test("tampering with the activity log is detected", async () => {
+  await Promise.all(Array.from({ length: 12 }, (_, i) => B.call("POST", "/matters", { title: "Case " + i })));
+  assert.equal((await B.call("GET", "/activity/check")).json.brokenAt, null);
+  const { rows } = await owner.query("select id from audit_log where firm_id = $1 order by id offset 3 limit 2", [firmB]);
+  await owner.query("begin"); await owner.query("update audit_log set detail = '{\"x\":1}' where id = $1", [rows[0].id]); await owner.query("commit");
+  assert.equal((await B.call("GET", "/activity/check")).json.brokenAt, rows[0].id);
+  assert.equal((await A.call("GET", "/activity/check")).json.brokenAt, null, "firms have separate chains");
+});
+
+test("the API refuses to run with a database role that skips the rules", async () => {
+  await assert.rejects((async () => (await createApp(loadConfig({ NODE_ENV: "test", DATABASE_APP_URL: ownerUrl, DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: randomBytes(32).toString("base64"), WEB_ORIGIN: ORIGIN }))).init())(), /bypasses row-level security/);
+});
