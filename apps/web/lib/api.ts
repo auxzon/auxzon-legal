@@ -30,12 +30,16 @@ export function useApi<T = any>(path: string | null) {
 }
 export interface Job { kind: "extract" | "transcribe"; status: "queued" | "running" | "done" | "failed"; done: number; total: number; message: string }
 export const working = (j?: Job | null) => j?.status === "queued" || j?.status === "running";
-/** One line on how far a document has been read. */
-export function readState(d: { pages: number; unread: number; job: Job | null }) {
-  const j = d.job, count = (n: number) => `${n} page${n === 1 ? "" : "s"}`;
-  if (working(j)) return j!.kind === "extract" ? "Reading the file…" : j!.total ? `AI is reading: ${j!.done} of ${count(j!.total)}` : "Waiting for AI…";
-  const now = !d.pages ? "Not read" : !d.unread ? `${count(d.pages)}, all read` : `${count(d.pages)}, ${d.unread} scanned and not read`;
-  return j?.message ? `${now}. ${j.message}` : now;
+export type Tone = "good" | "warn" | "bad" | "info" | "plain";
+/** How far a document has been read, as a short label and, if something went wrong, why. */
+export function reading(d: { pages: number; unread: number; unchecked: number; job: Job | null }): { tone: Tone; label: string; note?: string } {
+  const j = d.job, note = j?.message || undefined;
+  if (working(j)) return { tone: "info", label: j!.kind === "extract" ? "Reading file" : j!.total ? `AI reading ${j!.done} of ${j!.total}` : "Waiting for AI" };
+  if (!d.pages) return j?.status === "failed" ? { tone: "bad", label: "Could not read", note } : { tone: "plain", label: "Not read" };
+  if (d.unread) return { tone: "warn", label: d.unread === d.pages ? "Not read" : `${d.unread} of ${d.pages} not read`, note };
+  if (d.unchecked) return { tone: "info", label: `${d.unchecked} to check`, note };
+  return { tone: "good", label: "Read", note };
 }
+export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 export const day = (v: string) => new Date(v).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 export const size = (n: number) => (n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");

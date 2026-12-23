@@ -52,7 +52,7 @@ export class ReadingController {
     return this.db.as(me, async (q) => {
       const { file_key, ...r } = await this.doc(q, m, d);
       return {
-        ...r, ai: !!this.ai, ai_allowed: (await q("select ai_allowed from matters where id = $1", [m]))[0].ai_allowed,
+        ...r, ai: !!this.ai, ...(await q("select ai_allowed, title as matter from matters where id = $1", [m]))[0],
         pages: await q("select n, how from pages where document_id = $1 order by n", [d]),
         job: (await q("select kind, status, done, total, message from jobs where document_id = $1 order by created_at desc, id limit 1", [d]))[0] ?? null,
       };

@@ -29,7 +29,12 @@ export class MattersController {
   list(@Me() me: Session) {
     return this.db.as(me, (q) => q(`select m.id, m.title, m.case_number, m.court, m.side, m.status, m.restricted, m.updated_at,
       (select count(*)::int from documents d where d.matter_id = m.id) as documents,
-      exists (select 1 from matter_members x where x.matter_id = m.id and x.user_id = $1) as mine
+      exists (select 1 from matter_members x where x.matter_id = m.id and x.user_id = $1) as mine,
+      (select coalesce(jsonb_agg(u.name order by u.name), '[]') from matter_members x join users u on u.id = x.user_id where x.matter_id = m.id and u.active) as people,
+      (select count(*)::int from pages p join documents d on d.id = p.document_id where d.matter_id = m.id and p.how in ('scan', 'font')) as unread,
+      (select count(*)::int from pages p join documents d on d.id = p.document_id where d.matter_id = m.id and p.how = 'ai') as unchecked,
+      (select count(*)::int from documents d where d.matter_id = m.id and not exists (select 1 from pages p where p.document_id = d.id)
+        and (select j.status from jobs j where j.document_id = d.id order by j.created_at desc, j.id limit 1) = 'failed') as failed
       from matters m order by m.status desc, m.updated_at desc`, [me.userId]));
   }
   @Roles("partner", "senior", "junior") @Post()
@@ -51,6 +56,7 @@ export class MattersController {
         people: await q("select u.id, u.name, u.role, u.active from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
         documents: await q(`select d.id, d.title, d.filename, d.mime, d.size, d.do_not_quote, d.no_ai, d.created_at, u.name as uploaded_by,
           (select count(*)::int from pages p where p.document_id = d.id) as pages, (select count(*)::int from pages p where p.document_id = d.id and p.how in ('scan', 'font')) as unread,
+          (select count(*)::int from pages p where p.document_id = d.id and p.how = 'ai') as unchecked,
           (select jsonb_build_object('kind', j.kind, 'status', j.status, 'done', j.done, 'total', j.total, 'message', j.message) from jobs j where j.document_id = d.id order by j.created_at desc, j.id limit 1) as job
           from documents d join users u on u.id = d.uploaded_by where d.matter_id = $1 order by d.created_at, d.id`, [m]),
       };

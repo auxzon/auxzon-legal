@@ -1,0 +1,58 @@
+"use client";
+import { ChevronLeft, ChevronRight, Download, RotateCcw, Sparkles } from "lucide-react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { day, plural, reading, Tone, useApi, working } from "@/lib/api";
+import { api, Badge, Head, Loading, Problem, useAction, useMe, useTools } from "@/lib/ui";
+
+const HOW: Record<string, [Tone, string, string]> = {
+  file: ["good", "From the file", "This text was stored in the file itself."], ai: ["info", "Read by AI", "Compare it with the page before relying on it."],
+  scan: ["warn", "Not read", "This page is a picture and has not been read."], font: ["warn", "Not read", "This page uses an old font that turns into wrong letters, so its text cannot be used. AI can read it from the picture."],
+};
+const blank = (how: string) => how === "scan" || how === "font";
+export default function Page() { return <Suspense><Paper /></Suspense>; }
+function Paper() {
+  const { id, doc } = useParams<{ id: string; doc: string }>(), me = useMe(), router = useRouter(), base = `/matters/${id}/documents/${doc}`;
+  const { data: d, error, reload } = useApi(base), a = useAction(), lawyer = ["partner", "senior", "junior"].includes(me.role), busy = working(d?.job);
+  const n = Math.min(Math.max(1, Math.trunc(Number(useSearchParams().get("page"))) || 1), d?.pages.length || 1), here = d?.pages[n - 1];
+  useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
+  if (error && !d) return <Problem>{error === "Not found." ? "This document does not exist, or you are not assigned to its case." : error}</Problem>;
+  if (!d) return <Loading />;
+  const go = (p: number) => router.replace(`/cases/${id}/documents/${doc}?page=${p}`, { scroll: false }), picture = d.mime === "application/pdf" || d.mime.startsWith("image/");
+  const read = (pages?: number[]) => api(base + "/read", "POST", pages ? { pages } : {}).then(reload);
+  const count = (f: (how: string) => boolean) => d.pages.filter((p: any) => f(p.how)).length, unread = count(blank), ai = d.ai && d.ai_allowed && !d.no_ai && lawyer && picture;
+  const r = reading({ pages: d.pages.length, unread, unchecked: count((h) => h === "ai"), job: d.job });
+  return <>
+    <Head title={d.title} crumbs={[["/cases", "Cases"], [`/cases/${id}`, d.matter]]} tags={<><Badge tone={r.tone} busy={busy}>{r.label}</Badge>{d.do_not_quote && <Badge>Do not quote</Badge>}{d.no_ai && <Badge>Kept from AI</Badge>}</>} sub={r.note}>
+      <a className="button" href={`/api${base}/file`}><Download size={16} />Download</a>
+      {ai && unread > 0 && <button className="primary" disabled={busy || a.busy} onClick={() => a.run(() => read())}><Sparkles size={16} />Read {plural(unread, "page")} with AI</button>}
+    </Head>
+    {a.note}
+    {!d.pages.length && (busy ? <Loading rows={3} /> : <button onClick={() => a.run(() => api(base + "/retry", "POST").then(reload))}><RotateCcw size={16} />Try reading it again</button>)}
+    {here && <div className={picture ? "viewer" : "viewer one"}>
+      <div className="tools"><nav className="pager" aria-label="Pages"><button className="icon" aria-label="Previous page" disabled={n <= 1} onClick={() => go(n - 1)}><ChevronLeft size={18} /></button>
+        <label>Page <select aria-label="Page" value={n} onChange={(e) => go(Number(e.target.value))}>{d.pages.map((p: any) => <option key={p.n} value={p.n}>{p.n}{blank(p.how) ? ", not read" : p.how === "ai" ? ", to check" : ""}</option>)}</select> of {d.pages.length}</label>
+        <button className="icon" aria-label="Next page" disabled={n >= d.pages.length} onClick={() => go(n + 1)}><ChevronRight size={18} /></button></nav></div>
+      {picture && <div className="desk"><img key={n} src={`/api${base}/pages/${n}/picture`} alt={`Page ${n} as it looks in the file`} /></div>}
+      <Text key={`${n}-${here.how}`} base={base} n={n} edit={lawyer} again={ai && !busy && !blank(here.how) ? () => read([n]) : undefined} done={reload} />
+    </div>}
+  </>;
+}
+
+function Text({ base, n, edit, again, done }: { base: string; n: number; edit: boolean; again?: () => Promise<unknown>; done: () => Promise<unknown> }) {
+  const { data: p, error, reload } = useApi(`${base}/pages/${n}`), { toast, confirm } = useTools(), [draft, setDraft] = useState<string | null>(null), [old, setOld] = useState(false), a = useAction();
+  if (error && !p) return <Problem>{error}</Problem>;
+  if (!p) return <section className="words"><Loading rows={4} /></section>;
+  const unread = blank(p.how), [tone, label, say] = p.how === "person" ? ["good", "Checked", `Checked by ${p.by} on ${day(p.at)}.`] as [Tone, string, string] : HOW[p.how]!;
+  const save = () => a.run(async () => { await api(`${base}/pages/${n}`, "PATCH", { text: draft }); setDraft(null); toast(`Page ${n} saved as checked`); await reload(); await done(); });
+  return <section className="words" aria-label={`Text of page ${n}`}>
+    <div className="how"><Badge tone={tone}>{label}</Badge><span>{say}</span></div>
+    {draft !== null ? <textarea aria-label={`Text of page ${n}`} maxLength={100000} value={draft} autoFocus onChange={(e) => setDraft(e.target.value)} />
+      : p.text ? <div className="text">{old && <p className="soft">Text before correction</p>}{old ? p.before : p.text}</div> : <p className="text soft">{unread ? "There is no text for this page yet." : "Nothing is written on this page."}</p>}
+    {a.note}
+    <div className="foot">{draft !== null ? <><button onClick={() => setDraft(null)}>Cancel</button><button className="primary" disabled={a.busy} onClick={save}>{a.busy ? "Please wait…" : "Save as checked"}</button></> : <>
+      {p.before !== null && <button onClick={() => setOld(!old)}>{old ? "Show the checked text" : "Show the text before correction"}</button>}
+      {again && !old && <button onClick={() => confirm({ title: "Read this page with AI?", body: "The text shown now will be replaced by a new AI reading. You will need to check it again.", action: "Read with AI", safe: true, run: again })}>{p.how === "ai" ? "Read again with AI" : "Read with AI"}</button>}
+      {edit && !old && <button className={p.how === "ai" ? "primary" : ""} onClick={() => setDraft(p.text)}>{unread ? "Type it in" : p.how === "ai" ? "Check or correct" : "Correct"}</button>}</>}</div>
+  </section>;
+}
