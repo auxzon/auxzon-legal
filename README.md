@@ -2,7 +2,7 @@
 
 Case workspace for Indian advocates and law firms. The aim: upload a case bundle, get a chronology with page references, then a first draft in the firm's own format, with every statement traceable to a page and every result reviewed by an advocate.
 
-**Status: foundation and document reading. Do not put real client papers in it yet.** See [Before real client data](#before-real-client-data).
+**Status: in development, up to first drafts. Do not put real client papers in it yet.** See [Before real client data](#before-real-client-data).
 
 ## What works today
 
@@ -17,10 +17,12 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Chronology | Events, points to check, parties, disputes and a summary, made by AI or by hand. Every quote is checked against its page. People accept, edit or reject each entry. Export to Word |
 | Ask | Questions in English or Malayalam, answered only from the case's own papers with a checked source for each fact. Answers are kept for the people on the case |
 | Search | Finds pages by their words, in English or Malayalam, without AI |
+| Drafts | Written statement, plaint, notices, affidavit and interim application in the firm's own format, from accepted entries only. Sources for each paragraph, gaps marked, every version kept, comparison, approval by a named advocate, export to Word |
+| Formats | The firm's own formats from Word files. A partner approves the exact text before it is used |
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
 | Activity log | Who did what, with a check that detects altered entries |
 
-Drafting is not built yet. A clickable prototype of it, on an invented case, is in [`prototype/`](prototype).
+An earlier clickable prototype, on an invented case, is in [`prototype/`](prototype).
 
 ## Run it locally
 
@@ -50,7 +52,7 @@ Open http://localhost:3000. Without a mail server, emails such as the sign-up li
 
 ## Turn on AI
 
-AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and `AI_MODEL` in `.env`. **Use invented papers only for now.** Page pictures, and for a chronology or a question the text of the case, then go to Anthropic's API, and some models keep requests for up to 30 days, so check the terms of the model you choose. If a safety filter declines a page, Anthropic retries it on another of its own models.
+AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and `AI_MODEL` in `.env`. **Use invented papers only for now.** Page pictures, for a chronology or a question the text of the case, and for a draft the accepted entries, the format, your instructions and the paper being answered, then go to Anthropic's API, and some models keep requests for up to 30 days, so check the terms of the model you choose. If a safety filter declines a page, Anthropic retries it on another of its own models.
 
 ## Test
 
@@ -61,7 +63,7 @@ docker compose exec postgres createdb -U auxzon_owner auxzon_test
 TEST_DATABASE_URL=postgres://auxzon_owner:dev-owner@localhost:5432/auxzon_test npm test
 ```
 
-To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, set it up in `.env` and run this. It uses an invented case and costs money:
+To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, and have it draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
 
 ```bash
 npm run eval
@@ -87,6 +89,8 @@ apps/api          NestJS API
   src/findings.ts Stores entries encrypted, checks their quotes, and protects what a person has reviewed
   src/search.ts   Word search over pages held in memory
   src/questions.ts  Asking, saved answers, and search
+  src/drafts.ts   Formats, drafts, versions and approval
+  src/outlines.ts The standard outlines, for firms with no format of their own yet
   src/chronology.ts, word.ts  Running, reviewing and exporting
 apps/web          Next.js web app. It passes /api to the API, so the browser sees one site.
 prototype         The clickable prototype. Not part of the product build.
@@ -99,9 +103,10 @@ prototype         The clickable prototype. Not part of the product build.
 | See cases | All, except restricted ones they are not on | Assigned | Assigned | Assigned | Assigned |
 | Create cases | Yes | Yes | Yes | | |
 | Allow AI on a case | Yes | Yes | | | |
-| Start AI reading or a chronology, ask questions, correct page text, review entries | Yes | Yes | Yes | | |
-| Edit cases, assign people, delete documents | Yes | Yes | | | |
-| Add, open and search documents, read saved answers | Yes | Yes | Yes | Yes | Yes |
+| Start AI reading or a chronology, ask questions, correct page text, review entries, start and edit drafts, add formats | Yes | Yes | Yes | | |
+| Edit cases, assign people, delete documents, approve drafts | Yes | Yes | | | |
+| Approve formats | Yes | | | | |
+| Add, open and search documents, read saved answers and drafts | Yes | Yes | Yes | Yes | Yes |
 | Manage the team, read activity | Yes | | | | |
 
 ## How data is kept apart
@@ -113,6 +118,7 @@ prototype         The clickable prototype. Not part of the product build.
 - **AI follows the same rules.** The database refuses an AI reading unless the case allows it, the paper is not kept back, and the person asking may still see the case. This is checked again before every page, and every sending is logged.
 - **A quote is never trusted.** Whether it is on the page is worked out by code each time it is shown, from the page as it is then. The AI has no say in it.
 - **A new run cannot overwrite a person's work.** The database lets a run delete only AI entries nobody has reviewed. Entries use a key for each case, and quotes use the key of the document they come from.
+- **A draft uses only what people accepted.** Papers marked "do not quote" or kept from AI never reach it, and neither do entries resting on them. The database also refuses them as a draft's source. A saved version can never be changed, only followed by a new one.
 - **Activity entries are chained by hash.** Editing one, or removing one from the middle, is detected. Removing the newest entries is not.
 
 Rules for changes:
@@ -166,6 +172,15 @@ Not done yet:
 - Search needs every word to be on the same page. It does not correct spelling.
 - Every search decrypts the whole case in memory. 3,000 pages took about a third of a second to look through, during which that API process does nothing else.
 
+## Known limits of drafts
+
+- Drafts have only been tested with a stand-in AI. Nobody has judged the quality of a real one.
+- The standard outlines are general. No advocate has checked them.
+- Only the text of a firm's Word format is used. Fonts, letterhead and page set-up are not.
+- There are no comments and no PDF export yet, and a person cannot add a new source to a paragraph.
+- Points to check, such as weaknesses, are not given to the AI for a draft. Mention what matters in the instructions.
+- Deleting a paper marks the drafts that rest on it. It does not remove their text.
+
 ## Next
 
-Drafting. The full product plan, step by step, is in [PLAN.md](PLAN.md).
+The rest of drafting: comments, PDF, adding sources by hand, and the firm's own letterhead. The full product plan, step by step, is in [PLAN.md](PLAN.md).

@@ -24,12 +24,35 @@ export function word(m: { title: string; case_number: string; court: string }, i
     ...(full && of("dispute").length ? [head("Facts in dispute"), ...of("dispute").flatMap((i) => [par(mark(i) + run(i.body.text, B), "<w:keepNext/>"), par(run(`Our side: ${i.body.ours || "Not stated"}\nOther side: ${i.body.theirs || "Not stated"}`)), par(run(src(i), GREY))])] : []),
     ...(full && of("point").length ? [head("Points to check"), ...of("point").flatMap((i) => [par(mark(i) + run(`${i.body.type}${i.body.type === "Deadline" ? " (to be confirmed)" : ""}: ${i.body.title}`, B), "<w:keepNext/>"), par(run(i.body.text)), par(run(src(i), GREY))])] : []),
   ].join("");
-  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', T = "application/vnd.openxmlformats-officedocument.wordprocessingml", R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", P = "http://schemas.openxmlformats.org/package/2006";
+  return pack(`${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="900" w:right="700" w:bottom="900" w:left="700" w:header="500" w:footer="500" w:gutter="0"/></w:sectPr>`, `<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Nirmala UI"/><w:sz w:val="22"/><w:szCs w:val="22"/>`);
+}
+
+/** A Word file from its parts. `more` adds files that the text refers to, by name. */
+function pack(body: string, font: string, more: { name: string; type: string; xml: string }[] = []) {
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"', H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', T = "application/vnd.openxmlformats-officedocument.wordprocessingml", R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", P = "http://schemas.openxmlformats.org/package/2006";
   return Buffer.from(zipSync({
-    "[Content_Types].xml": strToU8(`${H}<Types xmlns="${P}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${T}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${T}.styles+xml"/></Types>`),
+    "[Content_Types].xml": strToU8(`${H}<Types xmlns="${P}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${T}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${T}.styles+xml"/>${more.map((m) => `<Override PartName="/word/${m.name}.xml" ContentType="${T}.${m.type}+xml"/>`).join("")}</Types>`),
     "_rels/.rels": strToU8(`${H}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`),
-    "word/_rels/document.xml.rels": strToU8(`${H}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/styles" Target="styles.xml"/></Relationships>`),
-    "word/styles.xml": strToU8(`${H}<w:styles ${NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Nirmala UI"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`),
-    "word/document.xml": strToU8(`${H}<w:document ${NS}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="900" w:right="700" w:bottom="900" w:left="700" w:header="500" w:footer="500" w:gutter="0"/></w:sectPr></w:body></w:document>`),
+    "word/_rels/document.xml.rels": strToU8(`${H}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/styles" Target="styles.xml"/>${more.map((m) => `<Relationship Id="${m.name}" Type="${R}/${m.type}" Target="${m.name}.xml"/>`).join("")}</Relationships>`),
+    "word/styles.xml": strToU8(`${H}<w:styles ${NS}><w:docDefaults><w:rPrDefault><w:rPr>${font}</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`),
+    "word/document.xml": strToU8(`${H}<w:document ${NS}><w:body>${body}</w:body></w:document>`),
+    ...Object.fromEntries(more.map((m) => [`word/${m.name}.xml`, strToU8(H + m.xml.replace("NS", NS))])),
   }));
+}
+
+/** A draft in the usual layout for an Indian court. Paragraph numbers are Word's own, so they stay right when it is edited there. */
+export function court(lines: { k: string; text: string; sources: Item["sources"] }[], approved: string, notes: boolean) {
+  const wide = '<w:spacing w:after="160" w:line="360" w:lineRule="auto"/>', body = lines.flatMap((l) => {
+    const p = l.k === "title" ? par(run(l.text, B), `<w:keepNext/>${wide}<w:jc w:val="center"/>`) : l.k === "head" ? par(run(l.text, B + '<w:u w:val="single"/>'), `<w:keepNext/>${wide}<w:jc w:val="center"/>`)
+      : l.k === "right" ? par(run(l.text), `${wide}<w:jc w:val="right"/>`) : l.k === "para" ? par(run(l.text), `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>${wide}<w:jc w:val="both"/>`)
+      : l.k === "gap" ? par(run(`[TO COMPLETE: ${l.text}]`, B + '<w:highlight w:val="yellow"/>'), wide) : par(run(l.text), `${wide}<w:jc w:val="both"/>`);
+    return [p, ...(notes && l.k === "para" ? [par(run(l.sources.length ? src({ sources: l.sources } as Item) : "No source", GREY), '<w:ind w:left="720"/>')] : [])];
+  }).join("");
+  const top = approved ? (notes ? `${approved}. With sources, for the office only.` : "") : `DRAFT. Not approved. Not for filing.${notes ? " With sources, for the office only." : ""}`;
+  return pack(`${body}<w:sectPr>${top ? '<w:headerReference w:type="default" r:id="header1"/>' : ""}<w:footerReference w:type="default" r:id="footer1"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1080" w:bottom="1300" w:left="2160" w:header="620" w:footer="620" w:gutter="0"/></w:sectPr>`,
+    `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Nirmala UI"/><w:sz w:val="26"/><w:szCs w:val="26"/>`, [
+      { name: "numbering", type: "numbering", xml: `<w:numbering NS><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="720"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>` },
+      ...(top ? [{ name: "header1", type: "header", xml: `<w:hdr NS>${par(run(top, B + '<w:color w:val="B3261E"/><w:sz w:val="18"/>'), '<w:jc w:val="right"/>')}</w:hdr>` }] : []),
+      { name: "footer1", type: "footer", xml: `<w:ftr NS>${par('<w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple>', '<w:jc w:val="center"/>')}</w:ftr>` },
+    ]);
 }

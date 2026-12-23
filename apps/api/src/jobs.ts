@@ -1,12 +1,13 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDown } from "./ai";
-import { askPrompt, bytes, Found, joinPrompt, Matter, Paper, parse, parseAnswer, parseTerms, partPrompt, parts, pick, termsPrompt, wholePrompt } from "./analysis";
+import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, Paper, parse, parseAnswer, parseDraft, parseTerms, partPrompt, parts, pick, termsPrompt, wholePrompt } from "./analysis";
 import { audit, Db, Q, Who } from "./db";
 import { Findings } from "./findings";
+import { ANSWERS, DraftKind, LABEL, OUTLINE } from "./outlines";
 import { Plain, Reader } from "./reader";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
@@ -42,7 +43,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const mark = (status: string, m: Mark = {}) => this.db.as(who, (q) => q("select mark_job($1,$2,$3,$4,$5,$6,$7,$8)", [j.id, status, m.done ?? null, m.total ?? null, m.message ?? null, m.model ?? null, m.tokensIn ?? 0, m.tokensOut ?? 0]));
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : this.answer(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -144,6 +145,44 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     if (!lines.length) throw new Plain("The AI gave no usable answer. Please try again.");
     await this.db.as(who, async (q) => { await c.allowed(q); await this.findings.answer(q, who, j.matter_id, question, lines.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: c.ids.get(s.doc)! })) })), count(papers), count(c.papers)); });
     return r.cut ? "The answer was cut short, so something may be missing." : "";
+  }
+
+  /** Drafts from what people have accepted, the paper being answered, and nothing else. Papers marked "do not quote" have no part in it. */
+  private async draft(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const c = await this.db.as(who, async (q) => {
+      const [matter] = await q("select title, case_number, court, side, about, ai_on_matter(id) as ok from matters where id = $1", [j.matter_id]);
+      if (!matter) throw new Plain("The person who asked for this no longer has access.");
+      if (!matter.ok) throw new Stopped("Stopped: AI is not allowed for this case.");
+      const [d] = await q(`select d.*, f.body as format, f.approved_by from drafts d join jobs j on j.draft_id = d.id left join formats f on f.id = d.format_id where j.id = $1 and d.matter_id = $2`, [j.id, j.matter_id]);
+      if (!d) throw new Plain("This draft was deleted.");
+      if (!d.standard && !d.approved_by) throw new Plain("The format was changed or removed and is no longer approved. Start a new draft.");
+      if ((await q("select 1 from draft_versions where draft_id = $1", [d.id])).length) throw new Plain("This draft has already been written.");
+      const docs = await this.findings.papers(q, who, j.matter_id), open = new Map(docs.filter((x) => x.ok && !x.restricted).map((x) => [x.id, x])), used = new Set<string>();
+      const take = (await this.findings.load(q, who, j.matter_id)).filter((i) => i.state === "accepted" && ["event", "party", "dispute"].includes(i.kind)), may = take.filter((i) => i.sources.every((s) => open.has(s.doc)));
+      const facts = may.map((i, n): Fact => ({ id: `F${n + 1}`, kind: i.kind, body: i.body, sources: i.sources.filter((s) => s.check !== "missing") }));
+      if (!facts.some((f) => f.kind === "event")) throw new Plain("No accepted event can be used. Accept events on the Chronology page first.");
+      for (const f of facts) for (const s of f.sources) used.add(s.doc);
+      const answers: Paper[] = [];
+      if (d.kind in ANSWERS) {
+        const p = open.get(d.answers_id); if (!p) throw new Plain("The paper being answered was deleted, kept from AI or marked “Do not quote”. Start a new draft.");
+        if (!p.pages.length || p.unread) throw new Plain(`${p.title} has pages that are not read yet. Read them first.`);
+        used.add(p.id); answers.push({ id: "D1", title: p.title, restricted: false, pages: p.pages });
+      }
+      const allowed = (q: Q) => q("select ai_on_matter($1) and (select count(*) from documents d where d.id = any($2) and ai_may_read(d.id) and not d.do_not_quote) = $3 as ok", [j.matter_id, [...used], used.size]).then(([r]) => { if (!r.ok) throw new Stopped("Stopped: AI was turned off, or a paper was taken out, while this was running."); });
+      const k = await this.findings.key(q, who, j.matter_id), kind = d.kind as DraftKind;
+      const ask = draftPrompt(matter as Matter, LABEL[kind], d.standard ? OUTLINE[kind] : this.vault.openFormat(j.firm_id, d.format_id, d.format), facts, answers, k.openText(`n/${d.id}`, d.note));
+      if (Buffer.byteLength(ask.text) > 2 * WHOLE) throw new Plain("There is too much text for one draft. Answer a shorter paper, or reject events that do not matter.");
+      await audit(q, who, "ai.draft_sent", { matterId: j.matter_id, detail: { entries: facts.length, papers: answers.map((p) => p.title), count: answers.reduce((n, p) => n + p.pages.length, 0), model: ai.model } });
+      return { id: d.id as string, facts, answers, answersId: d.answers_id as string, allowed, ask, left: take.length - may.length };
+    });
+    this.stop.signal.throwIfAborted();
+    const r = await ai.write(c.ask, this.stop.signal), lines = parseDraft(r.text, c.facts, c.answers);
+    await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
+    if (!lines.some((l) => l.k === "para")) throw new Plain("The AI gave no usable draft. Please try again.");
+    if (r.cut) lines.push({ k: "gap", text: "The AI stopped here before the end. Complete the rest.", sources: [] });
+    await this.db.as(who, async (q) => { await c.allowed(q); await this.findings.firstDraft(q, who, j.matter_id, c.id, lines.map((l) => ({ ...l, sources: l.sources.map((s) => (s.doc === "D1" ? { ...s, doc: c.answersId } : s)) }))); });
+    return c.left ? `${c.left} accepted ${c.left === 1 ? "entry was" : "entries were"} left out, because a paper behind ${c.left === 1 ? "it" : "them"} is kept from AI or marked “Do not quote”.` : "";
   }
 
   /** Sends the text of the case's papers to the AI service and saves what it finds, for a person to review. */

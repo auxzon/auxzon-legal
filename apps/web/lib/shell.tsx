@@ -1,5 +1,5 @@
 "use client";
-import { Briefcase, ChevronDown, CircleUser, LayoutDashboard, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
+import { Briefcase, ChevronDown, CircleUser, FileText, LayoutDashboard, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +15,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const tools = useMemo(() => ({ toast, confirm: setAsk }), [toast]);
   if (error) return <main className="page"><Problem>{error}</Problem></main>;
   if (!me?.twoStepDone) return <div className="app"><div className="top" /><div className="side" /><main className="page"><Loading /></main></div>;
-  const groups: [string, [string, string, typeof Users][]][] = [["Work", [["/", "Dashboard", LayoutDashboard], ["/cases", "Cases", Briefcase]]], ["Firm", [["/team", "Team", Users], ...(me.role === "partner" ? [["/activity", "Activity log", ScrollText]] : []) as [string, string, typeof Users][]]]];
+  const groups: [string, [string, string, typeof Users][]][] = [["Work", [["/", "Dashboard", LayoutDashboard], ["/cases", "Cases", Briefcase]]], ["Firm", [["/formats", "Formats", FileText], ["/team", "Team", Users], ...(me.role === "partner" ? [["/activity", "Activity log", ScrollText]] : []) as [string, string, typeof Users][]]]];
   const out = () => api("/auth/logout", "POST", { everywhere: false }).finally(() => { location.href = "/login"; });
   const find = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const q = String(new FormData(e.currentTarget).get("q")).trim(); e.currentTarget.reset(); router.push(q ? `/cases?q=${encodeURIComponent(q)}` : "/cases"); };
   return <Me.Provider value={me}><Tools.Provider value={tools}><div className="app">

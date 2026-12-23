@@ -26,7 +26,7 @@ export function Head({ title, crumbs, tags, sub, children }: { title: string; cr
 /** The parts of one case. */
 export function CaseTabs({ id }: { id: string }) {
   const at = usePathname();
-  return <nav className="tabs" aria-label="Parts of this case">{[[`/cases/${id}`, "Documents"], [`/cases/${id}/chronology`, "Chronology"], [`/cases/${id}/ask`, "Ask"], [`/cases/${id}/search`, "Search"]].map(([href, label]) => <Link key={href} href={href!} aria-current={at === href ? "page" : undefined}>{label}</Link>)}</nav>;
+  return <nav className="tabs" aria-label="Parts of this case">{[[`/cases/${id}`, "Documents"], [`/cases/${id}/chronology`, "Chronology"], [`/cases/${id}/ask`, "Ask"], [`/cases/${id}/search`, "Search"], [`/cases/${id}/drafts`, "Drafts"]].map(([href, label]) => <Link key={href} href={href!} aria-current={at === href || (label === "Drafts" && at.startsWith(href + "/")) ? "page" : undefined}>{label}</Link>)}</nav>;
 }
 export const Badge = ({ tone = "plain", busy, children }: { tone?: Tone; busy?: boolean; children: ReactNode }) => <span className={`badge ${tone}`}>{busy && <LoaderCircle size={13} className="spin" aria-hidden="true" />}{children}</span>;
 export function Avatar({ name, off }: { name: string; off?: boolean }) {

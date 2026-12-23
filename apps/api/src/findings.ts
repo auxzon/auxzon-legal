@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
-import type { Body, Found, Kind, Line, Source } from "./analysis";
+import type { Body, DraftLine, Found, Kind, Line, Source } from "./analysis";
 import { Q, Who } from "./db";
 import { dateOn, find, flat } from "./quotes";
 import { Vault } from "./vault";
@@ -11,6 +11,9 @@ export interface Item {
   id: string; kind: Kind; body: Body; first: Body | null; origin: "ai" | "person"; state: "new" | "accepted" | "rejected"; by: string | null; at: Date | null;
   dateSeen: boolean; sources: { id: string; doc: string; title: string; page: number; quote: string; check: Check; doNotQuote: boolean }[];
 }
+
+/** One line of a saved draft. `src` names rows of draft_sources. */
+export interface DraftRow { id: string; k: DraftLine["k"]; text: string; src: string[] }
 
 /** Stores and loads what is written about a case. Everything is encrypted, and each quote is checked again every time it is loaded. */
 @Injectable()
@@ -54,6 +57,30 @@ export class Findings {
       const [d] = await q("select file_key from documents where id = $1 and matter_id = $2", [s.doc, m]), id = randomUUID();
       await q("insert into answer_sources (id, question_id, document_id, firm_id, line, ord, n, quote) values ($1,$2,$3,$4,$5,$6,$7,$8)", [id, question, s.doc, who.firmId, line, ord, s.page, this.vault.sealQuote({ firm: who.firmId, matter: m, doc: s.doc }, d!.file_key, id, s.quote)]);
     }
+  }
+  /** Checked sources of a draft, by their own id. */
+  async draftSources(q: Q, who: Who, m: string, draft: string) {
+    const { by } = await this.check(q, who, m, await q("select s.id, s.id as owner, s.document_id, s.n, s.quote, d.title, d.file_key, d.do_not_quote from draft_sources s join drafts x on x.id = s.draft_id join documents d on d.id = s.document_id where x.matter_id = $1 and x.id = $2", [m, draft]));
+    return new Map([...by].map(([k, v]) => [k, v[0]!]));
+  }
+  /** Saves what the AI drafted as version 1. The database refuses it if there is one already. */
+  async firstDraft(q: Q, who: Who, m: string, draft: string, lines: DraftLine[]) {
+    const k = await this.key(q, who, m), v = randomUUID(), seen = new Map<string, string>(), body: DraftRow[] = [];
+    if (!(await q("select 1 from drafts where id = $1 and matter_id = $2", [draft, m])).length) return; // deleted meanwhile
+    for (const [i, l] of lines.entries()) {
+      const src: string[] = [];
+      for (const s of l.sources) {
+        const key = `${s.doc}#${s.page}#${s.quote}`; let sid = seen.get(key);
+        if (!sid) {
+          sid = randomUUID(); seen.set(key, sid); const [d] = await q("select file_key from documents where id = $1 and matter_id = $2", [s.doc, m]);
+          if (!d) throw new NotFoundException("Not found.");
+          await q("insert into draft_sources (id, draft_id, document_id, firm_id, n, quote) values ($1,$2,$3,$4,$5,$6)", [sid, draft, s.doc, who.firmId, s.page, this.vault.sealQuote({ firm: who.firmId, matter: m, doc: s.doc }, d.file_key, sid, s.quote)]);
+        }
+        src.push(sid);
+      }
+      body.push({ id: `a${i + 1}`, k: l.k, text: l.text, src });
+    }
+    await q("insert into draft_versions (id, draft_id, firm_id, n, origin, body, made_by, as_role) values ($1,$2,$3,1,'ai',$4,$5,ctx_role())", [v, draft, who.firmId, k.sealText(`d/${v}`, JSON.stringify(body)), who.userId]);
   }
   /** The case's papers with their text. `ok` says whether AI may be given the paper. */
   async papers(q: Q, who: Who, m: string) {

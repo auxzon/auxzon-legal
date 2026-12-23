@@ -29,6 +29,10 @@ export class Vault {
   sealQuote(p: Place, fileKey: string, id: string, text: string) { return seal(this.key(p, fileKey), Buffer.from(text), `${this.where(p)}#quote/${id}`); }
   openQuote(p: Place, fileKey: string, id: string, body: Buffer) { return open(this.key(p, fileKey), body, `${this.where(p)}#quote/${id}`).toString("utf8"); }
 
+  // A format belongs to the firm and to no case. Moved to another firm or another row, it cannot be opened.
+  sealFormat(firm: string, id: string, text: string) { return seal(this.master, Buffer.from(text), `${firm}#format/${id}`); }
+  openFormat(firm: string, id: string, body: Buffer) { return open(this.master, body, `${firm}#format/${id}`).toString("utf8"); }
+
   // What is written about a case has a key of its own, one for each case.
   private caseKey(p: Case, k: string) { return open(this.master, Buffer.from(k, "base64"), `${p.firm}/${p.matter}#notes`); }
   newNotesKey(p: Case) { return seal(this.master, randomBytes(32), `${p.firm}/${p.matter}#notes`).toString("base64"); }

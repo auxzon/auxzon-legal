@@ -67,7 +67,7 @@ export class ReadingController {
       if (!p) throw new NotFoundException("Not found.");
       await this.viewed(q, me, m, d, r.title, page(n));
       const text = this.vault.openPage(place, r.file_key, page(n), p.body);
-      const [s] = source ? await q("select id, quote from finding_sources where id = $1 and document_id = $2 and n = $3 union all select id, quote from answer_sources where id = $1 and document_id = $2 and n = $3", [id(source), d, page(n)]) : [];
+      const [s] = source ? await q("select id, quote from finding_sources where id = $1 and document_id = $2 and n = $3 union all select id, quote from answer_sources where id = $1 and document_id = $2 and n = $3 union all select id, quote from draft_sources where id = $1 and document_id = $2 and n = $3", [id(source), d, page(n)]) : [];
       return { n: page(n), how: p.how, text, mark: s ? find(text, this.vault.openQuote(place, r.file_key, s.id, s.quote)) : undefined, before: p.before_edit && this.vault.openPage(place, r.file_key, page(n), p.before_edit), by: p.name, at: p.updated_at };
     });
   }

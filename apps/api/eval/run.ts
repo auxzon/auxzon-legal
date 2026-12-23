@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claude } from "../src/ai";
-import { askPrompt, Paper, parseAnswer } from "../src/analysis";
+import { askPrompt, draftPrompt, Paper, parseAnswer, parseDraft } from "../src/analysis";
 import type { Config } from "../src/config";
-import { faults, QUESTIONS } from "./questions";
+import { LABEL, OUTLINE } from "../src/outlines";
+import { draftFaults, faults, QUESTIONS, sampleFacts } from "./questions";
 
-// Asks the real AI the fixed questions. It needs a key and costs money. It uses the invented case only, and no database.
+// Asks the real AI the fixed questions, and has it draft one written statement. It needs a key and costs money. It uses the invented case only, and no database.
 const { ANTHROPIC_API_KEY, AI_MODEL } = process.env;
 if (!ANTHROPIC_API_KEY || !AI_MODEL) { console.error("Set ANTHROPIC_API_KEY and AI_MODEL in .env first."); process.exit(1); }
 const sample = new Function(readFileSync(join(__dirname, "../../../../prototype/sample.js"), "utf8") + ";return SAMPLE")();
@@ -15,6 +16,11 @@ const ai = claude({ ANTHROPIC_API_KEY, AI_MODEL } as Config);
 
 (async () => {
   const left = QUESTIONS.map((a, i) => ({ a, i })), out: string[] = []; let bad = 0, tokensIn = 0, tokensOut = 0;
+  const draft = (async () => {
+    const facts = sampleFacts(sample), plaint = [papers[0]!];
+    try { const r = await ai.write(draftPrompt(matter, LABEL.written_statement, OUTLINE.written_statement, facts, plaint, ""), AbortSignal.timeout(900_000)), lines = parseDraft(r.text, facts, plaint); tokensIn += r.tokensIn; tokensOut += r.tokensOut; return { lines, wrong: [...draftFaults(lines, papers), ...(r.cut ? ["cut short"] : [])] }; }
+    catch (e: any) { return { lines: [], wrong: [e.message as string] }; }
+  })();
   await Promise.all([1, 2, 3].map(async () => { for (let x; (x = left.shift()); ) {
     let wrong: string[], said = "";
     try { const r = await ai.write(askPrompt(matter, papers, x.a.q, false), AbortSignal.timeout(300_000)), lines = parseAnswer(r.text, papers); tokensIn += r.tokensIn; tokensOut += r.tokensOut; said = lines.map((l) => `     ${l.kind}: ${l.text}`).join("\n"); wrong = faults(x.a, lines, papers); }
@@ -22,6 +28,9 @@ const ai = claude({ ANTHROPIC_API_KEY, AI_MODEL } as Config);
     if (wrong.length) bad++;
     out[x.i] = `${wrong.length ? "FAIL" : "ok  "} ${x.a.q}\n${said}${wrong.map((w) => `\n   ! ${w}`).join("")}`;
   } }));
-  console.log(out.join("\n") + `\n\n${QUESTIONS.length - bad} of ${QUESTIONS.length} passed. ${tokensIn} tokens in, ${tokensOut} out. Read the answers too: these checks cannot see every mistake.`);
-  process.exit(bad ? 1 : 0);
+  const d = await draft;
+  console.log(out.join("\n") + `\n\n${d.wrong.length ? "FAIL" : "ok  "} Written statement\n${d.lines.map((l) => `     ${l.k}: ${l.text}${l.sources.length ? ` [${l.sources.map((s) => `${s.doc} p.${s.page}`).join(", ")}]` : ""}`).join("\n")}${d.wrong.map((w) => `\n   ! ${w}`).join("")}`);
+  if (d.wrong.length) bad++;
+  console.log(`\n${QUESTIONS.length + 1 - bad} of ${QUESTIONS.length + 1} passed. ${tokensIn} tokens in, ${tokensOut} out. Read the answers too: these checks cannot see every mistake.`);
+  process.exitCode = bad ? 1 : 0;
 })();
