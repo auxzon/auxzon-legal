@@ -114,7 +114,4 @@ Not done yet:
 
 ## Next
 
-1. Read text from documents, including Malayalam scans
-2. Chronology and points to check, with each quote verified against its page
-3. Drafting in the firm's format, with versions and approval
-4. Subscriptions and billing
+Reading documents, then the chronology. The full product plan, step by step, is in [PLAN.md](PLAN.md).

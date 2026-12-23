@@ -1,0 +1,232 @@
+# Auxzon Legal: full product plan
+
+Written 23 December 2026. Change it when advocates prove it wrong.
+
+## Why we are building this
+
+An advocate explains the same case again and again: to juniors, to interns, to a general AI chat that forgets it. Then someone reads hundreds of pages by hand to build a list of dates, and types a draft from an old file.
+
+Auxzon Legal should **know the case**. The advocate uploads the bundle once. After that the software can answer from it, list its dates, find its contradictions and write a first draft in the firm's own format, and it shows the exact page behind every statement.
+
+**What makes it different from research tools and AI chat:**
+
+1. It works from the client's own papers, including scanned Malayalam ones.
+2. Every quote is checked by the program against the page. The AI does not mark its own work.
+3. It drafts in the firm's format, and an advocate approves.
+4. One firm's data cannot reach another firm. The database enforces this.
+
+**First customer:** single advocates and small litigation firms in Kerala, civil and property work first.
+
+**What it is not:** a law firm, a source of legal advice to the public, or a predictor of judgments.
+
+## Where we are
+
+| | State |
+| --- | --- |
+| Sign-up, two-step sign-in, team, five roles | Done |
+| Cases, people on a case, restricted cases | Done |
+| Encrypted document storage, activity log | Done |
+| AI chronology, drafting and questions | Clickable prototype only, on an invented case, never run by our tests against a real AI model |
+| AI in the real product | Not started: step 1 below |
+| Hosting, billing, real users | Not started |
+
+## The whole product
+
+| Part | What it includes | Step |
+| --- | --- | --- |
+| Document reading | PDF, Word, photos, Malayalam and English scans, correction beside the page image, document type, search | 1 |
+| Case intelligence | Chronology, people and roles, facts in dispute, contradictions, weaknesses, missing papers, summary | 2 |
+| Ask the case | Questions answered from this case only, with page links | 3 |
+| Drafting | Firm templates, first draft, sources, comments, versions, comparison, approval, Word and PDF | 4 |
+| Safety and hosting | Everything needed before real client papers | 5 |
+| Practice management | Clients, hearings, deadlines, tasks, intern review, reminders, firm knowledge base | 6 |
+| Legal research | Acts, Supreme Court and High Court judgments, checked citations | 7 |
+| Business | Plans, payments, GST invoices, usage limits, support, our own admin panel | 8 |
+| Growth | Translation, dictation, mobile, court-status alerts, private deployment, other states | 9 |
+
+## Steps
+
+Each step ends with a test. We do not start selling a step that has not passed its test.
+
+### Step 1. Read documents
+
+- [ ] Extract text page by page from PDF, Word and text files, in a separate locked-down process
+- [ ] Detect scans, and old Malayalam fonts that come out as wrong letters
+- [ ] AI transcription of those pages in the original language, with `[unclear]` where unreadable
+- [ ] Page image beside the text, so a person can correct it. Record who corrected what
+- [ ] Encrypt page text with the document's own key
+- [ ] AI off by default for each case. A senior or partner turns it on. Any paper can be kept from the AI
+- [ ] Log every sending of pages to the AI
+- [ ] Background jobs with progress and retry
+- [ ] Record the AI cost of every job
+
+**Done when:** on at least 100 real-looking pages (clean scan, poor scan, handwriting, Malayalam, English, mixed) we have measured the reading errors for each kind, and advocates say which kinds are good enough to use.
+
+### Step 2. Chronology and points to check
+
+- [ ] Events with date, short text, who asserts it, and quoted sources
+- [ ] Automatic check of each quote against its page: found, found only in an AI reading of a scan, or not found
+- [ ] Click a source, see the page with the words marked
+- [ ] Accept, edit, reject or add events. A new run never overwrites reviewed ones
+- [ ] Contradictions, weaknesses, missing papers, possible deadlines (always "to be confirmed")
+- [ ] Parties, facts in dispute, one-page case summary
+- [ ] Export to Word
+
+**Done when:** advocates have made a chronology by hand for 10 test bundles, and we have measured what the AI missed and what it got wrong against theirs. No false quote is ever shown as found.
+
+### Step 3. Ask the case
+
+- [ ] Questions in English or Malayalam, answered from this case's papers only
+- [ ] Page source after each fact. "The papers do not say" when they do not
+- [ ] Search across the case. Large bundles need search before answering, so add pgvector here, limited by the same access rules
+- [ ] Saved questions, visible only to people on the case
+
+**Done when:** a fixed set of questions, including ones with no answer in the papers, is run after every change, and attempts to reach another case or obey instructions hidden in a document all fail.
+
+### Step 4. Drafting
+
+- [ ] Firm templates, uploaded as Word files and approved by a partner
+- [ ] First set: written statement, plaint, legal notice, reply notice, affidavit, interim application
+- [ ] Draft uses accepted events. Each factual paragraph has its source. Gaps are marked, not guessed
+- [ ] "Do not quote" papers never cited
+- [ ] Editor, comments, versions (AI, junior, senior, final), comparison, approval by a named advocate
+- [ ] Word and PDF export in Indian court layout. Original files never changed
+
+**Done when:** advocates rate drafts from the test bundles, and we have measured the time from bundle to a draft fit for review, with and without the product.
+
+Next, add bail applications, family petitions, agreements and written submissions, in the order pilot firms ask.
+
+### Step 5. Ready for real client papers
+
+No real client paper goes in before this is complete.
+
+- [ ] Hosting in India: production and a separate test system, automatic deployment
+- [ ] AI processing under a business contract, with no training on our data (see decision 2)
+- [ ] Master key in a managed key service, with rotation
+- [ ] Malware scan of uploads
+- [ ] Encrypted backups, and one real restore done
+- [ ] Case and firm export, deletion, retention periods
+- [ ] Alerts, uptime checks, security logs kept 180 days in India, incident plan covering CERT-In's six-hour reporting
+- [ ] Our staff cannot open customer cases. Support access only with the firm's permission, time-limited and logged
+- [ ] Outside penetration test, including attacks on the AI through documents. Serious findings fixed
+- [ ] Terms, privacy notice and data-processing agreement written by a lawyer
+
+**Done when:** the list is complete and a lawyer has signed off the documents.
+
+**Then the pilot:** 3 to 5 advocates and 1 or 2 small firms, free or at a token price, using real cases with their clients' interests protected. Talk to each one weekly. **Go on only if most use it every week without being reminded and say they would pay.** If not, fix the first four steps instead of adding features.
+
+### Step 6. Run the practice
+
+- [ ] Client records linked to cases, conflict-of-interest check when adding a client
+- [ ] Hearing calendar and daily list, reminders by email and WhatsApp (no case details in the message)
+- [ ] Next date and directions read from an uploaded order, confirmed by a person before it becomes a reminder
+- [ ] Tasks for juniors and interns, submit, review, return with comments
+- [ ] Firm knowledge base: approved drafts, clauses, research notes
+- [ ] Client update drafted by AI, sent only after approval
+- [ ] Fee notes and time records, if pilot firms ask
+
+**Done when:** a pilot firm runs its week from the calendar and task list.
+
+### Step 7. Legal research
+
+- [ ] Acts and rules, with the date each version applied. Old and new criminal laws side by side
+- [ ] Supreme Court and Kerala High Court judgments first, then other High Courts
+- [ ] Search by words and by meaning, paragraph links to the source
+- [ ] Three labels that never mix: **verified authority**, **AI analysis**, **unverified lead**
+- [ ] Citation check for any draft: does the judgment exist, and does the quoted paragraph say that?
+- [ ] "No binding authority found" as a normal answer
+- [ ] Later-treatment warnings (overruled, distinguished) only with a reliable source
+
+**Done when:** advocates have scored a fixed set of research questions, and no invented judgment is ever shown as verified.
+
+**Sources to settle first:** public judgment collections exist under a CC-BY-4.0 licence, and Indian Kanoon sells an API. Get the terms checked before building on either. Do not copy headnotes from commercial reports.
+
+### Step 8. Sell it
+
+- [ ] Plans, trial, seats, page allowance, clear warning before a limit
+- [ ] Payments through an Indian gateway: UPI Autopay, cards, bank transfer for firms
+- [ ] GST invoices, renewals, failed payments, cancellation with full export
+- [ ] Admin panel for us: firms, usage, AI cost, health. No case content
+- [ ] Product website, English and Malayalam help, sample case on sign-up, support desk
+- [ ] Malayalam interface
+
+**Done when:** a new advocate can sign up, pay and finish a first chronology without our help.
+
+### Step 9. Grow
+
+- [ ] Malayalam and English translation, marked as unofficial
+- [ ] Malayalam dictation
+- [ ] Phone app or installable web app, camera scanning first
+- [ ] Case-status and cause-list alerts, only through a permitted source
+- [ ] Single sign-on, dedicated hosting, on-premises option for large firms
+- [ ] Tamil, Kannada and Hindi, then other states
+
+## Who does what
+
+| Work | Who | From |
+| --- | --- | --- |
+| Building the product | Claude with a developer who reviews every change | Now |
+| Interviews and test bundles | Auxzon, with your advocate friend first, then 5 to 10 advocates | Now |
+| Judging AI output | 2 practising advocates, paid for their time | Step 1 |
+| Privacy, terms, licences | A technology lawyer | Step 1 |
+| Hosting, backups, alerts | A developer with cloud experience | Step 5 |
+| Penetration test | An outside firm | Step 5 |
+| Sales and support | Auxzon | Pilot |
+
+There are no calendar dates here because the pace depends mostly on people: advocates' time, the lawyer, the penetration test and the pilot. Set dates once those people are named.
+
+## Plans to sell
+
+Set prices after the pilot, from measured cost and what advocates say.
+
+| Plan | For | Limits by |
+| --- | --- | --- |
+| Solo | Single advocate | Pages read and drafts a month |
+| Professional | Busy advocate with a clerk or junior | More pages, 3 people |
+| Firm | Small and medium firms | Seats, with a shared page allowance |
+| Private | Large firms | Contract, own hosting |
+
+Main costs to measure from step 1: AI cost per page read, per chronology and per draft. RBI's 2026 e-mandate rules let recurring payments up to ₹15,000 go through without a fresh approval each time, so keep monthly plans below that and invoice larger firms.
+
+## How we judge it
+
+| Measure | Target |
+| --- | --- |
+| False quote shown as found | 0 |
+| Invented judgment shown as verified | 0 |
+| Data seen by the wrong firm or person | 0 |
+| Important events missed in a chronology | Set after the first 10 bundles |
+| Time from bundle to draft fit for review | Set after measuring the manual time |
+| Pilot users active each week | More than half |
+| AI cost as a share of the plan price | Set after the pilot |
+
+## Main risks
+
+| Risk | What we do |
+| --- | --- |
+| Poor reading of old or handwritten Malayalam papers | Measure early in step 1. Show the page image. Let people correct. Say plainly what does not work |
+| Advocates trust the AI too much | Sources beside every fact, unchecked items marked, approval by a named advocate |
+| A data leak | Database-enforced separation, tests on every change, outside penetration test before real papers |
+| Clients object to AI | AI off by default for each case, papers can be kept from the AI, clear wording for client consent |
+| Large research companies add the same features | Win on Malayalam papers, the firm's own formats and Kerala practice |
+| Building too much before anyone pays | Pilot decision after step 5 |
+| Law changes: most data-protection duties are scheduled for 13 May 2027 | Build to them now, have the lawyer confirm dates |
+
+## Decisions needed
+
+1. **First practice area.** Recommended: civil and property suits.
+2. **Where the AI runs.** Recommended for production: Claude through Amazon Bedrock's India option, which AWS says routes only between Mumbai and Hyderabad. Confirm the model and terms at that time. Development can use the direct API with invented papers only.
+3. **Who are the first five advocates?** Your friend plus four.
+4. **Who is the developer reviewing the code, and the lawyer?**
+
+## Technology
+
+Kept: Next.js, NestJS, PostgreSQL with row-level security, encrypted S3 storage. Added when a step needs it: pgvector (step 3), a separate search engine (step 7, only if PostgreSQL is not enough). Not planned: training a model on client papers, running our own AI models before a customer needs it, many small services.
+
+## References
+
+- [AWS: Claude through India cross-region inference](https://aws.amazon.com/blogs/machine-learning/amazon-bedrock-expands-claude-model-availability-to-india-cross-region-inference/)
+- [Supreme Court judgments, open data](https://registry.opendata.aws/indian-supreme-court-judgments/) and [High Court judgments, open data](https://registry.opendata.aws/indian-high-court-judgments/)
+- [Indian Kanoon API terms](https://api.indiankanoon.org/terms/)
+- [RBI e-mandate framework, 2026](https://www.rbi.org.in/Scripts/FS_Notification.aspx?Id=13374)
+- The CERT-In and data-protection points come from the original strategy note and still need the lawyer's confirmation.
