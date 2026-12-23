@@ -14,10 +14,11 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Cases | Create, edit, close, assign people, restrict to assigned people only |
 | Documents | PDF, Word, text and images up to 25 MB, encrypted before storage, "do not quote" flag |
 | Reading | Text page by page from PDF, Word and text files. Scans and old Malayalam fonts are spotted and can be read by AI, then checked beside the page picture |
+| Chronology | Events, points to check, parties, disputes and a summary, made by AI or by hand. Every quote is checked against its page. People accept, edit or reject each entry. Export to Word |
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
 | Activity log | Who did what, with a check that detects altered entries |
 
-The chronology and drafting are not built yet. A clickable prototype of them, on an invented case, is in [`prototype/`](prototype).
+Drafting is not built yet. A clickable prototype of it, on an invented case, is in [`prototype/`](prototype).
 
 ## Run it locally
 
@@ -47,7 +48,7 @@ Open http://localhost:3000. Without a mail server, emails such as the sign-up li
 
 ## Turn on AI
 
-AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and `AI_MODEL` in `.env`. **Use invented papers only for now.** Page pictures then go to Anthropic's API, and some models keep requests for up to 30 days, so check the terms of the model you choose. If a safety filter declines a page, Anthropic retries it on another of its own models.
+AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and `AI_MODEL` in `.env`. **Use invented papers only for now.** Page pictures, and for a chronology the text of the whole case, then go to Anthropic's API, and some models keep requests for up to 30 days, so check the terms of the model you choose. If a safety filter declines a page, Anthropic retries it on another of its own models.
 
 ## Test
 
@@ -71,8 +72,12 @@ apps/api          NestJS API
   src/vault.ts    Encrypts files and page text
   src/reader.ts   Opens uploaded files in a separate process with no keys, settings or database
   src/ai.ts       The only place that talks to an AI service
-  src/jobs.ts     Background reading, with the rights of the person who asked
+  src/jobs.ts     Background work, with the rights of the person who asked
   src/reading.ts  Pages, corrections, and starting a reading
+  src/analysis.ts What the AI is asked about a case, and the strict reading of its answer
+  src/quotes.ts   Checks that quoted words are really on the page
+  src/findings.ts Stores entries encrypted, checks their quotes, and protects what a person has reviewed
+  src/chronology.ts, word.ts  Running, reviewing and exporting
 apps/web          Next.js web app. It passes /api to the API, so the browser sees one site.
 prototype         The clickable prototype. Not part of the product build.
 ```
@@ -84,7 +89,7 @@ prototype         The clickable prototype. Not part of the product build.
 | See cases | All, except restricted ones they are not on | Assigned | Assigned | Assigned | Assigned |
 | Create cases | Yes | Yes | Yes | | |
 | Allow AI on a case | Yes | Yes | | | |
-| Start AI reading, correct page text | Yes | Yes | Yes | | |
+| Start AI reading or a chronology, correct page text, review entries | Yes | Yes | Yes | | |
 | Edit cases, assign people, delete documents | Yes | Yes | | | |
 | Add and open documents | Yes | Yes | Yes | Yes | Yes |
 | Manage the team, read activity | Yes | | | | |
@@ -96,6 +101,8 @@ prototype         The clickable prototype. Not part of the product build.
 - **A case someone may not see looks the same as one that does not exist.**
 - **Each file has its own key**, encrypted with `MASTER_KEY`. The text read from it uses the same key. Deleting a document deletes its key. Losing `MASTER_KEY` makes every document and two-step secret unreadable.
 - **AI follows the same rules.** The database refuses an AI reading unless the case allows it, the paper is not kept back, and the person asking may still see the case. This is checked again before every page, and every sending is logged.
+- **A quote is never trusted.** Whether it is on the page is worked out by code each time it is shown, from the page as it is then. The AI has no say in it.
+- **A new run cannot overwrite a person's work.** The database lets a run delete only AI entries nobody has reviewed. Entries use a key for each case, and quotes use the key of the document they come from.
 - **Activity entries are chained by hash.** Editing one, or removing one from the middle, is detected. Removing the newest entries is not.
 
 Rules for changes:
@@ -133,6 +140,14 @@ Not done yet:
 - A scan with a poor hidden text layer from another program counts as read. Open the page and choose "Read this page with AI".
 - Reading accuracy on real scans, handwriting and Malayalam has not been measured yet.
 
+## Known limits of the chronology
+
+- It has only been tested with a stand-in AI. What a real one misses or gets wrong has not been measured.
+- "Quote found" means the words are on the page. It does not mean the event is described correctly.
+- "Check date" compares figures only. A date written in words, or only in another paper, is flagged too.
+- Large cases are read in parts of about 400 KB of text. Events are found part by part, then compared together.
+- After a paper is deleted, entries a person reviewed stay, without that paper's quotes.
+
 ## Next
 
-Chronology and points to check. The full product plan, step by step, is in [PLAN.md](PLAN.md).
+Asking questions of a case. The full product plan, step by step, is in [PLAN.md](PLAN.md).

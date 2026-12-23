@@ -5,6 +5,7 @@ import { open, seal } from "./crypto";
 import { Storage } from "./storage";
 
 export interface Place { firm: string; matter: string; doc: string }
+type Case = Omit<Place, "doc">;
 
 /** Encrypts each document, and the text read from it, with a key of its own. That key is stored encrypted with the master key. */
 @Injectable()
@@ -25,4 +26,12 @@ export class Vault {
 
   sealPage(p: Place, fileKey: string, n: number, text: string) { return seal(this.key(p, fileKey), Buffer.from(text), `${this.where(p)}#${n}`); }
   openPage(p: Place, fileKey: string, n: number, body: Buffer) { return open(this.key(p, fileKey), body, `${this.where(p)}#${n}`).toString("utf8"); }
+  sealQuote(p: Place, fileKey: string, id: string, text: string) { return seal(this.key(p, fileKey), Buffer.from(text), `${this.where(p)}#quote/${id}`); }
+  openQuote(p: Place, fileKey: string, id: string, body: Buffer) { return open(this.key(p, fileKey), body, `${this.where(p)}#quote/${id}`).toString("utf8"); }
+
+  // What is written about a case has a key of its own, one for each case.
+  private caseKey(p: Case, k: string) { return open(this.master, Buffer.from(k, "base64"), `${p.firm}/${p.matter}#notes`); }
+  newNotesKey(p: Case) { return seal(this.master, randomBytes(32), `${p.firm}/${p.matter}#notes`).toString("base64"); }
+  sealNote(p: Case, k: string, id: string, text: string) { return seal(this.caseKey(p, k), Buffer.from(text), `${p.firm}/${p.matter}#note/${id}`); }
+  openNote(p: Case, k: string, id: string, body: Buffer) { return open(this.caseKey(p, k), body, `${p.firm}/${p.matter}#note/${id}`).toString("utf8"); }
 }

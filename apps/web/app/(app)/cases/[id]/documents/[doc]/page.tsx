@@ -1,7 +1,7 @@
 "use client";
 import { ChevronLeft, ChevronRight, Download, RotateCcw, Sparkles } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { day, plural, reading, Tone, useApi, working } from "@/lib/api";
 import { api, Badge, Head, Loading, Problem, useAction, useMe, useTools } from "@/lib/ui";
 
@@ -16,7 +16,7 @@ export default function Page() { return <Suspense><Paper /></Suspense>; }
 function Paper() {
   const { id, doc } = useParams<{ id: string; doc: string }>(), me = useMe(), router = useRouter(), base = `/matters/${id}/documents/${doc}`;
   const { data: d, error, reload } = useApi(base), a = useAction(), lawyer = ["partner", "senior", "junior"].includes(me.role), busy = working(d?.job);
-  const n = Math.min(Math.max(1, Math.trunc(Number(useSearchParams().get("page"))) || 1), d?.pages.length || 1), here = d?.pages[n - 1];
+  const n = Math.min(Math.max(1, Math.trunc(Number(useSearchParams().get("page"))) || 1), d?.pages.length || 1), here = d?.pages[n - 1], source = useSearchParams().get("source");
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
   if (error && !d) return <Problem>{error === "Not found." ? "This document does not exist, or you are not assigned to its case." : error}</Problem>;
   if (!d) return <Loading />;
@@ -36,21 +36,23 @@ function Paper() {
         <label>Page <select aria-label="Page" value={n} onChange={(e) => go(Number(e.target.value))}>{d.pages.map((p: any) => <option key={p.n} value={p.n}>{p.n}{blank(p.how) ? ", not read" : p.how === "ai" ? ", to check" : ""}</option>)}</select> of {d.pages.length}</label>
         <button className="icon" aria-label="Next page" disabled={n >= d.pages.length} onClick={() => go(n + 1)}><ChevronRight size={18} /></button></nav></div>
       {picture && <div className="desk"><img key={n} src={`/api${base}/pages/${n}/picture`} alt={`Page ${n} as it looks in the file`} /></div>}
-      <Text key={`${n}-${here.how}`} base={base} n={n} edit={lawyer} again={ai && !busy && !blank(here.how) ? () => read([n]) : undefined} done={reload} />
+      <Text key={`${n}-${here.how}-${source}`} source={source} base={base} n={n} edit={lawyer} again={ai && !busy && !blank(here.how) ? () => read([n]) : undefined} done={reload} />
     </div>}
   </>;
 }
 
-function Text({ base, n, edit, again, done }: { base: string; n: number; edit: boolean; again?: () => Promise<unknown>; done: () => Promise<unknown> }) {
-  const { data: p, error, reload } = useApi(`${base}/pages/${n}`), { toast, confirm } = useTools(), [draft, setDraft] = useState<string | null>(null), [old, setOld] = useState(false), a = useAction();
+function Text({ base, n, source, edit, again, done }: { base: string; n: number; source: string | null; edit: boolean; again?: () => Promise<unknown>; done: () => Promise<unknown> }) {
+  const { data: p, error, reload } = useApi(`${base}/pages/${n}${source ? `?source=${encodeURIComponent(source)}` : ""}`), { toast, confirm } = useTools(), [draft, setDraft] = useState<string | null>(null), [old, setOld] = useState(false), a = useAction(), spot = useRef<HTMLElement>(null), at: [number, number] | null | undefined = p?.mark;
+  useEffect(() => { spot.current?.scrollIntoView({ block: "center" }); }, [at?.[0]]);
   if (error && !p) return <Problem>{error}</Problem>;
   if (!p) return <section className="words"><Loading rows={4} /></section>;
   const unread = blank(p.how), [tone, label, say] = p.how === "person" ? ["good", "Checked", `Checked by ${p.by} on ${day(p.at)}.`] as [Tone, string, string] : HOW[p.how]!;
   const save = () => a.run(async () => { await api(`${base}/pages/${n}`, "PATCH", { text: draft }); setDraft(null); toast(`Page ${n} saved as checked`); await reload(); await done(); });
   return <section className="words" aria-label={`Text of page ${n}`}>
     <div className="how"><Badge tone={tone}>{label}</Badge><span>{say}</span></div>
+    {at === null && draft === null && <p className="note bad">The quoted words are not on this page as it reads now.</p>}
     {draft !== null ? <textarea aria-label={`Text of page ${n}`} maxLength={100000} value={draft} autoFocus onChange={(e) => setDraft(e.target.value)} />
-      : p.text ? <div className="text">{old && <p className="soft">Text before correction</p>}{marked(old ? p.before : p.text)}</div> : <p className="text soft">{unread ? "There is no text for this page yet." : "Nothing is written on this page."}</p>}
+      : p.text ? <div className="text">{old && <p className="soft">Text before correction</p>}{old || !at ? marked(old ? p.before : p.text) : <>{marked(p.text.slice(0, at[0]))}<mark ref={spot} className="spot">{p.text.slice(...at)}</mark>{marked(p.text.slice(at[1]))}</>}</div> : <p className="text soft">{unread ? "There is no text for this page yet." : "Nothing is written on this page."}</p>}
     {a.note}
     <div className="foot">{draft !== null ? <><button onClick={() => setDraft(null)}>Cancel</button><button className="primary" disabled={a.busy} onClick={save}>{a.busy ? "Please wait…" : "Save as checked"}</button></> : <>
       {p.before !== null && <button onClick={() => setOld(!old)}>{old ? "Show the checked text" : "Show the text before correction"}</button>}

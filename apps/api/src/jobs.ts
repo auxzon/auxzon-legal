@@ -1,10 +1,12 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDown } from "./ai";
-import { audit, Db, Who } from "./db";
+import { Found, joinPrompt, Paper, parse, partPrompt, parts, wholePrompt } from "./analysis";
+import { audit, Db, Q, Who } from "./db";
+import { Findings } from "./findings";
 import { Plain, Reader } from "./reader";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
@@ -16,7 +18,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private stop = new AbortController();
   private running = new Set<Promise<void>>();
   private timer?: NodeJS.Timeout;
-  constructor(private db: Db, private vault: Vault, private reader: Reader, @Optional() @Inject(AI) private ai: Ai | null) {}
+  constructor(private db: Db, private vault: Vault, private reader: Reader, private findings: Findings, @Optional() @Inject(AI) private ai: Ai | null) {}
 
   onApplicationBootstrap() { this.timer = setInterval(() => this.kick(), 5000); this.timer.unref(); this.kick(); }
   async beforeApplicationShutdown() { clearInterval(this.timer); this.stop.abort(); await Promise.allSettled(this.running); }
@@ -38,11 +40,11 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const mark = (status: string, m: Mark = {}) => this.db.as(who, (q) => q("select mark_job($1,$2,$3,$4,$5,$6,$7,$8)", [j.id, status, m.done ?? null, m.total ?? null, m.message ?? null, m.model ?? null, m.tokensIn ?? 0, m.tokensOut ?? 0]));
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : this.transcribe(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : this.chronology(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
-      if (e?.code === "42501") e = new Stopped("Stopped: AI is no longer allowed for this paper."); // refused by the database between two checks
+      if (e?.code === "42501") e = new Stopped("Stopped: AI is no longer allowed here."); // refused by the database between two checks
       if (!(e instanceof Plain)) console.error("Job failed:", e?.stack ?? e);
       await mark("failed", { message: e instanceof Plain ? e.message : "Something went wrong. Please try again." });
     } finally { clearInterval(beat); }
@@ -99,5 +101,39 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     if (down) throw down;
     missed.sort((a, b) => a - b);
     return missed.length ? `Could not read page${missed.length > 1 ? "s" : ""} ${missed.join(", ")}.` : "";
+  }
+
+  /** Sends the text of the case's papers to the AI service and saves what it finds, for a person to review. */
+  private async chronology(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const { matter, papers, ids, skipped, kept } = await this.db.as(who, async (q) => {
+      const [matter] = await q("select title, case_number, court, side, about, ai_on_matter(id) as ok from matters where id = $1", [j.matter_id]);
+      if (!matter) throw new Plain("The person who asked for this no longer has access.");
+      if (!matter.ok) throw new Stopped("Stopped: AI is not allowed for this case.");
+      const docs = await q("select id, title, file_key, do_not_quote, ai_may_read(id) as ok from documents where matter_id = $1 order by created_at, id", [j.matter_id]), open = docs.filter((d) => d.ok), ids = new Map<string, string>(), papers: Paper[] = []; let skipped = 0;
+      for (const d of open) {
+        const rows = await q("select n, body, how from pages where document_id = $1 order by n", [d.id]), place = { firm: j.firm_id, matter: j.matter_id, doc: d.id };
+        const read = rows.filter((p) => p.how !== "scan" && p.how !== "font"); skipped += rows.length - read.length;
+        const pages = read.map((p) => ({ n: p.n as number, text: this.vault.openPage(place, d.file_key, p.n, p.body) })).filter((p) => p.text.trim());
+        if (pages.length) { const id = `D${papers.length + 1}`; ids.set(id, d.id); papers.push({ id, title: d.title, restricted: d.do_not_quote, pages }); }
+      }
+      if (!papers.length) throw new Plain("There is no text to work from yet. Add papers, or read the scanned pages first.");
+      await audit(q, who, "ai.case_sent", { matterId: j.matter_id, detail: { papers: papers.map((p) => p.title), count: papers.reduce((n, p) => n + p.pages.length, 0), model: ai.model } });
+      return { matter, papers, ids, skipped, kept: docs.length - open.length };
+    });
+    const allowed = (q: Q) => q("select ai_on_matter($1) and (select count(*) from documents d where d.id = any($2) and ai_may_read(d.id)) = $3 as ok", [j.matter_id, [...ids.values()], ids.size]).then(([r]) => { if (!r.ok) throw new Stopped("Stopped: AI was turned off, or a paper was taken out, while this was running."); });
+    const list = parts(papers), steps = list.length > 1 ? list.length + 1 : 1, found: Found[] = []; let cut = false;
+    for (let i = 0; i < steps; i++) {
+      await mark("running", { done: i, total: steps });
+      await this.db.as(who, allowed); this.stop.signal.throwIfAborted();
+      const r = await ai.write(steps === 1 ? wholePrompt(matter, papers) : i < list.length ? partPrompt(matter, list[i]!, i + 1, list.length) : joinPrompt(matter, found), this.stop.signal);
+      await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
+      cut ||= r.cut; found.push(...parse(r.text, papers));
+    }
+    if (!found.length) throw new Plain("The AI gave no usable answer. Nothing was changed. Please try again.");
+    const { known } = await this.db.as(who, async (q) => { await allowed(q); return this.findings.replace(q, who, j.matter_id, found.map((f) => ({ ...f, sources: f.sources.map((s) => ({ ...s, doc: ids.get(s.doc)! })) }))); });
+    await mark("running", { done: steps, total: steps });
+    const s = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+    return [cut && "The answer was cut short, so events may be missing.", skipped && `${s(skipped, "unread page")} left out.`, kept && `${s(kept, "paper")} kept from AI left out.`, known && `${s(known, "item")} matched something you had already reviewed.`].filter(Boolean).join(" ");
   }
 }

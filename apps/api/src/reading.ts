@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Optional, Param, Patch, Post, Res } from "@nestjs/common";
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Optional, Param, Patch, Post, Query, Res } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import type { Response } from "express";
 import { z } from "zod";
@@ -6,6 +6,7 @@ import { Ai, AI } from "./ai";
 import { audit, Db, Q } from "./db";
 import { id, Me, parse, Roles, Session } from "./http";
 import { Jobs } from "./jobs";
+import { find } from "./quotes";
 import { Plain, Reader } from "./reader";
 import { Vault } from "./vault";
 
@@ -59,13 +60,15 @@ export class ReadingController {
     });
   }
   @Get("documents/:doc/pages/:n")
-  text(@Me() me: Session, @Param("id") m: string, @Param("doc") d: string, @Param("n") n: string) {
+  text(@Me() me: Session, @Param("id") m: string, @Param("doc") d: string, @Param("n") n: string, @Query("source") source?: string) {
     return this.db.as(me, async (q) => {
       const r = await this.doc(q, m, d), place = { firm: me.firmId, matter: m, doc: d };
       const [p] = await q("select p.body, p.how, p.before_edit, p.updated_at, u.name from pages p left join users u on u.id = p.edited_by where p.document_id = $1 and p.n = $2", [d, page(n)]);
       if (!p) throw new NotFoundException("Not found.");
       await this.viewed(q, me, m, d, r.title, page(n));
-      return { n: page(n), how: p.how, text: this.vault.openPage(place, r.file_key, page(n), p.body), before: p.before_edit && this.vault.openPage(place, r.file_key, page(n), p.before_edit), by: p.name, at: p.updated_at };
+      const text = this.vault.openPage(place, r.file_key, page(n), p.body);
+      const [s] = source ? await q("select id, quote from finding_sources where id = $1 and document_id = $2 and n = $3", [id(source), d, page(n)]) : [];
+      return { n: page(n), how: p.how, text, mark: s ? find(text, this.vault.openQuote(place, r.file_key, s.id, s.quote)) : undefined, before: p.before_edit && this.vault.openPage(place, r.file_key, page(n), p.before_edit), by: p.name, at: p.updated_at };
     });
   }
   @Get("documents/:doc/pages/:n/picture")

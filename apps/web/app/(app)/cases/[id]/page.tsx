@@ -4,7 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { day, plural, reading, ROLE, Role, size, useApi, working } from "@/lib/api";
-import { api, Avatar, Badge, Dialog, Empty, Field, Form, Head, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Avatar, Badge, CaseTabs, Dialog, Empty, Field, Form, Head, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
 
 export default function Case() {
   const { id } = useParams<{ id: string }>(), me = useMe(), router = useRouter(), { toast, confirm } = useTools(), { data: m, error, reload } = useApi(`/matters/${id}`), lead = me.role === "partner" || me.role === "senior", lawyer = lead || me.role === "junior";
@@ -35,6 +35,7 @@ export default function Case() {
       <button className="primary" disabled={up.busy} onClick={() => file.current?.click()}><CloudUpload size={17} />Add documents</button>
     </Head>
     <input ref={file} type="file" hidden multiple aria-label="Add documents" accept=".pdf,.docx,.txt,image/jpeg,image/png,image/webp" onChange={(e) => e.target.files?.length && send([...e.target.files])} />
+    <CaseTabs id={id} />
     {act.note}
     <div className="cols">
       <div>
@@ -56,8 +57,8 @@ export default function Case() {
       </div>
       <aside>
         <Panel title="Details"><dl className="facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || <span className="soft">Not entered</span>}</dd></div>)}</dl>{m.about && <p className="about">{m.about}</p>}</Panel>
-        <Panel title="AI reading">{!m.ai ? <p className="soft">AI is not set up on this server.</p> : lead
-          ? <Switch label="Allow AI on this case" checked={m.ai_allowed} disabled={act.busy} hint="Pages you ask it to read are sent to an outside AI service. Make sure your client has agreed. Papers kept from AI are never sent." onChange={(v) => act.run(async () => { await api(`/matters/${id}`, "PATCH", { aiAllowed: v }); await reload(); toast(v ? "AI is allowed on this case" : "AI is off for this case"); })} />
+        <Panel title="AI">{!m.ai ? <p className="soft">AI is not set up on this server.</p> : lead
+          ? <Switch label="Allow AI on this case" checked={m.ai_allowed} disabled={act.busy} hint="When you ask for a reading or a chronology, the papers are sent to an outside AI service. Make sure your client has agreed. Papers kept from AI are never sent." onChange={(v) => act.run(async () => { await api(`/matters/${id}`, "PATCH", { aiAllowed: v }); await reload(); toast(v ? "AI is allowed on this case" : "AI is off for this case"); })} />
           : <p className="soft">{m.ai_allowed ? "Allowed. A partner or senior advocate can turn it off." : "Off. A partner or senior advocate can turn it on."}</p>}</Panel>
         <Panel title="People" flush note={m.restricted ? "Only these people can see this case" : "Partners can also see this case"} action={lead && !!others.length && <button className="icon" aria-label="Add someone to this case" title="Add someone" onClick={() => setOpen("person")}><UserPlus size={18} /></button>}>
           <ul className="list people">{m.people.map((p: any) => <li key={p.id}><Avatar name={p.name} off={!p.active} /><span><b>{p.name}</b><small>{ROLE[p.role as Role]}{!p.active && ", no longer active"}</small></span>
