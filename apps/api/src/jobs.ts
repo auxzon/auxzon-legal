@@ -1,16 +1,18 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDown } from "./ai";
-import { Found, joinPrompt, Paper, parse, partPrompt, parts, wholePrompt } from "./analysis";
+import { askPrompt, bytes, Found, joinPrompt, Matter, Paper, parse, parseAnswer, parseTerms, partPrompt, parts, pick, termsPrompt, wholePrompt } from "./analysis";
 import { audit, Db, Q, Who } from "./db";
 import { Findings } from "./findings";
 import { Plain, Reader } from "./reader";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
-const AT_ONCE = 2, PAGES_AT_ONCE = 4;
+/** Up to this much text, the whole case goes with a question. Above it, the pages that match best. */
+const WHOLE = 400_000;
+const AT_ONCE = 3, PAGES_AT_ONCE = 4;
 
 /** Reads documents in the background. Each job runs with the rights of the person who asked for it, checked again as it goes. */
 @Injectable()
@@ -40,7 +42,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const mark = (status: string, m: Mark = {}) => this.db.as(who, (q) => q("select mark_job($1,$2,$3,$4,$5,$6,$7,$8)", [j.id, status, m.done ?? null, m.total ?? null, m.message ?? null, m.model ?? null, m.tokensIn ?? 0, m.tokensOut ?? 0]));
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : this.chronology(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : this.answer(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -103,25 +105,53 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     return missed.length ? `Could not read page${missed.length > 1 ? "s" : ""} ${missed.join(", ")}.` : "";
   }
 
+  /** What AI may be given of this case, under short names, and a check to repeat before each sending. */
+  private async bundle(q: Q, who: Who, m: string) {
+    const [matter] = await q("select title, case_number, court, side, about, ai_on_matter(id) as ok from matters where id = $1", [m]);
+    if (!matter) throw new Plain("The person who asked for this no longer has access.");
+    if (!matter.ok) throw new Stopped("Stopped: AI is not allowed for this case.");
+    const docs = await this.findings.papers(q, who, m), open = docs.filter((d) => d.ok), ids = new Map<string, string>(), papers: Paper[] = [];
+    for (const d of open) if (d.pages.length) { const id = `D${papers.length + 1}`; ids.set(id, d.id); papers.push({ id, title: d.title, restricted: d.restricted, pages: d.pages }); }
+    if (!papers.length) throw new Plain("There is no text to work from yet. Add papers, or read the scanned pages first.");
+    const allowed = (q: Q) => q("select ai_on_matter($1) and (select count(*) from documents d where d.id = any($2) and ai_may_read(d.id)) = $3 as ok", [m, [...ids.values()], ids.size]).then(([r]) => { if (!r.ok) throw new Stopped("Stopped: AI was turned off, or a paper was taken out, while this was running."); });
+    return { matter: matter as Matter, papers, ids, allowed, skipped: open.reduce((n, d) => n + d.unread, 0), kept: docs.length - open.length };
+  }
+  private log(q: Q, who: Who, j: Job, papers: Paper[], model: string) {
+    return audit(q, who, j.kind === "answer" ? "ai.question_sent" : "ai.case_sent", { matterId: j.matter_id, detail: { papers: papers.map((p) => p.title), count: papers.reduce((n, p) => n + p.pages.length, 0), model } });
+  }
+
+  /** Answers one question from this case's papers and no others. */
+  private async answer(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const { question, body, c } = await this.db.as(who, async (q) => {
+      const c = await this.bundle(q, who, j.matter_id), [x] = await q("select x.id, x.body from questions x join jobs j on j.question_id = x.id where j.id = $1 and x.matter_id = $2", [j.id, j.matter_id]);
+      if (!x) throw new Plain("This question was deleted.");
+      return { c, question: x.id as string, body: (await this.findings.key(q, who, j.matter_id)).openText(`q/${x.id}`, x.body) };
+    });
+    const send = async (papers: Paper[], ask: { system: string; text: string }) => {
+      await this.db.as(who, async (q) => { await c.allowed(q); if (papers.length) await this.log(q, who, j, papers, ai.model); });
+      this.stop.signal.throwIfAborted();
+      const r = await ai.write(ask, this.stop.signal);
+      await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
+      return r;
+    };
+    const count = (ps: Paper[]) => ps.reduce((n, p) => n + p.pages.length, 0), some = bytes(c.papers) > WHOLE; let papers = c.papers;
+    if (some) {
+      papers = pick(c.papers, [body, ...parseTerms((await send([], termsPrompt(body))).text)], WHOLE);
+      if (!papers.length) { await this.db.as(who, async (q) => { await c.allowed(q); await this.findings.answer(q, who, j.matter_id, question, [{ kind: "none", text: "No page matched the words of this question. Try other words, or name the paper you mean.", sources: [] }], 0, count(c.papers)); }); return ""; }
+    }
+    const r = await send(papers, askPrompt(c.matter, papers, body, some)), lines = parseAnswer(r.text, papers);
+    if (!lines.length) throw new Plain("The AI gave no usable answer. Please try again.");
+    await this.db.as(who, async (q) => { await c.allowed(q); await this.findings.answer(q, who, j.matter_id, question, lines.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: c.ids.get(s.doc)! })) })), count(papers), count(c.papers)); });
+    return r.cut ? "The answer was cut short, so something may be missing." : "";
+  }
+
   /** Sends the text of the case's papers to the AI service and saves what it finds, for a person to review. */
   private async chronology(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
     const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
-    const { matter, papers, ids, skipped, kept } = await this.db.as(who, async (q) => {
-      const [matter] = await q("select title, case_number, court, side, about, ai_on_matter(id) as ok from matters where id = $1", [j.matter_id]);
-      if (!matter) throw new Plain("The person who asked for this no longer has access.");
-      if (!matter.ok) throw new Stopped("Stopped: AI is not allowed for this case.");
-      const docs = await q("select id, title, file_key, do_not_quote, ai_may_read(id) as ok from documents where matter_id = $1 order by created_at, id", [j.matter_id]), open = docs.filter((d) => d.ok), ids = new Map<string, string>(), papers: Paper[] = []; let skipped = 0;
-      for (const d of open) {
-        const rows = await q("select n, body, how from pages where document_id = $1 order by n", [d.id]), place = { firm: j.firm_id, matter: j.matter_id, doc: d.id };
-        const read = rows.filter((p) => p.how !== "scan" && p.how !== "font"); skipped += rows.length - read.length;
-        const pages = read.map((p) => ({ n: p.n as number, text: this.vault.openPage(place, d.file_key, p.n, p.body) })).filter((p) => p.text.trim());
-        if (pages.length) { const id = `D${papers.length + 1}`; ids.set(id, d.id); papers.push({ id, title: d.title, restricted: d.do_not_quote, pages }); }
-      }
-      if (!papers.length) throw new Plain("There is no text to work from yet. Add papers, or read the scanned pages first.");
-      await audit(q, who, "ai.case_sent", { matterId: j.matter_id, detail: { papers: papers.map((p) => p.title), count: papers.reduce((n, p) => n + p.pages.length, 0), model: ai.model } });
-      return { matter, papers, ids, skipped, kept: docs.length - open.length };
+    const { matter, papers, ids, skipped, kept, allowed } = await this.db.as(who, async (q) => {
+      const c = await this.bundle(q, who, j.matter_id); await this.log(q, who, j, c.papers, ai.model); return c;
     });
-    const allowed = (q: Q) => q("select ai_on_matter($1) and (select count(*) from documents d where d.id = any($2) and ai_may_read(d.id)) = $3 as ok", [j.matter_id, [...ids.values()], ids.size]).then(([r]) => { if (!r.ok) throw new Stopped("Stopped: AI was turned off, or a paper was taken out, while this was running."); });
     const list = parts(papers), steps = list.length > 1 ? list.length + 1 : 1, found: Found[] = []; let cut = false;
     for (let i = 0; i < steps; i++) {
       await mark("running", { done: i, total: steps });

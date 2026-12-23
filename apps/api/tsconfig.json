@@ -5,5 +5,5 @@
     "experimentalDecorators": true, "emitDecoratorMetadata": true,
     "types": ["node", "multer"], "outDir": "dist", "rootDir": ".", "sourceMap": true
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "eval"]
 }

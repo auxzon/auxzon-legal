@@ -171,6 +171,8 @@ export class DocumentsController {
     await this.db.as(me, async (q) => {
       // Unreviewed AI writing that rests on this paper goes with it. So does what names no source, and the summary, since they may draw on any paper.
       await q("delete from findings where matter_id = $2 and origin = 'ai' and state = 'new' and first_body is null and (kind = 'summary' or id in (select finding_id from finding_sources where document_id = $1) or not exists (select 1 from finding_sources s where s.finding_id = findings.id))", [id(d), id(m)]);
+      // An answer resting on it goes too, and so does one that does not say what it rests on. The question stays, to be asked again.
+      await q("with gone as (update questions set answer = null, withdrawn = true, unsourced = false, answered_at = null where matter_id = $2 and answer is not null and (unsourced or id in (select question_id from answer_sources where document_id = $1)) returning id) delete from answer_sources where question_id in (select id from gone)", [id(d), id(m)]);
       const [r] = await q("delete from documents where id = $1 and matter_id = $2 returning filename", [id(d), id(m)]);
       if (!r) throw new NotFoundException("Not found.");
       await audit(q, me, "document.deleted", { matterId: m, entityId: d, detail: { filename: r.filename } });

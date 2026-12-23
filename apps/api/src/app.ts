@@ -14,6 +14,7 @@ import { Errors, Gate, Public } from "./http";
 import { Jobs } from "./jobs";
 import { Mail } from "./mail";
 import { DocumentsController, MattersController } from "./matters";
+import { QuestionsController } from "./questions";
 import { Reader } from "./reader";
 import { ReadingController } from "./reading";
 import { Storage } from "./storage";
@@ -26,7 +27,7 @@ class HealthController { @Public() @Get() ok() { return { ok: true }; } }
 export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null) {
   @Module({
     imports: [ThrottlerModule.forRoot([{ limit: 300, ttl: 60_000 }])],
-    controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, MattersController],
+    controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, MattersController],
     providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Storage, Vault, Reader, Findings, Jobs, Auth, { provide: AI, useValue: ai },
       { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })

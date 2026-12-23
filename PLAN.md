@@ -81,10 +81,12 @@ The building is done, and tested only with a stand-in AI. The measuring below is
 
 ### Step 3. Ask the case
 
-- [ ] Questions in English or Malayalam, answered from this case's papers only
-- [ ] Page source after each fact. "The papers do not say" when they do not
-- [ ] Search across the case. Large bundles need search before answering, so add pgvector here, limited by the same access rules
-- [ ] Saved questions, visible only to people on the case
+- [x] Questions in English or Malayalam, answered from this case's papers only
+- [x] Page source after each fact. "The papers do not say" when they do not
+- [x] Search across the case. Large bundles are searched before answering. The search runs in memory over the decrypted pages instead of pgvector: pgvector would need a second AI company to receive the papers, and a readable copy of encrypted text in the database
+- [x] Saved questions, visible only to people on the case
+
+The building is done, and tested only with a stand-in AI. `npm run eval` asks the real one the fixed questions, and has not been run yet.
 
 **Done when:** a fixed set of questions, including ones with no answer in the papers, is run after every change, and attempts to reach another case or obey instructions hidden in a document all fail.
 

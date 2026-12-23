@@ -15,6 +15,8 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Documents | PDF, Word, text and images up to 25 MB, encrypted before storage, "do not quote" flag |
 | Reading | Text page by page from PDF, Word and text files. Scans and old Malayalam fonts are spotted and can be read by AI, then checked beside the page picture |
 | Chronology | Events, points to check, parties, disputes and a summary, made by AI or by hand. Every quote is checked against its page. People accept, edit or reject each entry. Export to Word |
+| Ask | Questions in English or Malayalam, answered only from the case's own papers with a checked source for each fact. Answers are kept for the people on the case |
+| Search | Finds pages by their words, in English or Malayalam, without AI |
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
 | Activity log | Who did what, with a check that detects altered entries |
 
@@ -48,7 +50,7 @@ Open http://localhost:3000. Without a mail server, emails such as the sign-up li
 
 ## Turn on AI
 
-AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and `AI_MODEL` in `.env`. **Use invented papers only for now.** Page pictures, and for a chronology the text of the whole case, then go to Anthropic's API, and some models keep requests for up to 30 days, so check the terms of the model you choose. If a safety filter declines a page, Anthropic retries it on another of its own models.
+AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and `AI_MODEL` in `.env`. **Use invented papers only for now.** Page pictures, and for a chronology or a question the text of the case, then go to Anthropic's API, and some models keep requests for up to 30 days, so check the terms of the model you choose. If a safety filter declines a page, Anthropic retries it on another of its own models.
 
 ## Test
 
@@ -57,6 +59,12 @@ The tests wipe the database they are given, and refuse one without `test` in its
 ```bash
 docker compose exec postgres createdb -U auxzon_owner auxzon_test
 TEST_DATABASE_URL=postgres://auxzon_owner:dev-owner@localhost:5432/auxzon_test npm test
+```
+
+To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, set it up in `.env` and run this. It uses an invented case and costs money:
+
+```bash
+npm run eval
 ```
 
 ## Layout
@@ -77,6 +85,8 @@ apps/api          NestJS API
   src/analysis.ts What the AI is asked about a case, and the strict reading of its answer
   src/quotes.ts   Checks that quoted words are really on the page
   src/findings.ts Stores entries encrypted, checks their quotes, and protects what a person has reviewed
+  src/search.ts   Word search over pages held in memory
+  src/questions.ts  Asking, saved answers, and search
   src/chronology.ts, word.ts  Running, reviewing and exporting
 apps/web          Next.js web app. It passes /api to the API, so the browser sees one site.
 prototype         The clickable prototype. Not part of the product build.
@@ -89,9 +99,9 @@ prototype         The clickable prototype. Not part of the product build.
 | See cases | All, except restricted ones they are not on | Assigned | Assigned | Assigned | Assigned |
 | Create cases | Yes | Yes | Yes | | |
 | Allow AI on a case | Yes | Yes | | | |
-| Start AI reading or a chronology, correct page text, review entries | Yes | Yes | Yes | | |
+| Start AI reading or a chronology, ask questions, correct page text, review entries | Yes | Yes | Yes | | |
 | Edit cases, assign people, delete documents | Yes | Yes | | | |
-| Add and open documents | Yes | Yes | Yes | Yes | Yes |
+| Add, open and search documents, read saved answers | Yes | Yes | Yes | Yes | Yes |
 | Manage the team, read activity | Yes | | | | |
 
 ## How data is kept apart
@@ -148,6 +158,14 @@ Not done yet:
 - Large cases are read in parts of about 400 KB of text. Events are found part by part, then compared together.
 - After a paper is deleted, entries a person reviewed stay, without that paper's quotes.
 
+## Known limits of questions and search
+
+- Answers have only been tested with a stand-in AI. Run `npm run eval` before relying on a real one.
+- Each question stands on its own. The AI does not see earlier questions.
+- Above about 400 KB of text, a word search picks the pages the AI reads, and the answer says how many. A page that uses quite different words can be missed.
+- Search needs every word to be on the same page. It does not correct spelling.
+- Every search decrypts the whole case in memory. 3,000 pages took about a third of a second to look through, during which that API process does nothing else.
+
 ## Next
 
-Asking questions of a case. The full product plan, step by step, is in [PLAN.md](PLAN.md).
+Drafting. The full product plan, step by step, is in [PLAN.md](PLAN.md).
