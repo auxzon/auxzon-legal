@@ -92,12 +92,15 @@ The building is done, and tested only with a stand-in AI. `npm run eval` asks th
 
 ### Step 4. Drafting
 
-- [ ] Firm templates, uploaded as Word files and approved by a partner
-- [ ] First set: written statement, plaint, legal notice, reply notice, affidavit, interim application
-- [ ] Draft uses accepted events. Each factual paragraph has its source. Gaps are marked, not guessed
-- [ ] "Do not quote" papers never cited
-- [ ] Editor, comments, versions (AI, junior, senior, final), comparison, approval by a named advocate
-- [ ] Word and PDF export in Indian court layout. Original files never changed
+- [x] Firm templates, uploaded as Word files and approved by a partner
+- [x] First set: written statement, plaint, legal notice, reply notice, affidavit, interim application
+- [x] Draft uses accepted events. Each factual paragraph has its source. Gaps are marked, not guessed
+- [x] "Do not quote" papers never cited
+- [x] Editor, versions (AI, junior, senior, final), comparison, approval by a named advocate
+- [x] Word export in Indian court layout. Original files never changed
+- [ ] Comments, PDF export, adding a source by hand, and the firm's own letterhead and fonts
+
+Tested only with a stand-in AI so far.
 
 **Done when:** advocates rate drafts from the test bundles, and we have measured the time from bundle to a draft fit for review, with and without the product.
 

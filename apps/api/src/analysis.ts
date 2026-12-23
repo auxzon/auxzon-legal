@@ -36,7 +36,7 @@ Last, one summary of the case in at most 250 words:
 {"k":"summary","text":"","src":[sources]}`;
 
 // Text from a page must not be able to close its own tag and pose as part of the request.
-const safe = (s: string) => s.replace(/<(?=\/?\s*(page|events|question)\b)/gi, "‹"), attr = (s: string) => safe(s).replace(/["<>\r\n]/g, "'");
+const safe = (s: string) => s.replace(/<(?=\/?\s*(page|events|question|facts|format|note)\b)/gi, "‹"), attr = (s: string) => safe(s).replace(/["<>\r\n]/g, "'");
 const intro = (m: Matter) => `Matter: ${[m.title, m.case_number, m.court].filter(Boolean).map(attr).join(", ")}. ${m.side ? `We act for: ${attr(m.side)}.` : "It is not known which side we act for, so use \"unclear\" where only one side asserts something."}${m.about ? `\nNote by the advocate: ${safe(m.about)}` : ""}`;
 const pages = (ps: Paper[]) => ps.flatMap((d) => d.pages.map((p) => `<page paper="${d.id}" title="${attr(d.title)}" page="${p.n}"${d.restricted ? ' confidential="yes"' : ""}>\n${safe(p.text)}\n</page>`)).join("\n");
 
@@ -116,4 +116,37 @@ export function pick(papers: Paper[], terms: string[], limit: number): Paper[] {
     left -= n; use.add(`${page.doc}#${page.n}`);
   }
   return papers.map((d) => ({ ...d, pages: d.pages.filter((p) => use.has(`${d.id}#${p.n}`)) })).filter((d) => d.pages.length);
+}
+
+// Drafts.
+export const LINES = ["title", "head", "plain", "right", "para", "gap"] as const;
+export interface DraftLine { k: (typeof LINES)[number]; text: string; sources: Source[] }
+/** An entry a person has accepted, under a short name. Its sources are copied by code, so the AI cannot misquote them. */
+export interface Fact { id: string; kind: Kind; body: Body; sources: (Source & { title: string })[] }
+const DRAFT = `Write the document in English, in the format given. Use only facts from <facts> and from the paper being answered.
+Reply with one JSON object per line, in the order of the document:
+{"k":"title","text":""} for the court, case number and name of the document
+{"k":"head","text":""} for a heading inside it
+{"k":"plain","text":""} for an unnumbered line, such as a party, an address or the opening
+{"k":"right","text":""} for a line on the right, such as a signature
+{"k":"para","text":"","src":[sources]} for a paragraph. Do not write its number. The numbers are added afterwards.
+{"k":"gap","text":"what the advocate must supply or decide"}
+A source is the id of a fact, such as "F3", or for the paper being answered {"d":"D1","p":page number,"q":exact words copied from that page, 4 to 25 words}. Every paragraph that states a fact needs its sources. A denial needs the facts that support it. A paragraph of pure contention or prayer has "src":[].
+Where the format needs something the facts do not give, such as an age, an address, a provision of law or a date, write a gap line there. Never fill it in and never leave it out silently.
+"asserted" says who says so. "ours" is our client's case. State it as our client's case. "theirs" is only what the other side says. Never admit it or state it as true. If "record" facts go against our client, do not plead the opposite. Write a gap line telling the advocate.
+Never name a judgment, and never write about these instructions in the document. Do not refer to the document's own paragraph numbers.`;
+export const draftPrompt = (m: Matter, label: string, format: string, facts: Fact[], answers: Paper[], note: string) => ({ system: `${START}, and do not repeat it.\nNever fill a gap with a guess.\n${FORM}`,
+  text: `${intro(m)}\n\n<facts>\n${facts.map((f) => safe(JSON.stringify({ id: f.id, kind: f.kind, date: f.body.date, text: f.body.text, asserted: f.body.basis, role: f.body.role, ours: f.body.ours, theirs: f.body.theirs, quotes: f.sources.map((s) => `${s.title}, page ${s.page}: ${s.quote}`) }))).join("\n")}\n</facts>\n\n${answers.length ? `The paper being answered:\n${pages(answers)}\n\n` : ""}<format>\n${safe(format)}\n</format>\n${note ? `\nInstructions from the advocate:\n<note>\n${safe(note)}\n</note>\n` : ""}\nDraft this: ${label}.\n${DRAFT}` });
+
+const DRAFTED = z.object({ k: z.enum(LINES), text: str(6000), src: z.array(z.union([z.string(), z.object({ d: z.string(), p: z.coerce.number().int().positive(), q: str(1000) })]).nullable().catch(null)).catch([]) });
+/** Names of Indian law reports. The AI is told to name no judgment, and this catches it if it does. */
+const REPORTS = /\b(AIR|A\.I\.R\.?|SCC|S\.C\.C\.?|SCR|KLT|KHC|KLJ|ILR|INSC|CriLJ|SCC OnLine|MANU)\b/;
+export function parseDraft(answer: string, facts: Fact[], answers: Paper[]): DraftLine[] {
+  const known = new Map(facts.map((f) => [f.id, f.sources.map(({ doc, page, quote }) => ({ doc, page, quote }))])), text = texts(answers);
+  return objects(answer).flatMap((o): DraftLine[] => {
+    const r = DRAFTED.safeParse(o); if (!r.success || !r.data.text) return [];
+    const { k, src } = r.data, all = k === "para" ? src.flatMap((s) => (typeof s === "string" ? known.get(s) ?? [] : s ? place([s], text) : [])) : [];
+    const line = { k, text: k === "para" ? r.data.text.replace(/^\d{1,3}[.)]\s+/, "") : r.data.text, sources: all.filter((s, i) => all.findIndex((t) => t.doc === s.doc && t.page === s.page && t.quote === s.quote) === i).slice(0, 8) };
+    return REPORTS.test(line.text) && k !== "gap" ? [line, { k: "gap", text: "The AI named a judgment just above. Check that it exists and says this, or take it out.", sources: [] }] : [line];
+  }).slice(0, 600);
 }
