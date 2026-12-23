@@ -1,5 +1,5 @@
 "use client";
-import { ChevronDown, Ellipsis, Eye, EyeOff, LoaderCircle, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, Ellipsis, Eye, EyeOff, FileText, LoaderCircle, X } from "lucide-react";
 import Link from "next/link";
 import { ComponentType, createContext, FormEvent, Fragment, ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, Tone, User } from "./api";
@@ -11,7 +11,7 @@ export interface Ask { title: string; body: ReactNode; action: string; safe?: bo
 export const Tools = createContext<{ toast: (m: string) => void; confirm: (a: Ask) => void }>({ toast: () => {}, confirm: () => {} });
 export const useTools = () => useContext(Tools);
 
-export const Mark = ({ size = 28 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2447d8" /><path d="M9 7h10l5 5v13H9z" fill="#fff" /><path d="M19 7v5h5" fill="#b9c2f5" /><path d="M12 16h9M12 20h9" stroke="#2447d8" strokeWidth="2" /></svg>;
+export const Mark = ({ size = 28 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="4" fill="#17427f" /><path d="M9 7h10l5 5v13H9z" fill="#fff" /><path d="M19 7v5h5" fill="#a9bfdd" /><path d="M12 16h9M12 20h9" stroke="#17427f" strokeWidth="2" /></svg>;
 
 /** Title, facts and actions at the top of a page. */
 export function Head({ title, crumbs, tags, sub, children }: { title: string; crumbs?: [string, string][]; tags?: ReactNode; sub?: ReactNode; children?: ReactNode }) {
@@ -70,8 +70,8 @@ export function Confirm({ ask, onClose }: { ask: Ask; onClose: () => void }) {
 }
 
 export interface Item { label: string; icon?: ComponentType<{ size?: number }>; run?: () => void; href?: string; checked?: boolean; danger?: boolean }
-/** The three-dot menu at the end of a row. Arrow keys move, Escape closes. */
-export function Menu({ label, items }: { label: string; items: Item[] }) {
+/** The three-dot menu at the end of a row, or the account menu. Arrow keys move, Escape closes. */
+export function Menu({ label, items, trigger }: { label: string; items: Item[]; trigger?: ReactNode }) {
   const [at, setAt] = useState<{ top: number; right: number } | null>(null), btn = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null);
   const close = (focus = true) => { setAt(null); if (focus) btn.current?.focus(); };
   useLayoutEffect(() => {
@@ -89,7 +89,7 @@ export function Menu({ label, items }: { label: string; items: Item[] }) {
     if (to !== undefined) { e.preventDefault(); all[to % all.length]!.focus(); }
   };
   return <>
-    <button ref={btn} type="button" className="icon" aria-label={label} aria-haspopup="menu" aria-expanded={!!at} onClick={() => { if (at) return close(); const r = btn.current!.getBoundingClientRect(); setAt({ top: r.bottom + 4, right: document.documentElement.clientWidth - r.right }); }}><Ellipsis size={18} /></button>
+    <button ref={btn} type="button" className={trigger ? "account" : "icon"} aria-label={label} aria-haspopup="menu" aria-expanded={!!at} onClick={() => { if (at) return close(); const r = btn.current!.getBoundingClientRect(); setAt({ top: r.bottom + 4, right: document.documentElement.clientWidth - r.right }); }}>{trigger ?? <Ellipsis size={18} />}</button>
     {at && <div ref={box} className="menu" role="menu" aria-label={label} style={at} onKeyDown={keys}>{items.map(({ label, icon: Icon, run, href, checked, danger }) => {
       const inside = <>{Icon && <Icon size={16} />}<span>{label}</span></>;
       return href ? <a key={label} role="menuitem" tabIndex={-1} href={href} onClick={() => close()}>{inside}</a>
@@ -109,15 +109,13 @@ export function useLinkToken() {
 export function Card({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   useEffect(() => { document.title = `${title} | Auxzon Legal`; }, [title]);
   return <div className="gate">
-    <main><p className="brand"><Mark size={32} />Auxzon Legal</p><div className="card"><h1>{title}</h1>{sub && <p className="lead">{sub}</p>}{children}</div><p className="base"><ShieldCheck size={16} aria-hidden="true" />Every account is protected by two-step sign-in</p></main>
-    <aside><h2>AI reads the scanned papers. You check them against the page.</h2><Demo /></aside>
+    <main><p className="brand"><Mark size={32} />Auxzon Legal</p><div className="card"><h1>{title}</h1>{sub && <p className="lead">{sub}</p>}{children}</div><p className="base">Two-step sign-in is required for every account.</p></main>
+    <aside><div><h2>Case documents, organised and ready to use</h2><ul>{["Every page of a case file in one place, typed or scanned", "AI turns scanned pages into text, and your team checks it against the page", "Access by role and by case, with a record of who opened what"].map((t) => <li key={t}><Check size={18} aria-hidden="true" />{t}</li>)}</ul></div><Preview /></aside>
   </div>;
 }
-/** What the product does, played once: a scanned receipt is read line by line. The receipt is invented. */
-const Demo = () => <div className="demo" aria-hidden="true">
-  <div className="paper"><h3>രസീത്</h3><p>പുത്തൻകാവല വില്ലേജിൽ റീസർവ്വെ നമ്പർ 218/4-ൽ പെട്ട 12.40 സെന്റ് വസ്തുവിന്റെ വിൽപ്പന കരാർ പ്രകാരം</p><p><mark>അഡ്വാൻസ് തുകയായി 5,00,000/- രൂപ</mark> 12-03-2025 തീയതി ഞാൻ കൈപ്പറ്റിയിരിക്കുന്നു.</p><p>ബാക്കി തുക 11-09-2025-ന് മുമ്പായി നൽകേണ്ടതാണ്.</p><p className="sign">സുമ ദേവി കെ.ആർ.<br />(ഒപ്പ്)</p><i className="scan" /></div>
-  <div className="result"><header><b>Text of page 1</b><Badge tone="info"><Sparkles size={12} />Read by AI</Badge></header>
-    <p>രസീത്</p><p>റീസർവ്വെ നമ്പർ 218/4, 12.40 സെന്റ്</p><p><mark>അഡ്വാൻസ് തുകയായി 5,00,000/- രൂപ</mark></p><p>ബാക്കി തുക 11-09-2025-ന് മുമ്പായി <mark className="unclear">[unclear]</mark></p>
-    <footer><span>1 word to check</span><span className="fake">Check or correct</span></footer></div>
+/** A small picture of the product. The case is invented. */
+const Preview = () => <div className="preview" aria-hidden="true">
+  <header><b>Mathew v. Coastal Builders</b><Badge tone="good">Open</Badge></header>
+  <table><thead><tr><th>Document</th><th className="num">Pages</th><th>Reading</th></tr></thead><tbody>{([["Agreement for sale", 14, "good", "Read"], ["Advance receipt", 1, "info", "1 to check"], ["Lawyer’s notice", 3, "good", "Read"], ["Bank statement", 22, "good", "Read"], ["Written statement", 18, "warn", "4 of 18 not read"]] as [string, number, Tone, string][]).map(([n, c, t, l]) => <tr key={n}><td><FileText size={16} />{n}</td><td className="num">{c}</td><td><Badge tone={t}>{l}</Badge></td></tr>)}</tbody></table>
 </div>;
 export { api };

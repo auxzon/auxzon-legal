@@ -1,14 +1,16 @@
 "use client";
 import { ArrowDown, ArrowUp, Briefcase, Lock, Plus, Search } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { day, plural, useApi } from "@/lib/api";
 import { api, Avatar, Badge, Dialog, Empty, Field, Form, Head, Loading, Problem, useMe } from "@/lib/ui";
 
 const COLS = [["title", "Case"], ["court", "Court"], ["side", "We act for"], [null, "People"], ["documents", "Documents"], [null, "Reading"], ["updated_at", "Last change"]] as const;
-export default function Cases() {
-  const me = useMe(), router = useRouter(), { data, error } = useApi<any[]>("/matters"), [add, setAdd] = useState(false), [find, setFind] = useState(""), [show, setShow] = useState("open"), [sort, setSort] = useState<{ by: string; up: boolean }>({ by: "updated_at", up: false });
+export default function Page() { return <Suspense><FromSearch /></Suspense>; }
+function FromSearch() { const q = useSearchParams().get("q") ?? ""; return <Cases key={q} start={q} />; }
+function Cases({ start }: { start: string }) {
+  const me = useMe(), router = useRouter(), { data, error } = useApi<any[]>("/matters"), [add, setAdd] = useState(false), [find, setFind] = useState(start), [show, setShow] = useState(start ? "all" : "open"), [sort, setSort] = useState<{ by: string; up: boolean }>({ by: "updated_at", up: false });
   const lawyer = ["partner", "senior", "junior"].includes(me.role), count = (s: string) => data?.filter((m) => s === "all" || m.status === s).length ?? 0;
   const list = data?.filter((m) => (show === "all" || m.status === show) && [m.title, m.case_number, m.court, m.side].join(" ").toLowerCase().includes(find.trim().toLowerCase()))
     .sort((a, b) => { const x = a[sort.by], y = b[sort.by], c = typeof x === "number" ? x - y : String(x).localeCompare(String(y)); return sort.up ? c : -c; });
@@ -22,7 +24,7 @@ export default function Cases() {
     {error && <Problem>{error}</Problem>}
     {!data ? !error && <Loading /> : !data.length ? <section className="panel"><Empty icon={Briefcase} title="No cases yet">{lawyer ? <><p>Create a case, then add its papers.</p>{button}</> : "You will see a case here once someone assigns you to it."}</Empty></section> : <>
       <div className="bar"><div className="seg" role="group" aria-label="Which cases">{[["open", "Open"], ["closed", "Closed"], ["all", "All"]].map(([k, l]) => <button key={k} aria-pressed={show === k} onClick={() => setShow(k!)}>{l} <span>{count(k!)}</span></button>)}</div>
-        <label className="search"><Search size={16} aria-hidden="true" /><input type="search" aria-label="Search cases" placeholder="Search name, number or court" value={find} onChange={(e) => setFind(e.target.value)} /></label></div>
+        <label className="search"><Search size={16} aria-hidden="true" /><input type="search" aria-label="Filter this list" placeholder="Filter by name, number or court" value={find} onChange={(e) => setFind(e.target.value)} /></label></div>
       <div className="grid"><table><thead><tr>{COLS.map(([k, l]) => <th key={l} className={k === "documents" ? "num" : l === "People" || k === "side" ? "extra" : ""} aria-sort={k && sort.by === k ? (sort.up ? "ascending" : "descending") : undefined}>{k ? <button onClick={() => setSort({ by: k, up: sort.by === k ? !sort.up : k !== "updated_at" && k !== "documents" })}>{l}{sort.by === k && (sort.up ? <ArrowUp size={13} /> : <ArrowDown size={13} />)}</button> : l}</th>)}</tr></thead>
         <tbody>{list!.map((m) => <tr key={m.id}>
           <td className="main"><Link href={"/cases/" + m.id}>{m.title}</Link>{m.restricted && <Lock size={13} role="img" aria-label="Restricted" />}{m.status === "closed" && <Badge>Closed</Badge>}<small>{m.case_number || "No case number"}</small></td>
