@@ -11,7 +11,7 @@ export default function Case() {
   if (!m) return <p className="soft">Loading…</p>;
   const send = (files: FileList) => up.run(async () => {
     const failed: string[] = [];
-    for (const f of files) { setNow(`Adding ${f.name}`); const b = new FormData(); b.set("file", f); try { await api(`/matters/${id}/documents`, "POST", b); } catch (e: any) { failed.push(`${f.name}: ${e.message}`); } }
+    for (const f of files) { if (f.size > 25 * 1024 * 1024) { failed.push(`${f.name}: larger than 25 MB.`); continue; } setNow(`Adding ${f.name}`); const b = new FormData(); b.set("file", f); try { await api(`/matters/${id}/documents`, "POST", b); } catch (e: any) { failed.push(`${f.name}: ${e.message}`); } }
     setNow(""); if (file.current) file.current.value = ""; await reload(); if (failed.length) throw new Error(failed.join(" "));
   });
   const others = team?.people.filter((p: any) => p.active && !m.people.some((x: any) => x.id === p.id)) ?? [];
