@@ -17,8 +17,8 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Chronology | Events, points to check, parties, disputes and a summary, made by AI or by hand. Every quote is checked against its page. People accept, edit or reject each entry. Export to Word |
 | Ask | Questions in English or Malayalam, answered only from the case's own papers with a checked source for each fact. Answers are kept for the people on the case |
 | Search | Finds pages by their words, in English or Malayalam, without AI |
-| Drafts | Written statement, plaint, notices, affidavit and interim application in the firm's own format, from accepted entries only. Sources for each paragraph, gaps marked, every version kept, comparison, approval by a named advocate, export to Word |
-| Formats | The firm's own formats from Word files. A partner approves the exact text before it is used |
+| Drafts | Written statement, plaint, notices, affidavit and interim application in the firm's own format, from accepted entries only. Sources for each paragraph, gaps marked, every version kept, comparison, comments, approval by a named advocate, export to Word and PDF |
+| Formats | The firm's own formats from Word files, with letterhead, footer, font and margins. A partner approves each one before it is used |
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
 | Activity log | Who did what, with a check that detects altered entries |
 
@@ -90,6 +90,8 @@ apps/api          NestJS API
   src/search.ts   Word search over pages held in memory
   src/questions.ts  Asking, saved answers, and search
   src/drafts.ts   Formats, drafts, versions and approval
+  src/look.ts     What is taken from a firm's Word file besides its text
+  src/pdf.ts      Drafts as PDF
   src/outlines.ts The standard outlines, for firms with no format of their own yet
   src/chronology.ts, word.ts  Running, reviewing and exporting
 apps/web          Next.js web app. It passes /api to the API, so the browser sees one site.
@@ -106,7 +108,7 @@ prototype         The clickable prototype. Not part of the product build.
 | Start AI reading or a chronology, ask questions, correct page text, review entries, start and edit drafts, add formats | Yes | Yes | Yes | | |
 | Edit cases, assign people, delete documents, approve drafts | Yes | Yes | | | |
 | Approve formats | Yes | | | | |
-| Add, open and search documents, read saved answers and drafts | Yes | Yes | Yes | Yes | Yes |
+| Add, open and search documents, read saved answers and drafts, comment on drafts | Yes | Yes | Yes | Yes | Yes |
 | Manage the team, read activity | Yes | | | | |
 
 ## How data is kept apart
@@ -118,7 +120,7 @@ prototype         The clickable prototype. Not part of the product build.
 - **AI follows the same rules.** The database refuses an AI reading unless the case allows it, the paper is not kept back, and the person asking may still see the case. This is checked again before every page, and every sending is logged.
 - **A quote is never trusted.** Whether it is on the page is worked out by code each time it is shown, from the page as it is then. The AI has no say in it.
 - **A new run cannot overwrite a person's work.** The database lets a run delete only AI entries nobody has reviewed. Entries use a key for each case, and quotes use the key of the document they come from.
-- **A draft uses only what people accepted.** Papers marked "do not quote" or kept from AI never reach it, and neither do entries resting on them. The database also refuses them as a draft's source. A saved version can never be changed, only followed by a new one.
+- **A draft uses only what people accepted.** Papers marked "do not quote" or kept from AI never reach it, and neither do entries resting on them. The database also refuses them as a draft's source. A person may cite a paper kept from AI by hand, since that sends nothing out, but never one marked "do not quote". A saved version can never be changed, only followed by a new one.
 - **Activity entries are chained by hash.** Editing one, or removing one from the middle, is detected. Removing the newest entries is not.
 
 Rules for changes:
@@ -176,11 +178,12 @@ Not done yet:
 
 - Drafts have only been tested with a stand-in AI. Nobody has judged the quality of a real one.
 - The standard outlines are general. No advocate has checked them.
-- Only the text of a firm's Word format is used. Fonts, letterhead and page set-up are not.
-- There are no comments and no PDF export yet, and a person cannot add a new source to a paragraph.
+- From a firm's Word file the app takes the text, font, size, line spacing, page size, margins, header, footer and one logo in each (PNG or JPEG). Tables, text boxes, coloured lines and other decoration in a letterhead are not copied. Formats added before this was built need to be added again to get their letterhead.
+- PDFs always use Tinos, which has the same widths as Times New Roman, and Noto Serif Malayalam, not the firm's own font. Malayalam looks right in a PDF, but copying or searching it there does not work reliably. Use the Word file for that.
+- Word files have been opened in LibreOffice, not yet in Microsoft Word.
 - Points to check, such as weaknesses, are not given to the AI for a draft. Mention what matters in the instructions.
 - Deleting a paper marks the drafts that rest on it. It does not remove their text.
 
 ## Next
 
-The rest of drafting: comments, PDF, adding sources by hand, and the firm's own letterhead. The full product plan, step by step, is in [PLAN.md](PLAN.md).
+Advocates need to rate drafts from test bundles before step 4 counts as done. After that, step 5. The full product plan, step by step, is in [PLAN.md](PLAN.md).

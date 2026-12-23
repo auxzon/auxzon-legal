@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 
 export type How = "file" | "scan" | "font";
 export interface PageText { text: string; how: How }
-export type Task = { op: "text" | "picture"; mime: string; data: Uint8Array; page: number };
+export type Task = { op: "text" | "picture" | "look"; mime: string; data: Uint8Array; page: number };
 /** A message that is safe and useful to show the person who added the file. */
 class Tell extends Error {}
 
@@ -112,7 +112,61 @@ async function picture(t: Task) {
   return c.encode("jpeg", 85);
 }
 
-async function run(t: Task): Promise<PageText[] | Uint8Array> {
+const attr = (tag: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1] ?? "";
+const chars = (s: string) => s.replace(/&(?:#x([\da-f]+)|#(\d+)|(\w+));/gi, (_, h, d, n) => { if (n) return ENTITY[n] ?? ""; const c = h ? parseInt(h, 16) : Number(d); return c <= 0x10ffff ? String.fromCodePoint(c) : ""; }).replace(/[\u0000-\u0008\u000b-\u001f\ue000\ue001]/g, "");
+/** Font, margins, letterhead and footer of a Word file, as plain values. The reader checks them again. See look.ts. */
+export async function wordLook(data: Uint8Array) {
+  let total = 0;
+  const f = unzipSync(data, { filter: (f) => { if (!/^word\/(document|styles|header\d*|footer\d*)\.xml$|^word\/_rels\/(document|header\d*|footer\d*)\.xml\.rels$|^word\/media\/[^/]+\.(png|jpe?g)$/i.test(f.name)) return false; total += f.originalSize; if (total > 60e6) throw new Tell("This Word file is too large to read."); return true; } });
+  const read = (n: string) => (f[n] ? strFromU8(f[n]!).replace(/<mc:Fallback>[\s\S]*?<\/mc:Fallback>/g, "") : ""), rels = (n: string) => new Map([...read(`word/_rels/${n}.rels`).matchAll(/<Relationship\s[^>]*>/g)].map((m) => [attr(m[0], "Id"), attr(m[0], "Target").replace(/^\/?word\//, "")]));
+  const doc = read("word/document.xml"), sect = doc.slice(Math.max(0, doc.lastIndexOf("<w:sectPr"))), tag = (s: string, n: string) => new RegExp(`<w:${n}(?:\\s[^>]*)?/?>`).exec(s)?.[0] ?? "", pt = (t: string, n: string, or: number, lo: number, hi: number) => { const v = parseFloat(attr(t, `w:${n}`)) / 20; return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : or; };
+
+  const block = async (type: string, kind: string) => {
+    const ref = [...sect.matchAll(new RegExp(`<w:${kind}Reference\\s[^>]*>`, "g"))].find((m) => attr(m[0], "w:type") === type), name = ref && rels("document.xml").get(attr(ref[0], "r:id")), xml = name ? read(`word/${name}`) : "";
+    if (!xml) return null;
+    const lines: { text: string; align: string; bold: boolean; size: number | null }[] = []; let logo = null, at = { text: "", align: "left", bold: false, size: null as number | null }, bold = false, size: number | null = null, extent = "", field = "", state = 0; // 1: the field's code, 2: its old result
+    const code = () => (/\bNUMPAGES\b/.test(field) ? "\ue001" : /\bPAGE\b/.test(field) ? "\ue000" : "");
+    for (const m of xml.matchAll(/<(w:t|w:instrText)(?:\s[^>]*)?>([^<]*)<\/\1>|<(\/?)(w:p|w:r|w:jc|w:b|w:sz|w:tab|w:br|w:fldChar|w:fldSimple|wp:extent|a:blip|v:imagedata)(\s[^>]*?)?\/?>/g)) {
+      const [all, , words, close, t] = m;
+      if (words !== undefined) { if (m[1] === "w:instrText") field += words; else if (state !== 2) { at.text += chars(words); if (words.trim()) { at.bold ||= bold; at.size ??= size; } } }
+      else if (close) { if (t === "w:p") { lines.push(at); at = { text: "", align: "left", bold: false, size: null }; } else if (t === "w:fldSimple") state = 0; }
+      else if (t === "w:r") { bold = false; size = null; }
+      else if (t === "w:jc") at.align = { center: "center", right: "right", end: "right" }[attr(all, "w:val")] ?? "left";
+      else if (t === "w:b") bold = !/^(0|false|none)$/.test(attr(all, "w:val"));
+      else if (t === "w:sz") size = Math.min(36, Math.max(5, Number(attr(all, "w:val")) / 2)) || null;
+      else if (t === "w:tab" && !/w:val|w:pos/.test(all)) at.text += "\t"; else if (t === "w:br") at.text += " ";
+      else if (t === "w:fldSimple") { field = attr(all, "w:instr"); if (code()) { at.text += code(); state = 2; } }
+      else if (t === "w:fldChar") { const k = attr(all, "w:fldCharType"); if (k === "begin") { field = ""; state = 1; } else if (k === "separate") { at.text += code(); state = code() ? 2 : 0; } else { if (state === 1) at.text += code(); state = 0; } }
+      else if (t === "wp:extent") extent = all;
+      else if ((t === "a:blip" || t === "v:imagedata") && !logo) {
+        const img = f[`word/${rels(name!).get(attr(all, t === "a:blip" ? "r:embed" : "r:id"))}`]; if (!img) continue;
+        try {
+          const b = Buffer.from(img); if (pixels(b) > MAX_PIXELS) continue;
+          const i = await loadImage(b); let s = Math.min(1, 1000 / Math.max(i.width, i.height)), png: Buffer;
+          do { const c = createCanvas(Math.max(1, Math.round(i.width * s)), Math.max(1, Math.round(i.height * s))); c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); png = await c.encode("png"); s *= 0.7; } while (png.length > 1e6);
+          const w = Number(attr(extent, "cx")) / 12700 || i.width * 0.75, h = Number(attr(extent, "cy")) / 12700 || i.height * 0.75, k = Math.min(1, 600 / w, 250 / h);
+          logo = { png: png.toString("base64"), w: Math.max(1, w * k), h: Math.max(1, h * k), at }; // its place is known once the paragraph is read
+        } catch { /* a picture that cannot be opened is left out */ }
+      }
+    }
+    const text = lines.map((l) => ({ ...l, text: l.text.replace(/[^\S\t]+/g, " ").replace(/^ | $/g, "").slice(0, 300) }));
+    while (text.length && !text[0]!.text.trim()) text.shift(); while (text.length && !text.at(-1)!.text.trim()) text.pop();
+    return text.length || logo ? { lines: text.slice(0, 14), logo: logo && { png: logo.png, w: logo.w, h: logo.h, align: logo.at.align } } : null;
+  };
+
+  // The font and size most of the text is in. Failing that, the Normal style, then the file's defaults.
+  const styles = read("word/styles.xml"), normal = [...styles.matchAll(/<w:style\s[^>]*>[\s\S]*?<\/w:style>/g)].map((m) => m[0]).find((s) => /w:default="1"/.test(s.slice(0, s.indexOf(">"))) && /w:type="paragraph"/.test(s.slice(0, s.indexOf(">")))) ?? "", base = /<w:docDefaults>[\s\S]*?<\/w:docDefaults>/.exec(styles)?.[0] ?? "";
+  const most = (get: (run: string) => string) => { const n = new Map<string, number>(); for (const r of doc.matchAll(/<w:r[\s>][\s\S]*?<\/w:r>/g)) { const v = get(r[0]); n.set(v, (n.get(v) ?? 0) + r[0].replace(/<[^>]*>/g, "").length); } return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ""; };
+  const face = (s: string) => attr(tag(s, "rFonts"), "w:ascii"), points = (s: string) => attr(tag(s, "sz"), "w:val"), font = chars(most(face) || face(normal) || face(base)), size = Number(most(points) || points(normal) || points(base)) / 2;
+  const gaps = [...doc.matchAll(/<w:p[\s>][\s\S]*?<\/w:p>/g)].filter((p) => /<w:t[\s>]/.test(p[0])).map((p) => tag(p[0], "spacing")).map((s) => (attr(s, "w:line") && attr(s, "w:lineRule") !== "exact" && attr(s, "w:lineRule") !== "atLeast" ? attr(s, "w:line") : "")), count = new Map<string, number>(); for (const g of gaps) count.set(g, (count.get(g) ?? 0) + 1);
+  const line = Number([...count].sort((a, b) => b[1] - a[1])[0]?.[0] || attr(tag(normal, "spacing"), "w:line") || attr(tag(base, "spacing"), "w:line")) / 240;
+  const own = tag(sect, "titlePg"), sz = tag(sect, "pgSz"), mar = tag(sect, "pgMar"), first = own && !/^(0|false)$/.test(attr(own, "w:val")) ? await block("first", "header") : null;
+  return { font: /^[A-Za-z0-9][A-Za-z0-9 .-]{0,39}$/.test(font) ? font : null, size: size >= 8 && size <= 20 ? size : null, line: line >= 1 && line <= 3 ? line : null, page: { w: pt(sz, "w", 595.3, 300, 1300), h: pt(sz, "h", 841.9, 400, 1700) },
+    margin: { t: pt(mar, "top", 72, 18, 300), r: pt(mar, "right", 72, 18, 250), b: pt(mar, "bottom", 72, 18, 300), l: pt(mar, "left", 72, 18, 250) }, first, header: await block("default", "header"), footer: await block("default", "footer") };
+}
+
+async function run(t: Task): Promise<unknown> {
+  if (t.op === "look") return wordLook(t.data);
   if (t.op === "picture") return picture(t);
   if (t.mime === "application/pdf") return pdfText(t.data);
   if (t.mime === WORD) return wordText(t.data);

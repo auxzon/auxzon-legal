@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { fork } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { LOOK, Look } from "./look";
 import type { PageText, Task } from "./reader-child";
 
 /** An explanation meant for the person using the app. */
@@ -19,6 +20,8 @@ export class Reader {
   private waiting: (() => void)[] = [];
 
   text(mime: string, data: Buffer) { return this.run<PageText[]>({ op: "text", mime, data, page: 0 }, 180_000); }
+  /** The page layout of a Word file. The child's answer is checked as strictly as anything from outside. */
+  async look(data: Buffer): Promise<Look | null> { const r = LOOK.safeParse(await this.run<unknown>({ op: "look", mime: "", data, page: 0 }, 60_000)); return r.success ? r.data : null; }
   async picture(mime: string, data: Buffer, page: number) { return Buffer.from(await this.run<Uint8Array>({ op: "picture", mime, data, page }, 60_000)); }
 
   private async run<T>(task: Task, limit: number): Promise<T> {
