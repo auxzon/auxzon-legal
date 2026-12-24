@@ -118,9 +118,12 @@ No real client paper goes in before this is complete.
 - [x] Malware scan of uploads
 - [x] Encrypted database backups, with restore and a check of the result, tested on test data
 - [ ] Backups running daily on the real servers, stored files copied too, and one real restore done there
-- [ ] Case and firm export, deletion, retention periods
-- [ ] Alerts, uptime checks, security logs kept 180 days in India, incident plan covering CERT-In's six-hour reporting
-- [ ] Our staff cannot open customer cases. Support access only with the firm's permission, time-limited and logged
+- [x] Case and firm export, deletion after a waiting time, retention periods
+- [x] Alerts by email, and an address for an outside uptime monitor
+- [x] First version of the incident plan, [INCIDENT.md](INCIDENT.md)
+- [ ] Uptime monitor running, server logs kept in India, incident plan checked by the lawyer, filled in and practised
+- [x] Support staff cannot open customer cases in the app without the firm's permission, for one case, time-limited and logged
+- [ ] Same for people who run the servers: no standing access to the database and master key together (needs the hosting choice)
 - [ ] Outside penetration test, including attacks on the AI through documents. Serious findings fixed
 - [ ] Terms, privacy notice and data-processing agreement written by a lawyer
 

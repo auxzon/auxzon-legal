@@ -15,6 +15,7 @@ const password = z.string().min(12, "use at least 12 characters").max(200);
 const person = z.string().trim().min(2).max(120);
 const ARGON = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
 const BAD_LOGIN = "Wrong email or password, or the account is locked for 15 minutes after too many tries.";
+const BAD_CODE = "That code did not work. Wait for a new one and try again.";
 const BAD_LINK = "This link has expired or was already used.";
 const normal = (code: string) => code.replace(/[\s-]/g, "").toLowerCase();
 
@@ -61,20 +62,37 @@ export class Auth {
     return { secret: code, qr: await toDataURL(`otpauth://totp/${label}?secret=${code}&issuer=Auxzon%20Legal`, { margin: 1, width: 220 }) };
   }
 
+  /** How the code was good: from the app, or a recovery code. Empty when it was not, and then the try is counted. */
+  private async codeCheck(q: Q, s: Session, code: string) {
+    const [u] = await q("select totp_secret, totp_confirmed_at, totp_last_step, coalesce(locked_until > now(), false) as locked from users where id = $1 for update", [s.userId]);
+    let how = "";
+    if (u.locked || !u.totp_secret) return { u, how };
+    const step = matchTotp(this.key.open(Buffer.from(u.totp_secret, "base64"), `totp:${s.userId}`), normal(code));
+    if (step && step > Number(u.totp_last_step)) { // each code works once
+      await q("update users set totp_last_step = $2 where id = $1", [s.userId, step]); how = "app";
+    } else if (u.totp_confirmed_at) {
+      const used = await q("update recovery_codes set used_at = now() where user_id = $1 and code_hash = $2 and used_at is null returning 1", [s.userId, sha256(normal(code))]);
+      if (used.length) how = "recovery code";
+    }
+    if (!how) { await this.fail(q, s.userId); await audit(q, s, "login.code_failed"); }
+    return { u, how };
+  }
+  /** Asked for again before the most sensitive actions. */
+  async confirm(s: Session, code: string) {
+    const ok = await this.db.identity(async (q) => {
+      if (!(await this.codeCheck(q, s, code)).how) return false;
+      await q("update users set failed_count = 0, locked_until = null where id = $1", [s.userId]);
+      await q("update sessions set confirmed_at = now() where token_hash = $1", [s.tokenHash]);
+      return true;
+    });
+    if (!ok) throw new BadRequestException(BAD_CODE);
+  }
+
   async twoStep(s: Session, code: string, req: Request) {
     // Failures must be saved, so the transaction returns a result and the error is raised afterwards.
     const r = await this.db.identity(async (q) => {
-      const [u] = await q("select totp_secret, totp_confirmed_at, totp_last_step, coalesce(locked_until > now(), false) as locked from users where id = $1 for update", [s.userId]);
-      if (u.locked || !u.totp_secret) return null;
-      const step = matchTotp(this.key.open(Buffer.from(u.totp_secret, "base64"), `totp:${s.userId}`), normal(code));
-      let how = "";
-      if (step && step > Number(u.totp_last_step)) { // each code works once
-        await q("update users set totp_last_step = $2 where id = $1", [s.userId, step]); how = "app";
-      } else if (u.totp_confirmed_at) {
-        const used = await q("update recovery_codes set used_at = now() where user_id = $1 and code_hash = $2 and used_at is null returning 1", [s.userId, sha256(normal(code))]);
-        if (used.length) how = "recovery code";
-      }
-      if (!how) { await this.fail(q, s.userId); await audit(q, s, "login.code_failed"); return null; }
+      const { u, how } = await this.codeCheck(q, s, code);
+      if (!how) return null;
       let recovery: string[] | undefined;
       if (!u.totp_confirmed_at) {
         recovery = Array.from({ length: 10 }, () => randomBytes(5).toString("hex").replace(/(.{5})/, "$1-"));
@@ -89,7 +107,7 @@ export class Auth {
       await audit(q, s, "login", { detail: { with: how } });
       return { token: t, recovery };
     });
-    if (!r) throw new UnauthorizedException("That code did not work. Wait for a new one and try again.");
+    if (!r) throw new UnauthorizedException(BAD_CODE);
     return r;
   }
 
@@ -180,6 +198,9 @@ export class AuthController {
     setCookie(res, this.c, r.token);
     return { recoveryCodes: r.recovery ?? null };
   }
+  @Throttle({ default: { limit: 10, ttl: 60_000 } }) @Post("confirm") @HttpCode(200)
+  async confirm(@Me() s: Session, @Body() body: unknown) { await this.auth.confirm(s, parse(z.object({ code: z.string().min(6).max(20) }), body).code); return {}; }
+
   @Public() @Throttle({ default: { limit: 5, ttl: 60_000 } }) @Post("signup") @HttpCode(202)
   async signup(@Body() body: unknown) { await this.auth.askSignup(parse(z.object({ email }), body).email); return {}; }
 
@@ -204,7 +225,7 @@ export class AuthController {
 
   @BeforeTwoStep() @Get("me")
   async me(@Me() s: Session) {
-    const firm = s.mfa ? (await this.db.as(s, (q) => q("select name from firms")))[0]?.name : null;
-    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled };
+    const [f] = s.mfa ? await this.db.as(s, (q) => q("select name, delete_after from firms")) : [], firm = f?.name ?? null;
+    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled, staff: s.mfa && s.staff, supportUntil: s.until, closing: f?.delete_after ?? null };
   }
 }

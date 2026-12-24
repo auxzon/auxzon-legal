@@ -17,12 +17,14 @@ import { backup, check, restore } from "../src/backup";
 import { loadConfig } from "../src/config";
 import { currentStep, MasterKey, totp } from "../src/crypto";
 import { askPrompt, draftPrompt, Fact, parseAnswer, parseDraft, parts, parse, pick } from "../src/analysis";
+import { Eraser } from "../src/keep";
 import { Mail } from "../src/mail";
 import { migrate } from "../src/migrate";
 import { dateOn, find } from "../src/quotes";
 import { rotate } from "../src/rotate";
 import { Storage } from "../src/storage";
 import { rank, search } from "../src/search";
+import { Watch } from "../src/watch";
 import { court } from "../src/word";
 
 const ORIGIN = "http://web.test", PW = "correct horse battery";
@@ -73,7 +75,7 @@ async function raw(who: { id: string } | null, firmId: string | null, sql: strin
 
 /** Stands in for ClamAV and speaks its protocol. `scan` decides the answer. */
 const scanned: Buffer[] = []; let scan: (b: Buffer) => string | null = (b) => (b.includes("TEST-MALWARE") ? "stream: Test.Malware-1 FOUND" : "stream: OK"), clam: Server;
-const clamd = () => new Promise<number>((ok) => { clam = createServer((c) => { let b = Buffer.alloc(0); c.on("error", () => {}); c.on("data", (d) => { b = Buffer.concat([b, d as Buffer]); if (b.length < 14) return; const n = b.readUInt32BE(10); if (b.subarray(0, 10).toString() !== "zINSTREAM\0" || b.length < 18 + n) return; const f = b.subarray(14, 14 + n); scanned.push(Buffer.from(f)); const say = scan(f); if (say === null) c.destroy(); else c.end(say + "\0"); }); }).listen(0, "127.0.0.1", () => ok((clam.address() as any).port)); });
+const clamd = () => new Promise<number>((ok) => { clam = createServer((c) => { let b = Buffer.alloc(0); c.on("error", () => {}); c.on("data", (d) => { b = Buffer.concat([b, d as Buffer]); if (b.toString() === "zPING\0") { c.end((scan(b) === null ? "" : "PONG") + "\0"); return; } if (b.length < 14) return; const n = b.readUInt32BE(10); if (b.subarray(0, 10).toString() !== "zINSTREAM\0" || b.length < 18 + n) return; const f = b.subarray(14, 14 + n); scanned.push(Buffer.from(f)); const say = scan(f); if (say === null) c.destroy(); else c.end(say + "\0"); }); }).listen(0, "127.0.0.1", () => ok((clam.address() as any).port)); });
 const MASTER = randomBytes(32).toString("base64"); let settings: Record<string, string>;
 
 /** Stands in for the AI service. `says` decides the answer for each picture it is sent. */
@@ -648,7 +650,7 @@ test("every upload is scanned, and nothing is added while the scanner cannot ans
   for (const say of [null, "", "INSTREAM size limit exceeded. ERROR", "stream: OK and more", "stream: x ERROR"]) { scan = () => say; for (const x of [await upload(senior, caseA, "a.txt", "fine"), await addFormat(senior, "Fine")]) { assert.equal(x.status, 503, String(say)); assert.match(x.json.message, /cannot be checked/); } }
   scan = () => "stream: Bad.Word FOUND"; assert.equal((await addFormat(senior, "Fine")).status, 400); scan = old; assert.equal(count(), before);
   const n = scanned.length; for (const p of [B, other]) assert.equal((await upload(p, caseA, "a.txt", "x")).status, 404); assert.equal(scanned.length, n);
-  const live = { ...settings, NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x" }; loadConfig(live); assert.throws(() => loadConfig({ ...live, CLAMAV_HOST: "" }), /CLAMAV_HOST is needed/);
+  const live = { ...settings, NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x", ALERT_EMAIL: "ops@x.test" }; loadConfig(live); assert.throws(() => loadConfig({ ...live, CLAMAV_HOST: "" }), /CLAMAV_HOST is needed/);
 });
 
 let caseR: string, docK: string, docL: string;
@@ -690,4 +692,110 @@ test("a backup opens only with the private key, and a restored copy is whole", a
   try { assert.equal((await senior.call("GET", "/matters")).status, 401, "old sessions are gone"); const p = new Person(A.email); await p.call("POST", "/auth/login", { email: p.email, password: PW }); assert.equal((await p.call("POST", "/auth/two-step", { code: A.codes[7] })).status, 200); assert.match((await p.call("GET", `/matters/${caseR}/documents/${docK}/file`)).buf.toString(), /secret words/); assert.equal((await p.call("POST", "/matters", { title: "After the restore" })).status, 201); } finally { await live.close(); base = home; }
   await c(`update audit_log set detail = '{"x":1}' where id = (select min(id) from audit_log where firm_id = '${firmA}')`); await c(`update documents set sha256 = 'x' where id = '${docK}'`); await store.remove(`${firmA}/${caseR}/${docL}`);
   const hurt = (await check(copyUrl, store, keys)).wrong.join("\n"); assert.match(hurt, new RegExp(`activity log of firm ${firmA}`)); assert.match(hurt, new RegExp(`${docK}: the stored file is damaged`)); assert.match(hurt, new RegExp(`${docL}: the stored file is missing`)); await owner.query(`drop database ${name}`);
+});
+
+const text = (z: Record<string, Uint8Array>, name: string) => { const f = Object.keys(z).find((k) => k.endsWith(name)); assert.ok(f, `${name} is not in ${Object.keys(z)}`); return Buffer.from(z[f]!).toString(); };
+test("a whole case can be downloaded by a partner or senior on it, and says what is missing", async () => {
+  const at = `/matters/${caseD}/export`; for (const [p, n] of [[B, 404], [other, 403], [intern, 403], [new Person("x@x.test"), 401]] as const) assert.equal((await p.call("GET", at)).status, n);
+  const lone = await join_(A, "senior2@firm-a.test", "senior"); assert.equal((await lone.call("GET", at)).status, 404, "a senior who is not on the case");
+  const empty = (await senior.call("POST", "/matters", { title: "../../=Empty: case." })).json.id; await upload(senior, empty, "nothing.txt", "x"); let r = await senior.call("GET", `/matters/${empty}/export`); assert.equal(r.status, 200);
+  assert.ok(Object.keys(unzipSync(r.buf)).every((n) => !n.includes("..") && !/^[/\\]/.test(n)));
+  r = await senior.call("GET", at); assert.equal(r.status, 200); assert.equal(r.headers.get("content-type"), "application/zip"); const z = unzipSync(r.buf), names = Object.keys(z), docs = (await senior.call("GET", `/matters/${caseD}`)).json.documents;
+  assert.equal(names.filter((n) => n.startsWith("Papers/")).length, docs.length); for (const [i, d] of docs.entries()) assert.deepEqual(Buffer.from(z[names.filter((n) => n.startsWith("Papers/"))[i]!]!), (await senior.call("GET", `/matters/${caseD}/documents/${d.id}/file`)).buf, "the paper is unchanged");
+  const data = JSON.parse(text(z, "Case data.json")); assert.ok(data.drafts.length && data.chronology.length && data.drafts.some((d: any) => d.comments.length || d.versions.length > 1)); assert.ok(names.some((n) => /^Drafts\/.*Version 1/.test(n)));
+  assert.ok(!/file_key|notes_key|password|totp/.test(JSON.stringify(data)), "no keys or secrets"); assert.match(text(z, "Read me first.txt"), /Nothing is missing/); for (const n of names) assert.ok(text(z, "Read me first.txt").includes(n) || n.startsWith("Read me"));
+  const c = (await senior.call("POST", "/matters", { title: "Gap" })).json.id, lost = (await upload(senior, c, "lost.txt", "x")).json.id; await upload(senior, c, "kept.txt", "still here"); await app.get(Storage).remove(`${firmA}/${c}/${lost}`);
+  const g = unzipSync((await senior.call("GET", `/matters/${c}/export`)).buf); assert.match(text(g, "Read me first.txt"), /NOT COMPLETE:[^]*lost\.txt/); assert.equal(text(g, "Papers/02 kept.txt"), "still here");
+  assert.ok((await A.call("GET", "/activity")).json.some((e: any) => e.action === "case.exported" && e.matter === "Gap"));
+});
+
+test("the firm's copy needs a fresh code, and leaves out cases the partner may not see", async () => {
+  let r = await A.call("GET", "/firm/export"); assert.equal(r.status, 403); assert.match(r.json.message, /authenticator/);
+  assert.equal((await A.call("POST", "/auth/confirm", { code: "000000" })).status, 400); assert.equal((await A.call("GET", "/firm/export")).status, 403);
+  assert.equal((await A.call("POST", "/auth/confirm", { code: A.codes[8] })).status, 200); assert.equal((await senior.call("GET", "/firm/export")).status, 403);
+  await senior.call("PATCH", `/team/x`, {}); await senior.call("POST", "/matters", { title: "=HYPERLINK(1)" });
+  r = await A.call("GET", "/firm/export"); assert.equal(r.status, 200); const z = unzipSync(r.buf), names = Object.keys(z);
+  assert.ok(!names.some((n) => n.includes("Wall"))); const hidden = (await owner.query("select count(*)::int as n from matters m where firm_id = $1 and restricted and not exists (select 1 from matter_members x where x.matter_id = m.id and x.user_id = $2)", [firmA, A.id])).rows[0].n;
+  assert.ok(hidden > 0); assert.match(text(z, "Read me first.txt"), new RegExp(`${hidden} restricted case`)); assert.equal(new Set(names.filter((n) => n.startsWith("Cases/")).map((n) => n.split("/")[1])).size, (await A.call("GET", "/matters")).json.length);
+  const csv = text(z, "Activity log.csv"); assert.ok(csv.includes('"\'=HYPERLINK') && !csv.includes(',"=HYPERLINK')); assert.ok(!csv.includes("Wall")); assert.ok(names.some((n) => n.startsWith("Formats/"))); assert.ok(!names.some((n) => n.includes("Case 1")), "nothing of Firm B");
+  await owner.query("update sessions set confirmed_at = now() - interval '11 minutes' where user_id = $1", [A.id]); assert.equal((await A.call("GET", "/firm/export")).status, 403, "the code counts for ten minutes");
+  await owner.query("update sessions set confirmed_at = now() where user_id = $1", [A.id]);
+});
+
+const traces = async (ids: string[]) => { const hit: string[] = []; for (const { t } of (await owner.query("select table_name as t from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'")).rows) for (const r of (await owner.query(`select row_to_json(x)::text as j from ${t} x`)).rows) if (ids.some((i) => r.j.includes(i))) hit.push(t); return [...new Set(hit)].sort(); };
+test("a case is deleted only after a partner asks, a week passes and nobody stops it, and then nothing of it is left", async () => {
+  const m = (await senior.call("POST", "/matters", { title: "To be forgotten" })).json.id, d = (await add(senior, m, "a.txt", "a page of words that matter")).d, at = `/matters/${m}`; await senior.call("PATCH", at, { aiAllowed: true });
+  await senior.call("POST", `${at}/chronology/entries`, { kind: "event", text: "x", basis: "record", sources: [{ doc: d, page: 1, quote: "words that matter" }] }); answers = () => ""; await senior.call("POST", `${at}/questions`, { question: "What matters?" });
+  assert.equal((await senior.call("POST", `${at}/delete`)).status, 403); assert.equal((await B.call("POST", `${at}/delete`)).status, 403, "no code given"); await owner.query("update sessions set confirmed_at = now() where user_id = $1", [B.id]); assert.equal((await B.call("POST", `${at}/delete`)).status, 404);
+  let r = await A.call("POST", `${at}/delete`); assert.equal(r.status, 400); assert.match(r.json.message, /Close the case/); await senior.call("PATCH", at, { status: "closed" });
+  await owner.query("update sessions set confirmed_at = null where user_id = $1", [A.id]); assert.equal((await A.call("POST", `${at}/delete`)).status, 403); await owner.query("update sessions set confirmed_at = now() where user_id = $1", [A.id]);
+  r = await A.call("POST", `${at}/delete`); assert.equal(r.status, 200, r.json?.message); assert.ok(Math.abs(+new Date(r.json.at) - Date.now() - 7 * 86_400_000) < 60_000); assert.equal((await A.call("POST", `${at}/delete`)).status, 400);
+  const told = mail.outbox.filter((x) => x.subject.startsWith("A case you work on")); assert.deepEqual(told.map((x) => x.to), [senior.email]); assert.ok(!told[0]!.text.includes("forgotten"));
+  assert.equal((await senior.call("PATCH", at, { status: "open" })).status, 400); assert.equal((await senior.call("POST", `${at}/delete/cancel`)).status, 403); assert.equal((await A.call("GET", "/firm")).json.leaving[0].title, "To be forgotten");
+  await app.get(Eraser).run(); for (const w of [senior, A, B]) assert.equal((await raw(w, firmA, "select erase_matter($1) as x", [m]))[0].x, false, "not before its time, whoever asks"); assert.equal((await senior.call("GET", at)).status, 200);
+  await assert.rejects(raw(senior, firmA, "select schedule_matter($1, true)", [m]), /partners only/); await assert.rejects(raw(B, firmB, "select schedule_matter($1, true)", [m]), /partners only/); await assert.rejects(raw(A, firmA, "update matters set delete_after = now() where id = $1", [m]), /permission denied/); await assert.rejects(raw(A, firmA, "select erase_rows($1)", [m]), /permission denied/);
+  assert.equal((await A.call("POST", `${at}/delete/cancel`)).status, 200); assert.equal((await A.call("GET", at)).json.delete_after, null); assert.equal((await A.call("POST", `${at}/delete`)).status, 200);
+  await owner.query("update matters set delete_after = now() - interval '1 second' where id = $1", [m]);
+  const store = app.get(Storage), real = store.remove.bind(store); store.remove = async (k) => { if (k.includes(d)) throw new Error("storage is down"); return real(k); };
+  await app.get(Eraser).run(); assert.equal((await senior.call("GET", at)).status, 404); assert.ok(statSync(join(files, firmA, m, d))); assert.deepEqual(await traces([d]), ["audit_log", "files_to_remove"]);
+  store.remove = real; await app.get(Eraser).run(); assert.throws(() => statSync(join(files, firmA, m, d))); assert.deepEqual(await traces([m, d]), ["audit_log"], "only the activity log still names it");
+  const log = (await A.call("GET", "/activity")).json.find((x: any) => x.action === "case.deleted"); assert.deepEqual(log.detail, { title: "To be forgotten", documents: 1 }); assert.equal(log.person, "Partner Firm A"); assert.equal((await A.call("GET", "/activity/check")).json.brokenAt, null);
+  const w = (await senior.call("POST", "/matters", { title: "Hush" })).json.id; await senior.call("POST", `/matters/${w}/people`, { userId: A.id }); await senior.call("PATCH", `/matters/${w}`, { restricted: true, status: "closed" }); await A.call("POST", `/matters/${w}/delete`); await owner.query("update matters set delete_after = now() where id = $1", [w]); await app.get(Eraser).run();
+  assert.equal((await A.call("GET", "/activity")).json.find((x: any) => x.action === "case.deleted").detail.title, "a restricted case");
+});
+
+test("old closed cases are only listed, never deleted by themselves", async () => {
+  const m = (await senior.call("POST", "/matters", { title: "Long over" })).json.id, past = async () => (await A.call("GET", "/firm")).json.past.map((x: any) => x.title); await senior.call("PATCH", `/matters/${m}`, { status: "closed" });
+  await owner.query("update matters set closed_at = now() - interval '9 years' where id = $1", [m]); assert.deepEqual(await past(), [], "no period chosen"); assert.equal((await senior.call("PATCH", "/firm", { keepYears: 8 })).status, 403); assert.equal((await senior.call("GET", "/firm")).status, 403);
+  for (const bad of [0, 31, 1.5, "8"]) assert.equal((await A.call("PATCH", "/firm", { keepYears: bad })).status, 400); assert.equal((await A.call("PATCH", "/firm", { keepYears: 8 })).status, 200); assert.deepEqual(await past(), ["Long over"]);
+  assert.equal((await raw(senior, firmA, "update firms set keep_years = 1 returning 1")).length, 0); assert.equal((await B.call("GET", "/firm")).json.keep_years, null); await app.get(Eraser).run(); assert.equal((await A.call("GET", `/matters/${m}`)).status, 200);
+  await A.call("PATCH", `/matters/${m}`, { status: "open" }); assert.deepEqual(await past(), []); await A.call("PATCH", `/matters/${m}`, { status: "closed" }); assert.deepEqual(await past(), [], "the time starts again");
+});
+
+test("a firm is deleted a month after a partner asks, with everything in it, and no other firm is touched", async () => {
+  const G = await firm("Firm G", "g@firm-g.test"), h = await join_(G, "h@firm-g.test", "junior"), g = (await owner.query("select id from firms where name = 'Firm G'")).rows[0].id, m = (await h.call("POST", "/matters", { title: "G case" })).json.id, d = (await add(h, m, "g.txt", "words of the firm")).d;
+  await addFormat(G, "G format"); await G.call("POST", "/team/invites", { email: "late@firm-g.test", role: "junior" }); await h.call("POST", "/auth/forgot", { email: h.email });
+  assert.equal((await h.call("POST", "/firm/delete")).status, 403); assert.equal((await G.call("POST", "/firm/delete")).status, 403); await G.call("POST", "/auth/confirm", { code: G.codes[1] }); assert.equal((await G.call("POST", "/firm/delete")).status, 200); assert.equal((await G.call("POST", "/firm/delete")).status, 400);
+  assert.ok((await h.call("GET", "/auth/me")).json.closing); for (const p of [G, h]) assert.ok(mail.outbox.some((x) => x.to === p.email && /will be deleted/.test(x.subject)));
+  await app.get(Eraser).run(); assert.equal((await raw(A, firmA, "select * from erase_firm($1)", [g])).length, 0); assert.equal((await h.call("GET", `/matters/${m}`)).status, 200); await assert.rejects(raw(h, g, "select schedule_firm(true)"), /partners only/);
+  assert.equal((await G.call("POST", "/firm/delete/cancel")).status, 200); assert.equal((await h.call("GET", "/auth/me")).json.closing, null); await G.call("POST", "/firm/delete");
+  const others = async () => (await owner.query("select (select count(*) from matters where firm_id <> $1) || ' ' || (select count(*) from users where firm_id <> $1) || ' ' || (select count(*) from audit_log where firm_id <> $1) || ' ' || (select count(*) from documents where firm_id <> $1) as n", [g])).rows[0].n, before = await others();
+  await owner.query("update firms set delete_after = now() where id = $1", [g]); await app.get(Eraser).run(); assert.equal(await others(), before); assert.deepEqual(await traces([g, m, d, G.id, h.id, G.email, h.email, "late@firm-g.test"]), []); assert.throws(() => statSync(join(files, g, m, d)));
+  assert.equal((await G.call("GET", "/matters")).status, 401); assert.ok(mail.outbox.some((x) => x.to === G.email && /was deleted/.test(x.subject)));
+});
+
+test("our support team sees nothing until a partner lets it look at one case, for a short time, and can change nothing", async () => {
+  const S = await firm("Auxzon", "help@auxzon.test"), home = (await owner.query("update firms set support = true where name = 'Auxzon' returning id")).rows[0].id, at = `/matters/${caseD}`, open = async () => (await S.call("GET", "/support")).json;
+  assert.deepEqual(await open(), []); assert.equal((await S.call("GET", at)).status, 404); assert.equal((await B.call("GET", "/support")).status, 404); assert.equal((await raw(S, firmA, "select 1 from matters")).length, 0);
+  await owner.query("update sessions set confirmed_at = null where user_id = $1", [A.id]); assert.equal((await A.call("POST", `${at}/support`, { hours: 1 })).status, 403); await owner.query("update sessions set confirmed_at = now() where user_id = any($1)", [[A.id, B.id, senior.id]]);
+  assert.equal((await senior.call("POST", `${at}/support`, { hours: 1 })).status, 403); assert.equal((await B.call("POST", `${at}/support`, { hours: 1 })).status, 404); assert.equal((await A.call("POST", `${at}/support`, { hours: 100 })).status, 400); assert.equal((await A.call("POST", `${at}/support`, { hours: 4 })).status, 200);
+  await assert.rejects(raw(A, firmA, "insert into support_grants (firm_id, matter_id, granted_by, expires_at) values ($1,$2,$3, now() + interval '4 days')", [firmA, caseD, A.id]), /check constraint/); await assert.rejects(raw(senior, firmA, "insert into support_grants (firm_id, matter_id, granted_by, expires_at) values ($1,$2,$3, now() + interval '1 hour')", [firmA, caseD, senior.id]), /row-level security/);
+  const [g] = await open(); assert.deepEqual(Object.keys(g).sort(), ["expires_at", "firm", "id"]); assert.equal((await S.call("GET", at)).status, 404, "not before it is opened, and logged"); assert.equal((await B.call("POST", `/support/open/${g.id}`)).status, 404);
+  assert.equal((await S.call("POST", `/support/open/${g.id}`)).json.matter, caseD); assert.equal((await S.call("GET", at)).json.id, caseD); const me = (await S.call("GET", "/auth/me")).json; assert.equal(me.firm, "Firm A"); assert.ok(me.supportUntil);
+  assert.deepEqual((await S.call("GET", "/matters")).json.map((x: any) => x.id), [caseD], "that one case only"); assert.equal((await S.call("GET", `/matters/${caseC}`)).status, 404); const doc = (await S.call("GET", at)).json.documents[0].id; assert.equal((await S.call("GET", `${at}/documents/${doc}/file`)).status, 200);
+  for (const p of ["/chronology", "/drafts", "/questions"]) assert.equal((await S.call("GET", at + p)).status, 200, p); for (const p of ["/team", "/activity", "/firm", "/firm/export", `${at}/export`]) assert.equal((await S.call("GET", p)).status, 403, p);
+  assert.deepEqual((await S.call("GET", "/formats")).json.formats, [], "formats belong to the firm, not the case");
+  for (const [m, p, b] of [["PATCH", at, { title: "x" }], ["DELETE", `${at}/documents/${doc}`], ["POST", `${at}/questions`, { question: "What now?" }], ["POST", `${at}/people`, { userId: S.id }], ["POST", `${at}/support`, { hours: 24 }], ["POST", `${at}/delete`], ["POST", "/matters", { title: "x" }]] as const) assert.equal((await S.call(m, p, b)).status, 403, `${m} ${p}`); assert.equal((await upload(S, caseD, "x.txt", "x")).status, 403);
+  // The same straight at the database, as if the API let everything through.
+  for (const { t, c } of (await owner.query("select p.table_name as t, (select column_name from information_schema.column_privileges x where x.grantee = 'auxzon_app' and x.privilege_type = 'UPDATE' and x.table_name = p.table_name limit 1) as c from (select distinct table_name from information_schema.column_privileges where grantee = 'auxzon_app' and privilege_type = 'UPDATE') p")).rows) assert.equal((await raw(S, firmA, `update ${t} set ${c} = ${c} returning 1`)).length, 0, `update ${t}`);
+  for (const { t } of (await owner.query("select table_name as t from information_schema.table_privileges where grantee = 'auxzon_app' and privilege_type = 'DELETE'")).rows) assert.equal((await raw(S, firmA, `delete from ${t} returning 1`)).length, 0, `delete from ${t}`);
+  for (const [right, rule, except] of [["INSERT", "support_no_add", ["audit_log"]], ["UPDATE", "support_no_edit", []], ["DELETE", "support_no_remove", []]] as const) assert.deepEqual((await owner.query(`select c.relname as t from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and ${right === "DELETE" ? "has_table_privilege('auxzon_app', c.oid, 'DELETE')" : `has_any_column_privilege('auxzon_app', c.oid, '${right}')`} and not exists (select 1 from pg_policy p where p.polrelid = c.oid and p.polname = $1 and not p.polpermissive)`, [rule])).rows.map((r) => r.t), except, `every table needs ${rule}`);
+  await assert.rejects(raw(S, firmA, "insert into documents (id,firm_id,matter_id,title,filename,mime,size,sha256,file_key,uploaded_by) values (gen_random_uuid(),$1,$2,'x','x','x',1,'x','x',$3)", [firmA, caseD, S.id]), /row-level security/); assert.equal((await raw(S, firmA, "select 1 from formats")).length, 0); await assert.rejects(raw(S, firmA, "select schedule_matter($1, true)", [caseD]), /partners only/);
+  const log = (await A.call("GET", "/activity")).json.filter((e: any) => e.detail.support); assert.ok(["support.opened", "document.opened", "draft"].slice(0, 2).every((x) => log.some((e: any) => e.action === x && e.detail.support === "Partner Auxzon"))); assert.ok((await A.call("GET", "/firm")).json.support.some((x: any) => x.id === caseD));
+  assert.equal((await S.call("POST", "/support/leave")).status, 200); assert.equal((await S.call("GET", at)).status, 404); assert.equal((await S.call("GET", "/auth/me")).json.firm, "Auxzon"); await S.call("POST", `/support/open/${g.id}`); assert.equal((await S.call("GET", at)).status, 200);
+  assert.equal((await A.call("DELETE", `${at}/support`)).status, 200); assert.equal((await S.call("GET", at)).status, 404, "ended by the firm at once"); assert.equal((await raw(S, firmA, "select 1 from matters")).length, 0); assert.deepEqual(await open(), []); assert.equal((await S.call("POST", `/support/open/${g.id}`)).status, 404);
+  await A.call("POST", `${at}/support`, { hours: 1 }); const [n] = await open(); await S.call("POST", `/support/open/${n.id}`); assert.equal((await S.call("GET", at)).status, 200); await owner.query("update support_grants set created_at = now() - interval '2 hours', expires_at = now() - interval '1 second' where id = $1", [n.id]); assert.equal((await S.call("GET", at)).status, 404, "ended by itself"); assert.equal((await raw(S, firmA, "select 1 from matters")).length, 0);
+  await A.call("POST", `${at}/support`, { hours: 1 }); const [k] = await open(); await S.call("POST", `/support/open/${k.id}`); await owner.query("update firms set support = false where id = $1", [home]); assert.equal((await S.call("GET", at)).status, 404, "no longer on the support team"); assert.equal((await raw(S, firmA, "select 1 from matters")).length, 0); await A.call("DELETE", `${at}/support`);
+});
+
+test("someone hears when the scanner, storage or backup fails, and an outside monitor can see it", async () => {
+  const a = await createApp(loadConfig({ ...settings, ALERT_EMAIL: "ops@auxzon.test", BACKUP_ALERT_HOURS: "26" }), fakeAi); await a.listen(0, "127.0.0.1"); const at = (await a.getUrl()) + "/api/health", w = a.get(Watch), box = a.get(Mail).outbox, ready = async () => { await w.look(); const r = await fetch(at + "/ready"); return [r.status, await r.text()]; }, was = scan;
+  try {
+    await owner.query("insert into last_done (what) values ('backup') on conflict (what) do update set at = now()"); assert.deepEqual(await ready(), [200, '{"ok":true}']); assert.equal(box.length, 0);
+    scan = () => null; assert.deepEqual(await ready(), [503, '{"ok":false}']); assert.equal(box.length, 0, "once is a hiccup"); await ready(); await ready(); assert.deepEqual(box.map((m) => [m.to, m.subject]), [["ops@auxzon.test", "Auxzon Legal alert: malware scanner"]], "one email, not one each time");
+    scan = was; assert.equal((await ready())[0], 200); assert.match(box[1]!.subject, /malware scanner works again/); assert.equal((await fetch(at)).status, 200);
+    await owner.query("update last_done set at = now() - interval '27 hours'"); assert.equal((await ready())[0], 503); assert.match(box[2]!.subject, /alert: backup/); await owner.query("delete from last_done"); assert.deepEqual(await w.look(), ["backup"]);
+    const st = a.get(Storage), get = st.get.bind(st); st.get = async () => { throw new Error("bucket is gone"); }; await w.look(); await w.look(); assert.ok(box.some((m) => /alert: storage/.test(m.subject))); st.get = get;
+  } finally { scan = was; await a.close(); }
+  const live = { ...settings, NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x" }; assert.throws(() => loadConfig(live), /ALERT_EMAIL is needed/);
 });

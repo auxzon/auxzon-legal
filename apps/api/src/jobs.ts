@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDown } from "./ai";
 import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, Paper, parse, parseAnswer, parseDraft, parseTerms, partPrompt, parts, pick, termsPrompt, wholePrompt } from "./analysis";
+import { Alerts } from "./alerts";
 import { audit, Db, Q, Who } from "./db";
 import { Findings } from "./findings";
 import { ANSWERS, DraftKind, LABEL, OUTLINE } from "./outlines";
@@ -21,7 +22,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private stop = new AbortController();
   private running = new Set<Promise<void>>();
   private timer?: NodeJS.Timeout;
-  constructor(private db: Db, private vault: Vault, private reader: Reader, private findings: Findings, @Optional() @Inject(AI) private ai: Ai | null) {}
+  constructor(private db: Db, private vault: Vault, private reader: Reader, private findings: Findings, private alerts: Alerts, @Optional() @Inject(AI) private ai: Ai | null) {}
 
   onApplicationBootstrap() { this.timer = setInterval(() => this.kick(), 5000); this.timer.unref(); this.kick(); }
   async beforeApplicationShutdown() { clearInterval(this.timer); this.stop.abort(); await Promise.allSettled(this.running); }
@@ -48,7 +49,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
       if (e?.code === "42501") e = new Stopped("Stopped: AI is no longer allowed here."); // refused by the database between two checks
-      if (!(e instanceof Plain)) console.error("Job failed:", e?.stack ?? e);
+      if (!(e instanceof Plain)) { console.error("Job failed:", e?.stack ?? e); this.alerts.raise("background work", `A ${j.kind} job failed unexpectedly (${e?.code ?? e?.name ?? "unknown"}). The details are in the API's own log.`); }
       await mark("failed", { message: e instanceof Plain ? e.message : "Something went wrong. Please try again." });
     } finally { clearInterval(beat); }
   }

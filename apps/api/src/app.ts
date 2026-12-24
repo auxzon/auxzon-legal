@@ -1,18 +1,21 @@
 import "reflect-metadata";
-import { Controller, Get, Module } from "@nestjs/common";
+import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD, NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import helmet from "helmet";
 import { Ai, AI, claude } from "./ai";
+import { Alerts } from "./alerts";
 import { Auth, AuthController } from "./auth";
 import { ChronologyController } from "./chronology";
 import { CONFIG, Config } from "./config";
 import { Db } from "./db";
+import { ExportController, Exporter } from "./export";
 import { Findings } from "./findings";
 import { DraftsController, FormatsController } from "./drafts";
-import { Errors, Gate, Public } from "./http";
+import { Errors, Gate } from "./http";
 import { Jobs } from "./jobs";
+import { Eraser, KeepController } from "./keep";
 import { Mail } from "./mail";
 import { DocumentsController, MattersController } from "./matters";
 import { QuestionsController } from "./questions";
@@ -20,17 +23,16 @@ import { Reader } from "./reader";
 import { ReadingController } from "./reading";
 import { Scanner } from "./scan";
 import { Storage } from "./storage";
+import { SupportController, SupportGrantController } from "./support";
 import { ActivityController, TeamController } from "./team";
 import { Vault } from "./vault";
-
-@Controller("health")
-class HealthController { @Public() @Get() ok() { return { ok: true }; } }
+import { HealthController, Watch } from "./watch";
 
 export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null) {
   @Module({
     imports: [ThrottlerModule.forRoot([{ limit: 300, ttl: 60_000 }])],
-    controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, MattersController],
-    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, { provide: AI, useValue: ai },
+    controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, MattersController],
+    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Exporter, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, { provide: AI, useValue: ai },
       { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })
   class AppModule {}
