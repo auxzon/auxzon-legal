@@ -12,7 +12,9 @@ import { BeforeTwoStep, email, Me, parse, Public, Session, setCookie } from "./h
 import { Mail } from "./mail";
 
 const password = z.string().min(12, "use at least 12 characters").max(200);
-const person = z.string().trim().min(2).max(120);
+// Names stand in emails that we send to others, so they cannot hold an address to open.
+const label = (max: number) => z.string().trim().min(2).max(max).refine((s) => !/[\r\n<>]|:\/\/|www\.|[a-z0-9-]{3,}\.(com|net|org|info|biz|xyz|top|site|online|link|click|shop|live|app|dev|io|ru|cn)\b/i.test(s), "write a name, without a web address or a new line");
+const person = label(120);
 const ARGON = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
 const BAD_LOGIN = "Wrong email or password, or the account is locked for 15 minutes after too many tries.";
 const BAD_CODE = "That code did not work. Wait for a new one and try again.";
@@ -33,17 +35,21 @@ export class Auth {
       [sha256(t), userId, mfa, req.ip, (req.headers["user-agent"] ?? "").slice(0, 300)]);
     return t;
   }
-  private fail(q: Q, userId: string) {
-    return q(`update users set failed_count = case when failed_count >= 4 then 0 else failed_count + 1 end,
-      locked_until = case when failed_count >= 4 then now() + interval '15 minutes' else locked_until end where id = $1`, [userId]);
+  /** Counts a wrong try. True if this one locks the account. */
+  private async fail(q: Q, userId: string): Promise<boolean> {
+    const [u] = await q(`update users set failed_count = case when failed_count >= 4 then 0 else failed_count + 1 end,
+      locked_until = case when failed_count >= 4 then now() + interval '15 minutes' else locked_until end where id = $1 returning failed_count = 0 as locked`, [userId]);
+    return u.locked;
   }
 
   async login(mail: string, pw: string, req: Request) {
     const [u] = await this.db.identity((q) => q("select id, firm_id, active, password_hash, totp_confirmed_at, coalesce(locked_until > now(), false) as locked from users where email = $1", [mail]));
     const ok = await verify(u?.password_hash ?? (await this.dummy), pw);
     const t = await this.db.identity(async (q) => {
-      if (u && ok && u.active && !u.locked) return this.startSession(q, u.id, req, false);
-      if (u && !u.locked) {
+      // Looked at again now, one at a time: guesses sent all at once were let in before the first of them was counted.
+      const [n] = u ? await q("select active, password_hash = $2 as same, coalesce(locked_until > now(), false) as locked from users where id = $1 for update", [u.id, u.password_hash]) : [];
+      if (n && ok && n.same && n.active && !n.locked) return this.startSession(q, u.id, req, false);
+      if (n && !n.locked) {
         if (!ok) await this.fail(q, u.id);
         await audit(q, { firmId: u.firm_id, userId: u.id, ip: req.ip ?? "" }, "login.failed");
       }
@@ -72,9 +78,13 @@ export class Auth {
       await q("update users set totp_last_step = $2 where id = $1", [s.userId, step]); how = "app";
     } else if (u.totp_confirmed_at) {
       const used = await q("update recovery_codes set used_at = now() where user_id = $1 and code_hash = $2 and used_at is null returning 1", [s.userId, sha256(normal(code))]);
-      if (used.length) how = "recovery code";
+      if (used.length) { how = "recovery code"; const [{ n }] = await q("select count(*)::int as n from recovery_codes where user_id = $1 and used_at is null", [s.userId]) as [any]; this.mail.later(s.email, "A recovery code was used", `One of your recovery codes was used on your Auxzon Legal account. ${n} ${n === 1 ? "is" : "are"} left. If this was not you, choose a new password at once and tell a partner of your firm:\n\n${this.mail.page("/forgot")}`); }
     }
-    if (!how) { await this.fail(q, s.userId); await audit(q, s, "login.code_failed"); }
+    if (!how) {
+      // Whoever does this already has the password, so the owner should know.
+      if (await this.fail(q, s.userId)) this.mail.later(s.email, "Wrong sign-in codes on your account", `Someone who knows your password gave several wrong two-step codes. Your account is locked for 15 minutes. If this was not you, choose a new password now:\n\n${this.mail.page("/forgot")}`);
+      await audit(q, s, "login.code_failed");
+    }
     return { u, how };
   }
   /** Asked for again before the most sensitive actions. */
@@ -172,6 +182,7 @@ export class Auth {
       await q("delete from sessions where user_id = $1", [u.id]);
       await q("update email_tokens set used_at = now() where email = $1 and purpose = 'reset' and used_at is null", [r.email]);
       await audit(q, { firmId: u.firm_id, userId: u.id, ip }, "password.reset");
+      this.mail.later(r.email, "Your password was changed", `The password of your Auxzon Legal account was changed, and you were signed out everywhere. If this was not you, choose a new one now and tell a partner of your firm:\n\n${this.mail.page("/forgot")}`);
     });
   }
   async logout(s: Session, everywhere: boolean) {
@@ -213,7 +224,7 @@ export class AuthController {
 
   @Public() @Throttle({ default: { limit: 10, ttl: 60_000 } }) @Post("signup/complete") @HttpCode(200)
   async complete(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    setCookie(res, this.c, await this.auth.completeSignup(parse(z.object({ token: z.string().max(100), firm: z.string().trim().min(2).max(200), name: person, password }), body), req));
+    setCookie(res, this.c, await this.auth.completeSignup(parse(z.object({ token: z.string().max(100), firm: label(200), name: person, password }), body), req));
     return {};
   }
   @Public() @Throttle({ default: { limit: 10, ttl: 60_000 } }) @Post("invite/accept") @HttpCode(200)

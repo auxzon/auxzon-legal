@@ -4,11 +4,11 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { day, plural, Tone, useApi, working } from "@/lib/api";
 import { CaseHead, noCase } from "@/lib/case";
-import { Source, Sources } from "@/lib/sources";
+import { Judgments, Source, Sources } from "@/lib/sources";
 import { api, Badge, Dialog, Empty, Field, Form, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
 
 type Kind = "event" | "point" | "party" | "dispute" | "summary";
-interface Entry { id: string; kind: Kind; body: Record<string, string>; first: Record<string, string> | null; origin: "ai" | "person"; state: "new" | "accepted" | "rejected"; by: string | null; at: string | null; dateSeen: boolean; sources: Source[] }
+interface Entry { id: string; kind: Kind; body: Record<string, string>; first: Record<string, string> | null; origin: "ai" | "person"; state: "new" | "accepted" | "rejected"; by: string | null; at: string | null; dateSeen: boolean; held: boolean; judgments: string[]; sources: Source[] }
 const BASIS: [string, string][] = [["record", "On record"], ["ours", "Our side"], ["theirs", "Other side"], ["both", "Both sides"], ["unclear", "Not clear"]];
 const TYPE: [string, string, Tone][] = [["Deadline", "Deadline, to be confirmed", "bad"], ["Contradiction", "Contradiction", "warn"], ["Weakness", "Weakness", "warn"], ["Missing", "Missing paper", "info"], ["Handling", "Handle with care", "plain"]];
 const ADD: Record<Kind, string> = { event: "Add event", point: "Add point", party: "Add party", dispute: "Add dispute", summary: "Write summary" };
@@ -31,7 +31,7 @@ export default function Chronology() {
     <Menu label={`Actions for ${e.body.title ?? e.body.text}`} items={[{ label: "Edit", icon: Pencil, run: () => setOpen({ kind: e.kind, entry: e }) },
       ...(e.state === "rejected" ? [{ label: "Accept after all", icon: Undo2, run: () => review(e, "accepted", "Accepted") }] : [{ label: "Reject", icon: CircleSlash, danger: true, run: () => review(e, "rejected", "Rejected. You can find it under “Rejected”.") }])]} /></span>;
   const none = (icon: any, title: string, kind: Kind) => <Empty icon={icon} title={only === "new" ? "Nothing left to review here" : only === "rejected" ? "Nothing rejected" : title}>{only === "all" && lawyer && <button onClick={() => setOpen({ kind })}><Plus size={16} />{ADD[kind]}</button>}</Empty>;
-  const block = (e: Entry, tags: React.ReactNode, title: string, more?: React.ReactNode) => <li key={e.id} className="entry"><div><p className="line">{tags}<State e={e} /></p><h3>{title}</h3>{more}<Sources id={id} list={e.sources} none={cited(e)} /></div>{act(e)}</li>;
+  const block = (e: Entry, tags: React.ReactNode, title: string, more?: React.ReactNode) => <li key={e.id} className="entry"><div><p className="line">{tags}<State e={e} /></p><h3>{title}</h3>{more}<Sources id={id} list={e.sources} none={cited(e) && !e.held} />{e.held && <p className="src"><Badge tone="bad">Held back</Badge> <span className="soft">It rested on a confidential paper that was deleted. It stays out of drafts and the list of dates.</span></p>}<Judgments list={e.judgments} /></div>{act(e)}</li>;
   const adding = TABS[tab]![1][0]!;
   return <>
     <CaseHead id={id} tab="Chronology">
@@ -49,7 +49,7 @@ export default function Chronology() {
         {lawyer && <button onClick={() => setOpen({ kind: adding })}><Plus size={16} />{ADD[adding]}</button>}</div></div>
     {tab === 0 && (list("event").length ? <div className="grid"><table className="chron"><thead><tr><th>Date</th><th>Event</th><th>Asserted by</th><th>Review</th>{lawyer && <th><span className="hide">Actions</span></th>}</tr></thead><tbody>{list("event").map((e) => <tr key={e.id}>
       <td className="when date"><b>{show(e.body.date)}</b>{!e.dateSeen && <Badge tone="warn">Check date</Badge>}</td>
-      <td className="what"><p>{e.body.text}</p><Sources id={id} list={e.sources} none={cited(e)} /></td>
+      <td className="what"><p>{e.body.text}</p><Sources id={id} list={e.sources} none={cited(e) && !e.held} />{e.held && <p className="src"><Badge tone="bad">Held back</Badge> <span className="soft">It rested on a confidential paper that was deleted. It stays out of drafts and the list of dates.</span></p>}<Judgments list={e.judgments} /></td>
       <td data-l="Asserted by" className="when">{BASIS.find(([k]) => k === e.body.basis)?.[1]}</td><td data-l="Review"><State e={e} /></td>{lawyer && <td className="acting">{act(e)}</td>}</tr>)}</tbody></table></div>
       : <section className="panel">{none(CalendarDays, "No events yet", "event")}</section>)}
     {tab === 1 && <Panel flush>{list("point").length ? <ul>{list("point").map((e) => { const [, l, t] = TYPE.find(([k]) => k === e.body.type) ?? TYPE[1]!; return block(e, <Badge tone={t}>{l}</Badge>, e.body.title!, <p>{e.body.text}</p>); })}</ul> : none(ListChecks, "No points to check yet", "point")}</Panel>}

@@ -9,7 +9,7 @@ const par = (r: string, p = "") => `<w:p><w:pPr>${p}</w:pPr>${r}</w:p>`, B = "<w
 const head = (t: string) => par(run(t, B + '<w:sz w:val="26"/>'), '<w:keepNext/><w:spacing w:before="320" w:after="120"/>');
 const show = (d?: string) => (d ? d.split("-").reverse().join("-") : "Undated");
 /** Quotes from papers marked “do not quote” are never written out. */
-const src = (i: Item) => i.sources.map((s) => `${s.title}, p. ${s.page}${s.doNotQuote ? " (do not quote)" : s.check === "missing" ? " (QUOTE NOT FOUND ON THIS PAGE)" : `: “${s.quote}”${s.check === "ai" ? " (page read by AI, not checked)" : ""}`}`).join("\n") || "No source";
+const src = (i: Item) => i.sources.map((s) => `${s.title}, p. ${s.page}${s.doNotQuote ? " (do not quote)" : s.check === "missing" ? " (QUOTE NOT FOUND ON THIS PAGE)" : `: “${s.quote}”${s.check === "ai" ? " (page read by AI, not checked)" : ""}`}`).join("\n") || (i.held ? "Rested on a confidential paper that has been deleted" : "No source");
 const unread = (i: Item) => (i.state === "new" ? run("NOT REVIEWED. ", B + '<w:color w:val="B3261E"/>') : "");
 
 export function word(m: { title: string; case_number: string; court: string }, items: Item[], full: boolean) {

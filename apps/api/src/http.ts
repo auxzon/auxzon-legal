@@ -8,7 +8,7 @@ import { sha256 } from "./crypto";
 import { Db, Role, Who } from "./db";
 import { ENDED, stillAllowed } from "./plans";
 
-export interface Session extends Who { tokenHash: string; mfa: boolean; enrolled: boolean; name: string; email: string; home: string; staff: boolean; until: Date | null }
+export interface Session extends Who { tokenHash: string; mfa: boolean; enrolled: boolean; name: string; email: string; home: string; staff: boolean; until: Date | null; fresh: boolean }
 type Req = Request & { session?: Session };
 
 /** No sign-in needed. */
@@ -18,6 +18,8 @@ export const BeforeTwoStep = () => SetMetadata("open", "pending");
 export const Roles = (...roles: Role[]) => SetMetadata("roles", roles);
 /** Needs a two-step code given in the last ten minutes, so that an unattended computer is not enough. */
 export const Fresh = () => SetMetadata("fresh", true);
+/** The same, for a route where only some requests need it. */
+export function needFresh(s: Session) { if (!s.fresh) throw new ForbiddenException("Confirm with a code from your authenticator app first."); }
 export const Me = createParamDecorator((_: unknown, c: ExecutionContext) => c.switchToHttp().getRequest<Req>().session!);
 
 const COOKIE = "auxzon_session";
@@ -60,12 +62,12 @@ export class Gate implements CanActivate {
     if (!s) throw new UnauthorizedException("Please sign in again.");
     if (!s.mfa_at && open !== "pending") throw new UnauthorizedException("Finish two-step sign-in first.");
     const role: Role = s.guest_of ? "assistant" : s.role;
-    req.session = { tokenHash: hash, userId: s.user_id, firmId: s.guest_of ?? s.firm_id, role, home: s.firm_id, staff: s.staff, until: s.until, ...(s.guest_of && { support: s.name }), name: s.name, email: s.email, mfa: !!s.mfa_at, enrolled: !!s.totp_confirmed_at, ip: req.ip ?? "" };
+    req.session = { tokenHash: hash, userId: s.user_id, firmId: s.guest_of ?? s.firm_id, role, home: s.firm_id, staff: s.staff, until: s.until, fresh: !!s.fresh, ...(s.guest_of && { support: s.name }), name: s.name, email: s.email, mfa: !!s.mfa_at, enrolled: !!s.totp_confirmed_at, ip: req.ip ?? "" };
     if (s.guest_of && !supportMay(req.method, req.path)) throw new ForbiddenException("Support access is for looking only.");
     const roles = meta<Role[]>("roles");
     if (roles && !roles.includes(role)) throw new ForbiddenException("Your role does not allow this.");
     if (s.ended && s.mfa_at && !stillAllowed(req.method, req.path)) throw new ForbiddenException(ENDED);
-    if (meta<boolean>("fresh") && !s.fresh) throw new ForbiddenException("Confirm with a code from your authenticator app first.");
+    if (meta<boolean>("fresh")) needFresh(req.session!);
     return true;
   }
 }
@@ -79,6 +81,7 @@ export function parse<T extends z.ZodTypeAny>(schema: T, body: unknown): z.outpu
 export const id = (v: string) => { if (!z.string().uuid().safeParse(v).success) throw new NotFoundException("Not found."); return v; };
 export const email = z.string().trim().toLowerCase().email().max(254);
 
+const TOO_MUCH = "This is too much to save at once. Split it into parts.";
 /** Database refusals become plain answers. Anything unexpected is logged here and stays vague to the caller. */
 @Catch()
 export class Errors implements ExceptionFilter {
@@ -86,7 +89,9 @@ export class Errors implements ExceptionFilter {
   catch(e: any, host: ArgumentsHost) {
     const res = host.switchToHttp().getResponse<Response>();
     if (res.headersSent) { res.end(); return; }
-    if (e instanceof HttpException) { const b: any = e.getResponse(); res.status(e.getStatus()).json({ message: typeof b === "string" ? b : b.message }); return; }
+    if (e instanceof HttpException) { const b: any = e.getResponse(); if (e.getStatus() === 413 && !/file/i.test(b?.message ?? "")) { res.status(413).json({ message: TOO_MUCH }); return; } res.status(e.getStatus()).json({ message: typeof b === "string" ? b : b.message }); return; }
+    // From the part that reads the request, before any route.
+    if (e?.type === "entity.too.large") { res.status(413).json({ message: TOO_MUCH }); return; }
     if (e?.code === "42501") { res.status(403).json({ message: "You do not have access to do this." }); return; }
     console.error(e?.stack ?? e);
     this.alerts.raise("error", `A request ended in an unexpected error (${e?.code ?? e?.name ?? "unknown"}). The details are in the API's own log.`);

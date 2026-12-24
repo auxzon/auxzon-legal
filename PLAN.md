@@ -30,6 +30,7 @@ Auxzon Legal should **know the case**. The advocate uploads the bundle once. Aft
 | Clients, hearings, orders, tasks, knowledge base, client updates | Built and tested. The AI parts only with a stand-in |
 | Export, deletion, backups, alerts | Built and tested on test data. Not running on real servers |
 | Sample case, AI usage and allowance, plans and trial | Built and tested |
+| Our own security and AI code audit | Done. It does not replace the outside security test |
 | Real AI test, advocates' ratings | Not done |
 | Hosting, lawyer's review, outside security test | Not done |
 | Legal research, payments, real users | Not started |

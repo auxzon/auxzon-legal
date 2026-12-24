@@ -13,7 +13,8 @@ import { Mail } from "./mail";
 import { datesIn } from "./quotes";
 
 const text = (n: number) => z.string().trim().max(n);
-const WHY: Record<string, string> = { sent: "This has already been sent.", sending: "This is being sent now.", changed: "The text was changed after you opened it. Read it again before you approve it.", client: "This client is no longer on the case.", address: "The client's email address was changed or taken out. Reload the page and check it.", limit: "Your firm has reached the limit of 200 emails to clients in a day. Try again tomorrow." };
+const WHY: Record<string, string> = { sent: "This has already been sent.", sending: "This is being sent now.", changed: "The text was changed after you opened it. Read it again before you approve it.", client: "This client is no longer on the case.", address: "The client's email address was changed or taken out. Reload the page and check it." };
+const most = async (q: Q) => `Your firm has reached the limit of ${(await q("select plan from firms"))[0].plan === "trial" ? 20 : 200} emails to clients in a day. Try again tomorrow.`;
 
 @Controller("matters/:id/updates")
 export class UpdatesController {
@@ -88,7 +89,7 @@ export class UpdatesController {
     const x = await this.db.as(me, async (q) => {
       const x = await this.one(q, m, u), k = await this.findings.key(q, me, m); if (!x.body) throw new BadRequestException(WHY.changed!);
       const t = JSON.parse(k.openText(`u/${u}`, x.body)) as { subject: string; text: string }; if (x.status !== "sent" && t.text.includes(TODO)) throw new BadRequestException("Write what happened first.");
-      const [{ said }] = await q("select approve_update($1,$2,$3,$4,$5) as said", [u, b.rev, b.how, b.email, k.sealText(`us/${u}`, JSON.stringify({ name: x.client, email: b.how === "email" ? b.email : "" }))]) as [any]; if (said !== "ok") throw new BadRequestException(WHY[said]!);
+      const [{ said }] = await q("select approve_update($1,$2,$3,$4,$5) as said", [u, b.rev, b.how, b.email, k.sealText(`us/${u}`, JSON.stringify({ name: x.client, email: b.how === "email" ? b.email : "" }))]) as [any]; if (said !== "ok") throw new BadRequestException(said === "limit" ? await most(q) : WHY[said]!);
       await audit(q, me, b.how === "email" ? "update.approved" : "update.given", { matterId: m, entityId: u, detail: { name: x.client } });
       return { ...t, firm: x.firm as string, client: x.client as string };
     });

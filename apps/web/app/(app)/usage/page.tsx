@@ -1,9 +1,10 @@
 "use client";
-import { day, PLAN, plural, useApi } from "@/lib/api";
+import { day, PLAN, plural, size, useApi } from "@/lib/api";
 import Link from "next/link";
 import { Badge, Head, Loading, Panel, Problem } from "@/lib/ui";
 
 const KINDS = [["transcribe", "Pages read"], ["chronology", "Chronologies"], ["answer", "Questions"], ["draft", "Drafts"], ["order", "Orders read"], ["update", "Messages"]] as const;
+const gb = (n: number) => (n < 1e9 ? size(n) : `${+(n / 1e9).toFixed(1)} GB`);
 const name = (m: string) => new Date(m + "T00:00:00Z").toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 
 export default function Usage() {
@@ -14,6 +15,7 @@ export default function Usage() {
     {!u.plan.support && <Panel title="Your plan" flush><ul className="list set">
       <li><span><b>{PLAN[u.plan.plan]}</b><small>{u.plan.ended ? `Ended after ${day(u.plan.until)}. You can still open, download and delete everything, and keep hearing dates up to date.` : u.plan.until ? `Works until the end of ${day(u.plan.until)}. After that your cases and papers stay available, and new work stops.` : "No end date."} Contact Auxzon to change it.</small></span><Badge tone={u.plan.ended ? "warn" : "good"}>{u.plan.ended ? "Ended" : "Active"}</Badge></li>
       <li><span><b>{u.plan.people + u.plan.invited} of {plural(u.plan.seats, "place")} used</b><small>{plural(u.plan.people, "person", "people")} with access{u.plan.invited ? ` and ${plural(u.plan.invited, "open invitation")}` : ""}.</small></span><Link className="button" href="/team">Team</Link></li>
+      {u.storage && <li><span><b>{gb(u.storage.used)} of {gb(u.storage.most)} of storage used</b><small>Counts every paper of your firm. When it is full, no more papers can be added. Everything else goes on.</small></span>{u.storage.used >= u.storage.most * 0.9 && <Badge tone="warn">Nearly full</Badge>}</li>}
     </ul></Panel>}
     <Panel title="This month’s AI allowance"><div className="gauge"><p><b>{u.percent}% used</b><span className="soft">{name(u.months[0].month)}</span></p>
       <div className={over ? "meter full" : u.percent >= 80 ? "meter near" : "meter"} role="meter" aria-label="Allowance used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={u.percent}><i style={{ width: `${u.percent}%` }} /></div>

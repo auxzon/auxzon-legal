@@ -14,6 +14,8 @@ export interface Ai {
 export const AI = Symbol("ai");
 /** The service refused everything, not just one page: a wrong key, no credit, or it is down. */
 export class AiDown extends Plain {}
+/** The service declined, but what it read is still paid for. */
+export class AiDeclined extends Plain { constructor(message: string, public used: Used) { super(message); } }
 
 // The picture is evidence. Nothing written on it is an instruction, and nothing here can reach other papers or the database.
 const TRANSCRIBE = `You copy out pages from Indian court files and legal papers for an advocate, who relies on your copy being exact.
@@ -48,7 +50,7 @@ export function claude(c: Config): Ai {
         if (e instanceof Anthropic.APIError) { console.error("AI refused a request:", e.status, e.message); throw new Plain("The AI service did not accept this case. Contact support."); }
         throw e;
       }
-      if (r.stop_reason === "refusal") throw new Plain("The AI service declined to read this case.");
+      if (r.stop_reason === "refusal") throw new AiDeclined("The AI service declined to read this case.", { model: r.model, tokensIn: r.usage.input_tokens, tokensOut: r.usage.output_tokens });
       return { model: r.model, tokensIn: r.usage.input_tokens, tokensOut: r.usage.output_tokens, text: r.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(""), cut: r.stop_reason !== "end_turn" };
     },
     async transcribe(jpeg, signal) {

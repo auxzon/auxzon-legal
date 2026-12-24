@@ -10,7 +10,7 @@ import { Vault } from "./vault";
 export type Check = "found" | "ai" | "missing";
 export interface Item {
   id: string; kind: Kind; body: Body; first: Body | null; origin: "ai" | "person"; state: "new" | "accepted" | "rejected"; by: string | null; at: Date | null;
-  dateSeen: boolean; sources: { id: string; doc: string; title: string; page: number; quote: string; check: Check; doNotQuote: boolean }[];
+  dateSeen: boolean; /** It rested on a confidential paper that has been deleted. */ held: boolean; sources: { id: string; doc: string; title: string; page: number; quote: string; check: Check; doNotQuote: boolean }[];
 }
 
 /** One line of a saved draft. `src` names rows of draft_sources. */
@@ -125,11 +125,11 @@ export class Findings {
   }
 
   async load(q: Q, who: Who, m: string): Promise<Item[]> {
-    const rows = await q("select f.id, f.kind, f.body, f.first_body, f.origin, f.state, f.reviewed_at, u.name from findings f left join users u on u.id = coalesce(f.reviewed_by, case when f.origin = 'person' then f.made_by end) where f.matter_id = $1 order by f.created_at, f.id", [m]);
+    const rows = await q("select f.id, f.kind, f.held, f.body, f.first_body, f.origin, f.state, f.reviewed_at, u.name from findings f left join users u on u.id = coalesce(f.reviewed_by, case when f.origin = 'person' then f.made_by end) where f.matter_id = $1 order by f.created_at, f.id", [m]);
     if (!rows.length) return [];
     const k = await this.key(q, who, m), { by, shown } = await this.check(q, who, m, await q(`select s.id, s.finding_id as owner, s.document_id, s.n, s.quote, d.title, d.file_key, d.do_not_quote from finding_sources s
       join findings f on f.id = s.finding_id join documents d on d.id = s.document_id where f.matter_id = $1 order by s.ord`, [m]));
-    const items = rows.map((r): Item => { const body = k.open(r.id, r.body); return { id: r.id, kind: r.kind, body, first: r.first_body && k.open(r.id, r.first_body), origin: r.origin, state: r.state, by: r.name, at: r.reviewed_at, dateSeen: !body.date || dateOn(shown.get(r.id) ?? "", body.date), sources: by.get(r.id) ?? [] }; });
+    const items = rows.map((r): Item => { const body = k.open(r.id, r.body); return { id: r.id, kind: r.kind, body, first: r.first_body && k.open(r.id, r.first_body), origin: r.origin, state: r.state, held: r.held, by: r.name, at: r.reviewed_at, dateSeen: !body.date || dateOn(shown.get(r.id) ?? "", body.date), sources: by.get(r.id) ?? [] }; });
     return items.map((x, i) => ({ x, i })).sort((a, b) => (a.x.body.date || "9999").localeCompare(b.x.body.date || "9999") || a.i - b.i).map((e) => e.x); // undated last
   }
 
