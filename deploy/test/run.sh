@@ -9,7 +9,7 @@ down() { TAG=x docker compose --env-file "$AUXZON_ENV" -f compose.yml -f test/co
 fail() { echo "FAILED: $*" >&2; exit 1; }
 [ -f "$AUXZON_ENV" ] && down
 rm -rf test/run; mkdir -p test/run/tls
-[ "${1:-}" = keep ] || trap 'c=$?; [ $c = 0 ] || TAG=x docker compose --env-file "$AUXZON_ENV" -f compose.yml -f test/compose.yml logs --tail 40 api web caddy backup 2>&1 | tail -120; down; exit $c' EXIT
+[ "${1:-}" = keep ] || trap 'c=$?; [ $c = 0 ] || TAG=x docker compose --env-file "$AUXZON_ENV" -f compose.yml -f test/compose.yml logs --tail 40 api reader web caddy backup 2>&1 | tail -120; down; exit $c' EXIT
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=mail -addext subjectAltName=DNS:mail -keyout test/run/tls/mail.key -out test/run/tls/mail.crt 2>/dev/null; chmod 644 test/run/tls/*
 age-keygen -o test/run/backup.key 2>/dev/null; age-keygen -o test/run/wrong.key 2>/dev/null
 part() { echo "== $((SECONDS))s  $*"; }
@@ -70,4 +70,11 @@ dc exec -T backup printenv | grep -E "MASTER_KEY" && fail "the backup has the ma
 dc exec -T api printenv | grep -E "OWNER" && fail "the app has the owner's password"
 for s in api web backup; do [ "$(dc exec -T $s id -u)" != 0 ] || fail "$s runs as root"; dc exec -T $s sh -c 'touch /app/x' 2>/dev/null && fail "$s can change its own files"; done
 dc exec -T postgres psql -w "postgres://auxzon_app@postgres/auxzon_legal?sslmode=disable" -c 'select 1' >/dev/null 2>&1 && fail "the database opened without a password"
+[ "$(dc exec -T reader sh -c 'ls /sys/class/net')" = lo ] || fail "the file reader has a network"
+dc exec -T reader printenv | grep -E "KEY|PASSWORD|DATABASE|SMTP|S3_" && fail "the file reader has secrets"
+for f in /app/x /tmp/x /dev/shm/x /x; do dc exec -T reader sh -c "touch $f" 2>/dev/null && fail "the file reader can write to $f"; done
+dc exec -T -u 123456:123456 reader sh -c 'touch /run/reader/x' 2>/dev/null && fail "someone else can write beside the socket"
+dc exec -T -u 123456:123456 reader node -e "require('net').connect('/run/reader/socket').on('connect',()=>process.exit(1)).on('error',()=>process.exit(0))" || fail "a file's own process can use the socket"
+part "the app without the file reader"; dc stop -t 5 reader >/dev/null 2>&1; sleep 31; [ "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/api/health/ready)" = 503 ] || fail "a missing file reader went unnoticed"
+dc start reader >/dev/null 2>&1; for i in $(seq 40); do curl -fsk https://localhost/api/health/ready >/dev/null && break; sleep 2; done; node test/user.mjs reads
 part "all passed"

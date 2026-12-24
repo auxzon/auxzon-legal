@@ -2,11 +2,12 @@
 // no keys, no database and no read access outside its own code. See reader.ts.
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { strFromU8, unzipSync } from "fflate";
+import { writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export type How = "file" | "scan" | "font";
 export interface PageText { text: string; how: How }
-export type Task = { op: "text" | "picture" | "look"; mime: string; data: Uint8Array; page: number };
+export type Task = { op: "text" | "picture" | "look"; mime: string; page: number };
 /** A message that is safe and useful to show the person who added the file. */
 class Tell extends Error {}
 
@@ -98,14 +99,14 @@ export function pixels(b: Buffer): number {
   throw new Tell("This picture is damaged and could not be opened.");
 }
 
-async function picture(t: Task) {
+async function picture(t: Task, data: Uint8Array) {
   if (t.mime === "application/pdf") {
-    const page = await (await openPdf(t.data)).doc.getPage(t.page), one = page.getViewport({ scale: 1 });
+    const page = await (await openPdf(data)).doc.getPage(t.page), one = page.getViewport({ scale: 1 });
     const v = page.getViewport({ scale: Math.min(4, LONG_EDGE / Math.max(one.width, one.height)) }), c = createCanvas(Math.ceil(v.width), Math.ceil(v.height));
     await page.render({ canvas: c as any, canvasContext: c.getContext("2d") as any, viewport: v }).promise;
     return c.encode("jpeg", 85);
   }
-  const b = Buffer.from(t.data);
+  const b = Buffer.from(data);
   if (pixels(b) > MAX_PIXELS) throw new Tell("This picture is too large. Save it at a smaller size and add it again.");
   const img = await loadImage(b), s = Math.min(1, LONG_EDGE / Math.max(img.width, img.height)), c = createCanvas(Math.ceil(img.width * s), Math.ceil(img.height * s)), g = c.getContext("2d");
   g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
@@ -165,15 +166,21 @@ export async function wordLook(data: Uint8Array) {
     margin: { t: pt(mar, "top", 72, 18, 300), r: pt(mar, "right", 72, 18, 250), b: pt(mar, "bottom", 72, 18, 300), l: pt(mar, "left", 72, 18, 250) }, first, header: await block("default", "header"), footer: await block("default", "footer") };
 }
 
-async function run(t: Task): Promise<unknown> {
-  if (t.op === "look") return wordLook(t.data);
-  if (t.op === "picture") return picture(t);
-  if (t.mime === "application/pdf") return pdfText(t.data);
-  if (t.mime === WORD) return wordText(t.data);
+async function run(t: Task, data: Uint8Array): Promise<unknown> {
+  if (t.op === "look") return wordLook(data);
+  if (t.op === "picture") return picture(t, data);
+  if (t.mime === "application/pdf") return pdfText(data);
+  if (t.mime === WORD) return wordText(data);
   if (t.mime.startsWith("image/")) return [{ text: "", how: "scan" }];
-  return split(new TextDecoder().decode(t.data).replace(/\r\n?/g, "\n"));
+  return split(new TextDecoder().decode(data).replace(/\r\n?/g, "\n"));
 }
 
-if (require.main === module) process.once("message", (t: Task) => {
-  run(t).then((ok) => ({ ok }), (e) => ({ error: e instanceof Tell ? e.message : "", detail: String((e?.cause ?? e)?.stack ?? e) })).then((m) => process.send!(m, () => process.exit(0)));
-});
+/** The task comes in on standard input, with the file after it. The answer goes out on a pipe of its own, so that a library that prints something cannot spoil it. */
+async function main() {
+  const parts: Buffer[] = []; for await (const d of process.stdin) parts.push(d as Buffer);
+  const all = Buffer.concat(parts), n = all.readUInt32BE(1), say = (kind: string, body: Buffer) => { const b = Buffer.alloc(5 + body.length); b.write(kind, 0, "latin1"); b.writeUInt32BE(body.length, 1); body.copy(b, 5); for (let i = 0; i < b.length;) try { i += writeSync(3, b, i); } catch (e: any) { if (e.code !== "EAGAIN") throw e; } };
+  try { const r = await run(JSON.parse(all.toString("utf8", 5, 5 + n)), all.subarray(5 + n)); if (r instanceof Uint8Array) say("b", Buffer.from(r)); else say("j", Buffer.from(JSON.stringify(r))); }
+  catch (e: any) { say("e", Buffer.from(JSON.stringify({ error: e instanceof Tell ? e.message : "", detail: String((e?.cause ?? e)?.stack ?? e).slice(0, 2000) }))); }
+  process.exit(0);
+}
+if (require.main === module) void main();

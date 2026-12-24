@@ -25,7 +25,7 @@ RUN npm ci --no-audit --no-fund --omit=dev -w apps/web
 # Ubuntu 24.04 has the PostgreSQL 16 tools and age, which the backup needs, in its own packages.
 FROM ubuntu:24.04 AS api
 RUN apt-get update -q && apt-get install -yq --no-install-recommends ca-certificates libstdc++6 postgresql-client-16 age fonts-liberation fonts-noto-core && rm -rf /var/lib/apt/lists/* \
-  && useradd --uid 10001 --no-create-home app && install -d -o app -g app -m 700 /backups
+  && groupadd --gid 10001 app && useradd --uid 10001 --gid app --no-create-home app && install -d -o app -g app -m 700 /backups && install -d -m 755 /run/reader
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app/apps/api
 COPY --from=api-parts /app/node_modules /app/node_modules

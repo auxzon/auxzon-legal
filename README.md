@@ -101,7 +101,9 @@ apps/api          NestJS API
   src/team.ts     People, invitations, activity
   src/matters.ts  Cases and documents
   src/vault.ts    Encrypts files and page text
-  src/reader.ts   Opens uploaded files in a separate process with no keys, settings or database
+  src/reader.ts   Asks the file reader for text and pictures, and checks its answers
+  src/reader-server.ts  The file reader as a service in its own container
+  src/reader-run.ts, src/reader-child.ts  One process for each file, with no keys, settings or database
   src/ai.ts       The only place that talks to an AI service
   src/jobs.ts     Background work, with the rights of the person who asked
   src/reading.ts  Pages, corrections, and starting a reading
@@ -185,6 +187,19 @@ In production the API requires an https `WEB_ORIGIN`, `STORAGE=s3`, `SMTP_URL`, 
 - Rate limits are counted in memory, per API process. Use a shared store before running more than one.
 
 ## Malware scanning
+
+### The file reader
+
+A file made to attack us would aim at the libraries that open PDFs and pictures. On a server they run in a container of their own, `reader`, which has no network, no settings, no keys and nowhere to write. The API reaches it through one socket.
+
+- Each file is opened by a new process, as a user that is not used again. It cannot see another file or use the socket. Anything it leaves running is stopped.
+- The API treats the answers as untrusted: size, shape and kind are checked, and a picture has to be a JPEG.
+- If the reader is away for a moment, files wait up to 20 seconds. If it stays away, an alert goes out.
+- Production refuses to start without `READER_SOCKET`. On your own computer the reader runs beside the API, as the same user. **Do not open files from strangers there.**
+
+This lowers the risk. A fault in the server's own kernel could still let an attacker out, so keep the server updated.
+
+### Malware check
 
 Every upload goes to [ClamAV](https://www.clamav.net) before it is opened or stored. A flagged file is refused and logged. If the scanner does not answer, no file can be added. To try it locally, set `CLAMAV_HOST=localhost` in `.env` and run:
 

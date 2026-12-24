@@ -29,6 +29,7 @@ x-api: &api
   DATABASE_AUTH_URL: postgres://auxzon_auth:${DB_AUTH_PASSWORD}@postgres:5432/auxzon_legal?sslmode=verify-full&sslrootcert=/certs/ca.crt
   MASTER_KEY: ${MASTER_KEY}
   MASTER_KEY_PREVIOUS: ${MASTER_KEY_PREVIOUS-}
+  READER_SOCKET: /run/reader/socket
   CLAMAV_HOST: clamav
   AI_PROVIDER: ${AI_PROVIDER-none}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY-}
@@ -66,10 +67,28 @@ services:
     image: auxzon-api:${TAG}
     build: { context: .., dockerfile: deploy/Dockerfile, target: api }
     environment: *api
-    volumes: ["certs:/certs:ro"]
+    volumes: ["certs:/certs:ro", "reader:/run/reader:ro"]
     networks: [middle, back, out]
     healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 12 }
     depends_on: { postgres: { condition: service_healthy } }
+  # Opens the files that people upload. It has no network, no settings, no keys and nowhere to write, so a hostile file that breaks
+  # out of it finds nothing. It is root only inside itself, to open each file as a different user without any rights.
+  reader:
+    <<: *base
+    image: auxzon-api:${TAG}
+    user: "0:10001"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL]
+    network_mode: none
+    ipc: none
+    mem_limit: 2560m
+    memswap_limit: 2560m
+    pids_limit: 200
+    environment: { READER_SOCKET: /run/reader/socket }
+    volumes: ["reader:/run/reader"]
+    command: ["node", "dist/src/reader-server.js"]
+    healthcheck: { test: ["CMD", "node", "-e", "require('net').connect('/run/reader/socket').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 12 }
   # Every night at 2:00 in India. It cannot open papers: it has no master key.
   backup:
     <<: *app
@@ -116,4 +135,4 @@ networks:
   middle: { internal: true }
   back: { internal: true }
   out:
-volumes: { postgres: , certs: , backups: , caddy: , clamav: }
+volumes: { postgres: , certs: , backups: , caddy: , clamav: , reader: }
