@@ -50,12 +50,12 @@ let app: NestExpressApplication, base: string, owner: Client, mail: Mail;
 
 const unbase32 = (s: string) => { const bits = [...s].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join(""); return Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2))); };
 class Person {
-  cookie = ""; secret = Buffer.alloc(0); id = ""; codes: string[] = []; step = 0;
+  cookie = ""; device = ""; secret = Buffer.alloc(0); id = ""; codes: string[] = []; step = 0;
   constructor(public email: string) {}
   async call(method: string, path: string, body?: unknown, origin: string | null = ORIGIN) {
     const form = body instanceof FormData;
-    const r = await fetch(base + path, { method, headers: { ...(origin && { origin }), ...(this.cookie && { cookie: this.cookie }), ...(body && !form ? { "content-type": "application/json" } : {}) }, body: form ? body : body ? JSON.stringify(body) : undefined });
-    const set = r.headers.get("set-cookie"); if (set) this.cookie = set.split(";")[0]!;
+    const r = await fetch(base + path, { method, headers: { ...(origin && { origin }), ...((this.cookie || this.device) && { cookie: [this.cookie, this.device].filter(Boolean).join("; ") }), ...(body && !form ? { "content-type": "application/json" } : {}) }, body: form ? body : body ? JSON.stringify(body) : undefined });
+    for (const x of r.headers.getSetCookie()) { const v = x.split(";")[0]!; if (v.startsWith("auxzon_device")) this.device = v; else this.cookie = v; }
     const buf = Buffer.from(await r.arrayBuffer()); let json: any; try { json = JSON.parse(buf.toString()); } catch { /* a file */ }
     return { status: r.status, json, buf, headers: r.headers };
   }
@@ -1181,7 +1181,7 @@ test("guesses sent all at once do not get past the lock, and the owner of the ac
   assert.deepEqual([...new Set(tries.map((r) => r.status))], [401], "the right password is refused too once the account is locked");
   await owner.query("update users set locked_until = null, failed_count = 0 where id = $1", [p.id]); mail.outbox.length = 0; const got = () => mail.outbox.filter((m) => m.to === p.email).map((m) => m.subject);
   const x = new Person(p.email); assert.equal((await x.call("POST", "/auth/login", { email: p.email, password: PW })).status, 200); for (let i = 0; i < 5; i++) assert.equal((await x.call("POST", "/auth/two-step", { code: "000000" })).status, 401);
-  assert.deepEqual(got(), ["Wrong sign-in codes on your account"]); await owner.query("update users set locked_until = null, failed_count = 0 where id = $1", [p.id]);
+  assert.deepEqual(got(), ["Wrong sign-in codes on your account"]); await owner.query("update users set code_locked_until = null, code_failed = 0 where id = $1", [p.id]);
   assert.equal((await x.call("POST", "/auth/two-step", { code: p.codes[0] })).status, 200); assert.equal(got().at(-1), "A recovery code was used"); assert.match(mail.outbox.at(-1)!.text, /9 are left/);
   await x.call("POST", "/auth/forgot", { email: p.email }); await x.call("POST", "/auth/reset", { token: await link(p.email), password: "another long password" }); assert.equal(got().at(-1), "Your password was changed");
 });
@@ -1325,4 +1325,33 @@ test("uploaded files are opened by a separate reader, one user for each file, an
   } finally { bad.close(); }
   await assert.rejects(over(join(dir, "nobody")).ping(), /does not answer: ENOENT/);
   assert.throws(() => loadConfig({ ...settings, PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x", ALERT_EMAIL: "o@x.test" }), /READER_SOCKET is needed/);
+});
+
+test("a stranger's wrong passwords do not lock out the owner of the account, and give no extra guesses", async () => {
+  const p = await join_(B, "known@firm-b.test", "junior"), other = await join_(B, "other@firm-b.test", "junior"), login = (who: Person, password = PW, email = p.email) => who.call("POST", "/auth/login", { email, password }).then((r) => r.status), stranger = new Person(p.email), n = async (sql: string, v: unknown[] = [p.id]) => (await owner.query(sql, v)).rowCount;
+  assert.match(p.device, /^auxzon_device=[\w-]{43}$/); assert.equal(await n("select 1 from known_devices where token_hash = $1", [p.device.split("=")[1]]), 0, "only the hash is kept");
+  for (let i = 0; i < 5; i++) assert.equal(await login(stranger, "wrong"), 401); assert.equal(await login(stranger), 401, "locked for unknown browsers"); assert.equal(await login(new Person("x")), 401, "for all of them together");
+  // Another person's browser, or a made-up mark, is an unknown browser for this account.
+  assert.equal(await login(other), 401); const fake = new Person("x"); fake.device = "auxzon_device=" + "a".repeat(43); assert.equal(await login(fake), 401);
+  // Already signed in: codes still work. Signing in again from the known browser works, and leaves the stranger locked out.
+  assert.equal((await p.call("POST", "/auth/confirm", { code: p.codes[1] })).status, 200); assert.equal(await login(p), 200); assert.equal((await p.call("POST", "/auth/two-step", { code: p.codes[2] })).status, 200); assert.equal(await login(stranger), 401); assert.equal(await n("select 1 from known_devices where user_id = $1"), 1, "the same browser is not counted twice");
+  // The known browser has five tries of its own, also when they are sent at once.
+  const tries = await Promise.all([...Array.from({ length: 9 }, () => "wrong"), PW].map((x) => { const c = new Person("x"); c.device = p.device; return login(c, x); })); assert.deepEqual([...new Set(tries.slice(0, 9))], [401]); assert.equal(await login(p), 401, "locked too"); assert.equal(await login(other, PW, other.email), 200, "other people are not touched");
+  // A mark that someone planted before is not taken over.
+  const planted = await firm("Planted", "planted@example.test"); const q = new Person(planted.email); q.device = "auxzon_device=" + "b".repeat(43); await login(q, PW, planted.email); await q.call("POST", "/auth/two-step", { code: planted.codes[0] }); assert.ok(!q.device.includes("bbbb"));
+  // Choosing a new password by email always lets the owner in, on that browser, and forgets the others.
+  await stranger.call("POST", "/auth/forgot", { email: p.email }); const home = new Person(p.email), next = "a different password"; assert.equal((await home.call("POST", "/auth/reset", { token: await link(p.email), password: next })).status, 200); assert.equal(await n("select 1 from known_devices where user_id = $1"), 1);
+  for (let i = 0; i < 6; i++) await login(stranger, "wrong"); assert.equal(await login(p, next), 401, "the old browser is unknown now"); assert.equal(await login(home, next), 200); assert.equal((await home.call("GET", "/matters")).status, 401, "it still needs the code"); assert.equal((await home.call("POST", "/auth/two-step", { code: p.codes[3] })).status, 200);
+  // Two people on one computer each keep their own count. At most ten browsers are remembered. Signing out everywhere forgets them all.
+  const shared = new Person("x"); shared.device = home.device; await owner.query("update users set locked_until = null, failed_count = 0 where id = $1", [other.id]); await login(shared, PW, other.email); await shared.call("POST", "/auth/two-step", { code: other.codes[1] }); assert.equal(shared.device, home.device); for (let i = 0; i < 5; i++) await login(shared, "wrong", other.email); assert.equal(await login(shared, PW, other.email), 401); assert.equal(await login(home, next), 200);
+  await owner.query("insert into known_devices (token_hash, user_id, last_used_at) select 'h' || i, $1, now() - interval '1 hour' from generate_series(1, 15) i", [p.id]); await home.call("POST", "/auth/two-step", { code: p.codes[4] }); assert.equal(await n("select 1 from known_devices where user_id = $1"), 10);
+  await owner.query("update known_devices set last_used_at = now() - interval '181 days' where token_hash like 'h%'"); await app.get(Eraser).run(); assert.equal(await n("select 1 from known_devices where user_id = $1"), 1); await home.call("POST", "/auth/logout", { everywhere: true }); assert.equal(await n("select 1 from known_devices where user_id = $1"), 0); await assert.rejects(raw(B, firmB, "select 1 from known_devices"), /permission denied/);
+});
+
+test("our team sees what works and what does not, and nobody else does", async () => {
+  const T = await firm("Health desk", "health@auxzon.test"); assert.equal((await T.call("GET", "/support/health")).status, 404); assert.equal((await A.call("GET", "/support/health")).status, 404); assert.equal((await new Person("x").call("GET", "/support/health")).status, 401); await owner.query("update firms set support = true where name = 'Health desk'");
+  const see = async () => (await T.call("GET", "/support/health?now=1")).json, was = scan; let r = await see(); assert.deepEqual(r.checks.map((c: any) => [c.name, c.ok]).sort(), [["database", true], ["malware scanner", true], ["storage", true]]); assert.deepEqual(r.off, ["file reader", "mail server", "backup"]); assert.equal(r.payments, "test"); assert.equal(typeof r.work.waiting, "number");
+  const row = (await owner.query("select id from jobs order by created_at desc limit 1")).rows[0].id, old = (await owner.query("select status, created_at from jobs where id = $1", [row])).rows[0]; const before = r.work.failed; await owner.query("update jobs set status = 'failed', created_at = now() where id = $1", [row]); assert.equal((await see()).work.failed, before + (old.status === "failed" ? 0 : 1)); await owner.query("update jobs set status = $2, created_at = $3 where id = $1", [row, old.status, old.created_at]);
+  scan = () => null; try { r = await see(); const c = r.checks.find((x: any) => x.name === "malware scanner"); assert.equal(c.ok, false); assert.ok(c.why); const since = c.since; r = await see(); assert.equal(r.checks.find((x: any) => x.name === "malware scanner").since, since, "since it began"); } finally { scan = was; } assert.ok((await see()).checks.every((c: any) => c.ok));
+  assert.ok(!/Periyar|@|Kept/.test(JSON.stringify(r))); assert.equal((await raw(A, firmA, "select 1")).length, 1); await assert.rejects(raw(A, firmA, "select * from work_health($1)", [A.id]), /permission denied/);
 });

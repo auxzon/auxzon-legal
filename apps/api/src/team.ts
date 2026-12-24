@@ -80,7 +80,7 @@ export class TeamController {
     await this.db.identity(async (q: Q) => {
       await q("update users set totp_secret = null, totp_confirmed_at = null where id = $1 and firm_id = $2", [u, me.firmId]);
       await q("delete from recovery_codes where user_id = $1", [u]);
-      await q("delete from sessions where user_id = $1", [u]);
+      await q("delete from sessions where user_id = $1", [u]); await q("delete from known_devices where user_id = $1", [u]); await q("update users set code_failed = 0, code_locked_until = null where id = $1", [u]);
     });
     this.mail.later(p.email, "Your two-step sign-in was reset", `${me.name} reset your two-step sign-in. You will set it up again when you next sign in. If you did not expect this, contact your firm.`);
     return {};

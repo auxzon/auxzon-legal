@@ -10,7 +10,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | --- | --- |
 | Website | Home, How it works, Security and Plans, for visitors who are not signed in. It says what is not done yet and names no prices |
 | Firms | Sign-up by email link, single advocates included |
-| Sign-in | Password plus compulsory two-step codes, recovery codes, password reset, lockout after five wrong tries, and an email to the owner when the password changes, a recovery code is used or codes are guessed |
+| Sign-in | Password plus compulsory two-step codes, recovery codes, password reset, a 15-minute lock after five wrong tries, and an email to the owner when the password changes, a recovery code is used or codes are guessed |
 | Team | Invitations, five roles, role changes, ending access at once. Making someone a partner, or resetting their two-step codes, needs a fresh code |
 | Cases | Create, edit, close, assign people, restrict to assigned people only |
 | Dashboard | This week's hearings, your tasks, past dates with no result, papers that need reading or checking, and the first steps for a new firm |
@@ -185,6 +185,14 @@ In production the API requires an https `WEB_ORIGIN`, `STORAGE=s3`, `SMTP_URL`, 
 - Put a load balancer that adds the visitor's address to `X-Forwarded-For` in front of the web app. **Without one, a visitor can forge their address**, which defeats the per-address limits and the addresses in the activity log.
 - In production the two database addresses need `sslmode=verify-full`, and the mail server must offer TLS.
 - Rate limits are counted in memory, per API process. Use a shared store before running more than one.
+
+## Wrong passwords
+
+- A browser where someone has fully signed in is remembered for 180 days with a cookie. The cookie opens nothing: password and code are still needed. It only gives that browser its own count of wrong passwords.
+- Five wrong passwords lock that known browser for 15 minutes, or else all unknown browsers together. So a stranger who knows an email cannot lock out the owner, and gets no extra guesses.
+- Someone on a new browser while a stranger is guessing can choose a new password by email. That always lets them in, on that browser.
+- Wrong two-step codes are counted apart, for the whole account. They need the password first, and the owner gets an email.
+- At most ten browsers are remembered for each person. A new password, a two-step reset or signing out everywhere forgets the others.
 
 ## Uploaded files
 

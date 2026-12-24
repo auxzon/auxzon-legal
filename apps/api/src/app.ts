@@ -36,12 +36,12 @@ import { FirmsController, UsageController } from "./usage";
 import { ActivityController, TeamController } from "./team";
 import { UpdatesController } from "./updates";
 import { Vault } from "./vault";
-import { HealthController, Watch } from "./watch";
+import { HealthController, TeamHealthController, Watch } from "./watch";
 
 export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null, pay: Pay | null = config.PAYMENTS === "test" ? new StandInPay(config.WEB_ORIGIN) : null) {
   @Module({
     imports: [ThrottlerModule.forRoot([{ limit: 300, ttl: 60_000 }])],
-    controllers: [HealthController, FindController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, HearingsController, TasksController, OrdersController, UpdatesController, KnowledgeController, SampleController, UsageController, FirmsController, BillingController, MattersController],
+    controllers: [HealthController, TeamHealthController, FindController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, HearingsController, TasksController, OrdersController, UpdatesController, KnowledgeController, SampleController, UsageController, FirmsController, BillingController, MattersController],
     providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Reminders, Plans, Exporter, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, Billing, { provide: PAY, useValue: pay }, { provide: AI, useValue: ai },
       { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })

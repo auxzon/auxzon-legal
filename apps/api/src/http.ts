@@ -30,7 +30,10 @@ export function setCookie(res: Response, c: Config, value: string | null) {
   const o = { httpOnly: true, secure: c.WEB_ORIGIN.startsWith("https://"), sameSite: "lax" as const, path: "/" };
   if (value) res.cookie(cookieName(c), value, o); else res.clearCookie(cookieName(c), o);
 }
-function readCookie(req: Request, name: string) {
+/** Marks a browser where someone has fully signed in. It opens nothing. It only gives that browser its own count of wrong passwords. */
+export const deviceName = (c: Config) => (c.WEB_ORIGIN.startsWith("https://") ? "__Host-auxzon_device" : "auxzon_device");
+export function setDevice(res: Response, c: Config, value: string) { res.cookie(deviceName(c), value, { httpOnly: true, secure: c.WEB_ORIGIN.startsWith("https://"), sameSite: "lax", path: "/", maxAge: 180 * 864e5 }); }
+export function readCookie(req: Request, name: string) {
   for (const p of (req.headers.cookie ?? "").split(";")) { const i = p.indexOf("="); if (p.slice(0, i).trim() === name) return p.slice(i + 1).trim(); }
 }
 

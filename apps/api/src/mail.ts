@@ -18,6 +18,9 @@ export class Mail {
   }
   /** For requests that must look the same whether or not an account exists: do not wait, do not fail. */
   later(to: string, subject: string, text: string) { this.send(to, subject, text).catch((e) => console.error("Email failed:", e.message)); }
+  /** Whether the mail server lets us in. Nothing is sent. */
+  async check() { if (this.smtp) await this.smtp.verify(); }
+  get on() { return !!this.smtp; }
   page(path: string) { return this.c.WEB_ORIGIN + path; }
   /** The token goes after #, so it never reaches a server log. */
   link(path: string, token: string) { return `${this.c.WEB_ORIGIN}${path}#${token}`; }

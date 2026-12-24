@@ -176,7 +176,7 @@ No real client paper goes in before this is complete.
 - [ ] Accountant checks the invoice, tax rate, service code and reporting
 - [ ] Refunds and credit notes, bank transfer for firms, yearly plans, extra places
 - [x] For us: each firm's AI use and cost, without case content
-- [ ] Rest of the admin panel: health, plans
+- [x] System health page for our own team: each part, background work and the last backup
 - [x] Sample case that a new firm can add in one click
 - [x] English help inside the app
 - [x] Product website, in English. Prices come after the pilot

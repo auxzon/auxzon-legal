@@ -1,5 +1,5 @@
 "use client";
-import { Building2, Gauge, Archive, Briefcase, CalendarDays, ChevronDown, CircleHelp, CircleUser, Contact, Ban, FileText, LayoutDashboard, LibraryBig, LifeBuoy, ListChecks, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
+import { Activity, Building2, Gauge, Archive, Briefcase, CalendarDays, ChevronDown, CircleHelp, CircleUser, Contact, Ban, FileText, LayoutDashboard, LibraryBig, LifeBuoy, ListChecks, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -25,10 +25,10 @@ export function Shell({ children }: { children: ReactNode }) {
   if (error) return <main className="page"><Problem>{error}</Problem></main>;
   if (!me?.twoStepDone) return <div className="app"><div className="side" /><div className="top" /><main className="page"><Loading /></main></div>;
   const partner = me.role === "partner", groups: [string, [string, string, typeof Users][]][] = [["", [["/", "Dashboard", LayoutDashboard], ["/calendar", "Calendar", CalendarDays], ["/tasks", "Tasks", ListChecks]]], ["Work", [["/cases", "Cases", Briefcase], ["/clients", "Clients", Contact], ["/knowledge", "Knowledge base", LibraryBig], ["/formats", "Formats", FileText]]],
-    ["Firm", [["/team", "Team", Users], ...(partner ? [["/usage", "Plan and usage", Gauge], ["/activity", "Activity log", ScrollText], ["/data", "Data and retention", Archive]] : []) as [string, string, typeof Users][]]], ...(me.staff ? [["Auxzon", [["/support", "Support access", LifeBuoy], ["/firms", "All firms", Building2]]]] : []) as [string, [string, string, typeof Users][]][]];
+    ["Firm", [["/team", "Team", Users], ...(partner ? [["/usage", "Plan and usage", Gauge], ["/activity", "Activity log", ScrollText], ["/data", "Data and retention", Archive]] : []) as [string, string, typeof Users][]]], ...(me.staff ? [["Auxzon", [["/support", "Support access", LifeBuoy], ["/firms", "All firms", Building2], ["/health", "System health", Activity]]]] : []) as [string, [string, string, typeof Users][]][]];
   if (me.supportUntil) groups.splice(0, 3, ["Support", [["/cases", "Cases", Briefcase]]]);
   const out = () => api("/auth/logout", "POST", { everywhere: false }).finally(() => { location.href = "/login"; });
-  const shut = /^\/(usage|activity|data)(\/|$)/.test(path) && !partner ? "Only partners can open this page." : /^\/(support|firms)(\/|$)/.test(path) && !me.staff && !me.supportUntil ? "This page is for Auxzon’s own team." : null, name = <Link className="brand" href="/"><Mark />Auxzon Legal</Link>;
+  const shut = /^\/(usage|activity|data)(\/|$)/.test(path) && !partner ? "Only partners can open this page." : /^\/(support|firms|health)(\/|$)/.test(path) && !me.staff && !me.supportUntil ? "This page is for Auxzon’s own team." : null, name = <Link className="brand" href="/"><Mark />Auxzon Legal</Link>;
   return <Me.Provider value={me}><Tools.Provider value={tools}><div className="app">
     <a className="skip" href="#content">Skip to content</a>
     <aside className={open ? "side open" : "side"} id="menu" aria-label="Menu">
