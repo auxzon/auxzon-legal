@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Ai, AI } from "./ai";
 import { LINES } from "./analysis";
+import { cited, cites, print, same, standing } from "./citations";
 import { audit, Db, Q } from "./db";
 import { DraftRow, Findings, Item } from "./findings";
 import { id, Me, parse, Roles, Session } from "./http";
@@ -20,6 +21,7 @@ import { Scanner } from "./scan";
 import { Vault } from "./vault";
 import { court } from "./word";
 
+const CITE = z.object({ n: z.number().int().positive(), line: z.string().max(16), cite: z.string().min(1).max(1000) });
 const NAME = z.string().trim().min(1, "Give it a name.").max(120), TEXT = z.string().trim().min(40, "This is too short to be a format.").max(60_000, "This is too long for a format."), REV = z.number().int().positive();
 
 /** The firm's own formats. The AI is given one only after a partner has approved exactly that text. */
@@ -124,6 +126,7 @@ export class DraftsController {
     const k = await this.findings.key(q, me, m), src = await this.findings.draftSources(q, me, m, d);
     return (JSON.parse(k.openText(`d/${v.id}`, v.body)) as DraftRow[]).map(({ src: ids, ...l }) => { const sources = ids.flatMap((i) => src.get(i) ?? []); return { ...l, sources, lost: ids.length - sources.length }; });
   }
+  private async cited(q: Q, me: Session, m: string, d: string, own: string, lines: Shown[]) { return standing(lines, own, await this.findings.checks(q, me, m, d)); }
   private async usable(q: Q, m: string) {
     const c = await this.matter(q, m);
     if (!this.ai) throw new BadRequestException("AI is not set up on this server.");
@@ -196,7 +199,7 @@ export class DraftsController {
       if (at && now - (this.seen.get(s) ?? 0) > 600_000) { if (this.seen.size > 10_000) this.seen.clear(); this.seen.set(s, now); await audit(q, me, "draft.viewed", { matterId: m, entityId: d, detail: { name: LABEL[x.kind as DraftKind] } }); }
       const k = await this.findings.key(q, me, m), comments = (await q("select c.id, c.line, c.body, c.created_at as at, c.made_by, c.resolved_at, u.name as by, r.name as resolved_by from draft_comments c join users u on u.id = c.made_by left join users r on r.id = c.resolved_by where c.draft_id = $1 order by c.created_at, c.id", [d]))
         .map(({ body, made_by, ...c }) => ({ ...c, mine: made_by === me.userId, text: k.openText(`c/${c.id}`, body) }));
-      return { matter: c, ...x, own: !!look, comments, label: LABEL[x.kind as DraftKind], mine: made_by === me.userId, note: k.openText(`n/${d}`, note), ai: !!this.ai, job: job ?? null, versions: all.map(({ id, ...v }) => v), n: at?.n ?? 0, lines, stops: stops(lines) };
+      return { matter: c, ...x, own: !!look, comments, label: LABEL[x.kind as DraftKind], mine: made_by === me.userId, note: k.openText(`n/${d}`, note), ai: !!this.ai, job: job ?? null, versions: all.map(({ id, ...v }) => v), n: at?.n ?? 0, lines, stops: stops(lines), cited: await this.cited(q, me, m, d, c.title, lines) };
     });
   }
 
@@ -224,17 +227,44 @@ export class DraftsController {
   }
 
   @Roles("partner", "senior") @Post(":d/versions/:n/approve") @HttpCode(200)
-  approve(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Param("n") n: string) {
+  approve(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Param("n") n: string, @Body() body: unknown) {
+    const { unverified } = parse(z.object({ unverified: z.number().int().min(0).default(0) }), body ?? {});
     return this.db.as(me, async (q) => {
-      await this.draft(q, m, d);
+      await this.draft(q, m, d); const own = (await this.matter(q, m)).title;
       await q("select pg_advisory_xact_lock(hashtextextended('draft:' || $1, 0))", [d]);
       const [v] = await q("select id, n, body, approved_by from draft_versions where draft_id = $1 order by n desc limit 1", [d]);
       if (!v || String(v.n) !== n) throw new ConflictException("There is a newer version. Read that one first.");
       if (v.approved_by) throw new BadRequestException("This version is already approved.");
-      const stop = stops(await this.lines(q, me, m, d, v as any));
+      const lines = await this.lines(q, me, m, d, v as any), stop = stops(lines);
       if (stop.length) throw new BadRequestException(`Not ready: ${stop.join(", ")}.`);
+      // The advocate may approve with a judgment nobody opened, but only knowingly, and the activity log says so.
+      const open = (await this.cited(q, me, m, d, own, lines)).filter((c) => c.state !== "verified").length;
+      if (open !== unverified) throw new ConflictException(`${open} cited judgment${open === 1 ? " is" : "s are"} not verified. Reload and look at the list before you approve.`);
       if (!(await q("update draft_versions set approved_by = $2, approved_at = now() where id = $1 returning id", [v.id, me.userId])).length) throw new ForbiddenException("You cannot approve this.");
-      await audit(q, me, "draft.approved", { matterId: m, entityId: d, detail: { version: v.n } });
+      await audit(q, me, "draft.approved", { matterId: m, entityId: d, detail: { version: v.n, ...(open && { unverified: open }) } });
+      return {};
+    });
+  }
+
+  /** An advocate says that they opened a judgment and compared it with this paragraph. The app cannot check one, and AI never calls this. */
+  @Throttle({ default: { limit: 60, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Post(":d/judgments")
+  verify(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Body() body: unknown) { return this.judged(me, m, d, parse(CITE.extend({ source: z.string().trim().min(5, "Say where you read the judgment.").max(500) }), body)); }
+  @Roles("partner", "senior", "junior") @Post(":d/judgments/undo") @HttpCode(200)
+  unverify(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Body() body: unknown) { return this.judged(me, m, d, parse(CITE, body)); }
+  private judged(me: Session, m: string, d: string, b: { n: number; line: string; cite: string; source?: string }) {
+    return this.db.as(me, async (q) => {
+      const own = (await this.matter(q, m)).title; await this.draft(q, m, d);
+      await q("select pg_advisory_xact_lock(hashtextextended('draft:' || $1, 0))", [d]);
+      const [v] = await q("select id, n, body from draft_versions where draft_id = $1 order by n desc limit 1", [d]), k = await this.findings.key(q, me, m);
+      if (!v || v.n !== b.n) throw new ConflictException("There is a newer version. Read that one first.");
+      const l = (JSON.parse(k.openText(`d/${v.id}`, v.body)) as DraftRow[]).find((x) => x.id === b.line), on = l && print(l.text), cite = l && cited(l, own).find((c) => same(c, b.cite));
+      if (!on || !cite) throw new BadRequestException("That judgment is not in this paragraph.");
+      const mine = (await this.findings.checks(q, me, m, d)).filter((c) => c.on === on && same(c.cite, cite)).map((c) => c.id);
+      if (b.source !== undefined) {
+        if (mine.length) throw new ConflictException("Someone has already verified this. Reload the page.");
+        const x = randomUUID(); await q("insert into draft_citations (id, draft_id, firm_id, body, checked_by) values ($1,$2,$3,$4,$5)", [x, d, me.firmId, k.sealText(`j/${x}`, JSON.stringify({ cite, on, source: b.source })), me.userId]);
+      } else if (!mine.length || !(await q("delete from draft_citations where id = any($1) returning id", [mine])).length) throw new ConflictException("This is already not verified. Reload the page.");
+      await audit(q, me, b.source !== undefined ? "draft.judgment_verified" : "draft.judgment_unverified", { matterId: m, entityId: d, detail: { version: v.n } });
       return {};
     });
   }
@@ -286,7 +316,7 @@ export class DraftsController {
       const [v] = await q("select v.id, v.n, v.body, v.approved_at, p.name as approved_by from draft_versions v left join users p on p.id = v.approved_by where v.draft_id = $1 and v.n::text = $2", [d, String(want)]);
       if (!v) throw new NotFoundException("Not found.");
       await audit(q, me, "draft.exported", { matterId: m, entityId: d, detail: { version: v.n, type, sources: notes === "1" } });
-      const look = x.look ? LOOK.parse(JSON.parse((await this.findings.key(q, me, m)).openText(`l/${d}`, x.look))) : null, lines = await this.lines(q, me, m, d, v as any);
+      const look = x.look ? LOOK.parse(JSON.parse((await this.findings.key(q, me, m)).openText(`l/${d}`, x.look))) : null, at = await this.lines(q, me, m, d, v as any), list = notes === "1" ? await this.cited(q, me, m, d, c.title, at) : [], lines = at.map((l) => ({ ...l, cites: cites(list, l.id) }));
       if (type === "pdf" && lines.reduce((n, l) => n + l.text.length, 0) > 500_000) throw new BadRequestException("This draft is too long for a PDF from here. Download it in Word and save it as PDF there.");
       return { lines, look, by: v.approved_by ? `Version ${v.n}, approved by ${v.approved_by}` : "", name: `${LABEL[x.kind as DraftKind]} - ${c.title} - version ${v.n}${v.approved_by ? "" : " DRAFT"}.${type}`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ") };
     });

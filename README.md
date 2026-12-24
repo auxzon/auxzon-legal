@@ -26,6 +26,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Plans | A new firm gets a 30-day trial for 5 people. Our support team sets the plan, last day, places and AI allowance. When a plan ends, the firm keeps everything it has and only new work stops |
 | AI usage | Partners see what the firm used each month. A monthly allowance stops new AI work when it is used up, with a warning at 80%. Our support team sees the cost for each firm and can change its allowance |
 | Sample case | An invented case with papers, chronology, answer, draft, dates and a task, to look around without real papers or AI. Added in one click and deleted at once |
+| Judgments cited | Each draft lists the judgments it names. All are "Not verified" until an advocate says where they read them. The app does not look judgments up |
 | Knowledge base | Standard paragraphs, checklists, research, judgments and sample drafts for the whole firm. A partner approves each entry before others see it |
 | Client updates | A message to the client after a hearing, in English or Malayalam, drafted by AI or by hand, and sent by email only after a partner or senior approves it |
 | Tasks | Work given to someone on a case, handed in, then approved or returned with comments |
@@ -111,6 +112,7 @@ apps/api          NestJS API
   src/plans.ts    What still works when a plan is over, and the reminders
   src/usage.ts    AI usage and the monthly allowance
   src/sample.ts   The sample case. Its text is in src/sample-case.ts
+  src/citations.ts  Finds the judgments a draft names, and whether each is verified
   src/knowledge.ts  Knowledge base, approval and search
   src/updates.ts  Messages to clients, approval and sending
   src/tasks.ts    Tasks, handing in and review
@@ -292,6 +294,15 @@ The check opens every file and key and verifies every activity log. After a rest
 - Nothing in the knowledge base is given to AI.
 - Entries are encrypted in the database, titles included. Once an entry is approved, its title is written to the activity log, which cannot be changed.
 - A firm can keep 2,000 entries. They are in the firm's copy, and are deleted with the firm.
+
+## Judgments cited in drafts
+
+- The list is made again from the text each time a draft is opened, by the way Indian reports are usually cited and by names such as "A v. B". The title of the case itself is left out.
+- A partner, senior or junior marks one as verified after opening the judgment itself, and says where they read it. AI cannot.
+- **A check covers the paragraph as it was read.** If the paragraph changes, the judgment is unverified again.
+- A draft can be approved with unverified judgments. The advocate sees them first, and the activity log keeps the number.
+- The copies with sources, for the office, show the state of each judgment. The copies for the court do not.
+- A judgment cited in an unusual way, by name in Malayalam, or inside a gap can be missed. Two reports of one judgment separated by a comma are listed as two.
 
 ## Tasks
 

@@ -4,7 +4,7 @@ import type { Item } from "./findings";
 import { Block, COURT, Look, PAGE, PAGES } from "./look";
 import { mark, sourceText } from "./word";
 
-type Line = { k: string; text: string; sources: Item["sources"] };
+type Line = { k: string; text: string; sources: Item["sources"]; cites?: string[] };
 type Ctx = Omit<CanvasRenderingContext2D, "drawImage"> & { drawImage(i: unknown, x: number, y: number, w: number, h: number): void };
 type Put = (c: Ctx, page: number, of: number) => void;
 let ready = false;
@@ -92,6 +92,7 @@ export async function pdf(lines: Line[], approved: string, notes: boolean, title
     else if (l.k === "gap") write(`[TO COMPLETE: ${l.text}]`, { bold: true, back: "#ffff00" });
     else if (l.k === "para") { write(l.text, { align: "both", indent: 36, n: `${++n}.`, after: notes ? 2 : 8 }); if (notes) write(sourceText(l.sources), { indent: 36, size: 9, color: "#566070" }); }
     else write(l.text, { align: "both" });
+    for (const c of l.cites ?? []) write(c, { indent: 36, size: 9, color: "#566070" });
   }
   pages.forEach((ops, i) => {
     const c = doc.beginPage(L.page.w, L.page.h) as unknown as Ctx, p = i + 1;

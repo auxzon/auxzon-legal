@@ -24,6 +24,7 @@ import { migrate } from "../src/migrate";
 import { datesIn, dateOn, find } from "../src/quotes";
 import { Jobs } from "../src/jobs";
 import { Reader } from "../src/reader";
+import { cited } from "../src/citations";
 import { Plans } from "../src/plans";
 import { SAMPLE } from "../src/sample-case";
 import { Vault } from "../src/vault";
@@ -1103,4 +1104,45 @@ test("when a trial ends a firm keeps everything it has, and only new work stops"
   for (const b of [{ plan: "gold" }, { seats: 0 }, { until: "soon" }, { plan: "trial", until: null }]) assert.equal((await set(b)).status, 400, JSON.stringify(b)); assert.equal((await set({ plan: "professional", until: null, seats: 3, allowance: 25 })).status, 200); const row = (await T.call("GET", "/support/firms")).json.find((x: any) => x.id === f); assert.deepEqual([row.plan, row.plan_until, row.seats, row.allowance, row.people], ["professional", null, 3, 25, 2]);
   assert.equal((await P.call("GET", "/auth/me")).json.planLeft, null); assert.equal((await P.call("POST", "/matters", { title: "On a plan" })).status, 201); assert.equal((await set({ seats: 4 })).status, 200); const log = (await P.call("GET", "/activity")).json.filter((e: any) => e.action === "plan.changed"); assert.equal(log.length, 2); assert.deepEqual(log[0].detail, { plan: "professional", until: null, seats: 4, support: "Partner Plan desk" });
   await owner.query("update firms set plan_until = today_india() - 5 where name = 'Plan desk'"); assert.equal((await T.call("POST", "/matters", { title: "Ours" })).status, 201, "our own team never runs out");
+});
+
+test("judgments named in a text are found, and the case itself is not", () => {
+  const f = (text: string, own = "Biju Mathew v. Suma Devi", k = "para") => cited({ k, text }, own);
+  for (const [text, want] of [
+    ["As held in Alpha Traders v. State of Kerala, (1973) 4 SCC 225, the suit fails.", ["Alpha Traders v. State of Kerala, (1973) 4 SCC 225"]],
+    ["See AIR 1973 SC 1461 and AIR 1990 Ker. 12.", ["AIR 1973 SC 1461", "AIR 1990 Ker. 12"]], ["Reported as (1973) 4 SCC 225 : AIR 1973 SC 1461.", ["(1973) 4 SCC 225 : AIR 1973 SC 1461"]],
+    ["2019 (3) KLT 456, 2020 SCC OnLine Ker 123, 2023 INSC 45, 2022:KER:12345", ["2019 (3) KLT 456", "2020 SCC OnLine Ker 123", "2023 INSC 45", "2022:KER:12345"]],
+    ["ILR 2005 (1) Kerala 23; (1995) Supp 2 SCC 549; 1995 Supp (2) SCC 549; [2020] 3 S.C.R. 45; 2018 (1) SCC (Cri) 77; MANU/SC/0001/1973; 2023 LiveLaw (SC) 12", ["ILR 2005 (1) Kerala 23", "(1995) Supp 2 SCC 549", "[2020] 3 S.C.R. 45", "2018 (1) SCC (Cri) 77", "MANU/SC/0001/1973", "2023 LiveLaw (SC) 12"]],
+    ["The rule in M/s. Alpha Co. Ltd. vs. K.P. Beta & Ors. applies.", ["M/s. Alpha Co. Ltd. vs. K.P. Beta & Ors."]], ["This was settled in Alpha v Beta. The defendant relies on it.", ["Alpha v Beta"]], ["Alpha v. Beta [(2010) 5 SCC 1] is clear.", ["Alpha v. Beta [(2010) 5 SCC 1]"]],
+    ["ആൽഫാ കേസിൽ 2019 (3) KLT 456 പ്രകാരം", ["2019 (3) KLT 456"]], ["Alpha v. Beta is good law. Alpha v. Beta binds this court.", ["Alpha v. Beta"]],
+  ] as const) assert.deepEqual(f(text), want, text);
+  for (const text of ["In Biju Mathew v. Suma Devi the plaintiff paid Rs. 5,00,000 on 02.06.2025.", "BIJU MATHEW vs. SUMA DEVI", "O.S. No. 412 of 2026 was filed on 3 April 2026 under Section 20 of the Act, 1963.", "He paid by cheque 123456 in 2024 and SC community certificate 2020.", "Order V rule 1", "She lives at 12 KLT Road"]) assert.deepEqual(f(text), [], text);
+  assert.deepEqual(f("Alpha v. State of Kerala", "State"), ["Alpha v. State of Kerala"], "a short case title hides nothing"); assert.deepEqual(f("AIR 1973 SC 1461", "x", "gap"), []);
+  const t = Date.now(); for (const w of ["A ", "A.", "AIR 1973 ", "Alpha v. ", "(", "SC ", "2020 "]) f(w.repeat(20_000 / w.length)); assert.ok(Date.now() - t < 3000, `took ${Date.now() - t} ms`);
+  const flagged = parseDraft(JSON.stringify({ k: "para", text: "See 2022:KER:12345.", src: [] }), [], []); assert.deepEqual(flagged.map((l) => l.k), ["para", "gap"]);
+});
+
+test("a cited judgment stays unverified until an advocate says where they read it, and again when the paragraph changes", async () => {
+  const at = `/matters/${caseD}/drafts/${draftD}`, get = async (p = senior) => (await p.call("GET", at)).json, now = await get(), base = now.n, save = (lines: any[], b: number) => jr.call("POST", at + "/versions", { base: b, lines });
+  const CITE = "Alpha Traders v. State of Kerala, (1973) 4 SCC 225", rows = [{ id: "t", k: "title", text: "WRITTEN STATEMENT", src: [] }, { id: "a", k: "para", text: `The suit fails: ${CITE}.`, src: [] }, { id: "b", k: "para", text: "See also 2019 (3) KLT 456.", src: [] }];
+  const n = (await save(rows, base)).json.n; let d = await get(); assert.deepEqual(d.cited.map((c: any) => [c.line, c.text, c.state]), [["a", CITE, "none"], ["b", "2019 (3) KLT 456", "none"]]);
+  const one = { n, line: "a", cite: CITE }, mark = (p: Person, b: object = {}, u = "") => p.call("POST", `${at}/judgments${u}`, { ...one, source: "Supreme Court website", ...b });
+  assert.equal((await mark(intern)).status, 403); for (const p of [B, other]) for (const u of ["", "/undo"]) assert.equal((await mark(p, {}, u)).status, 404);
+  assert.equal((await mark(jr, { source: "x" })).status, 400); assert.equal((await mark(jr, { line: "b" })).status, 400); assert.equal((await mark(jr, { cite: "AIR 1973 SC 1461" })).status, 400); assert.equal((await mark(jr, { n: n - 1 })).status, 409); assert.equal((await mark(jr, {}, "/undo")).status, 409);
+  const both = await Promise.all([mark(jr), mark(senior)]); assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]); d = await get(); assert.equal(d.cited[0].state, "verified"); assert.equal(d.cited[0].source, "Supreme Court website"); assert.equal(d.cited[1].state, "none");
+  // Nothing readable is stored, and nobody else reaches it, even straight at the database.
+  const row = (await owner.query("select * from draft_citations where draft_id = $1", [draftD])).rows; assert.equal(row.length, 1); assert.ok(!row[0].body.includes("Alpha") && !row[0].body.includes("Supreme"));
+  for (const [p, f] of [[B, firmB], [other, firmA], [null, null]] as const) { assert.equal((await raw(p, f, "select * from draft_citations")).length, 0); assert.equal((await raw(p, f, "delete from draft_citations returning 1")).length, 0); }
+  const add = (p: Person, f: string, by = p.id) => raw(p, f, "insert into draft_citations (id,draft_id,firm_id,body,checked_by) values (gen_random_uuid(),$1,$2,'x',$3)", [draftD, f, by]); for (const [p, f, by] of [[B, firmB], [other, firmA], [intern, firmA], [jr, firmA, senior.id]] as const) await assert.rejects(add(p, f, by), /row-level security/);
+  await assert.rejects(raw(senior, firmA, "update draft_citations set checked_by = $1", [senior.id]), /permission denied/); assert.equal((await raw(intern, firmA, "delete from draft_citations returning 1")).length, 0);
+  // The office copy says it. The court's copy does not.
+  const word = async (u: string) => Buffer.from(unzipSync((await senior.call("GET", `${at}/word?v=${n}${u}`)).buf)["word/document.xml"]!).toString(); let w = await word("&notes=1"); assert.match(w, /read in: Supreme Court website/); assert.match(w, /2019 \(3\) KLT 456\. NOT VERIFIED/); assert.ok(!/VERIFIED|Supreme/.test(await word("")));
+  const p = (await pdfText((await senior.call("GET", `${at}/pdf?v=${n}&notes=1`)).buf)).join(" "); assert.match(p, /NOT VERIFIED/); assert.match(p, /Supreme Court website/); assert.ok(!(await pdfText((await senior.call("GET", `${at}/pdf?v=${n}`)).buf)).join(" ").includes("VERIFIED"));
+  // Another paragraph changes: the check stays. This paragraph changes: it does not. Put back as it was: it counts again.
+  const n2 = (await save([rows[0], rows[1], { ...rows[2], text: "See 2019 (3) KLT 456." }], n)).json.n; assert.equal((await get()).cited[0].state, "verified"); const n3 = (await save([rows[0], { ...rows[1], text: `The suit must succeed: ${CITE}.` }], n2)).json.n; assert.equal((await get()).cited[0].state, "changed");
+  // Approval needs to say how many are open.
+  const ok = (x: object | undefined, v: number) => senior.call("POST", `${at}/versions/${v}/approve`, x); let r = await ok(undefined, n3); assert.equal(r.status, 409); assert.match(r.json.message, /1 cited judgment is not verified/); assert.equal((await ok({ unverified: 2 }, n3)).status, 409); assert.equal((await ok({ unverified: 1 }, n3)).status, 200);
+  const log = (await A.call("GET", "/activity")).json; assert.equal(log.find((e: any) => e.action === "draft.approved").detail.unverified, 1); assert.ok(!JSON.stringify(log).includes("Alpha Traders"), "the activity log does not name it");
+  const n4 = (await save(rows.slice(0, 2), n3)).json.n; assert.equal((await get()).cited[0].state, "verified"); assert.equal((await mark(jr, { n: n4 }, "/undo")).status, 200); assert.equal((await get()).cited[0].state, "none"); assert.equal((await mark(jr, { n: n4 })).status, 201); assert.equal((await ok({}, n4)).status, 200);
+  const z = unzipSync((await senior.call("GET", `/matters/${caseD}/export`)).buf), data = JSON.parse(Buffer.from(Object.entries(z).find(([k]) => k.endsWith("Case data.json"))![1]).toString()); assert.ok(JSON.stringify(data).includes('"judgmentsVerified":[{"cite":"Alpha Traders'));
 });

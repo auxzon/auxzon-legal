@@ -59,12 +59,12 @@ function letterhead(b: Block | null, room: number) {
 }
 
 /** A draft in the firm's own layout, or the usual one for an Indian court. Paragraph numbers are Word's own, so they stay right when it is edited there. */
-export function court(lines: { k: string; text: string; sources: Item["sources"] }[], approved: string, notes: boolean, look: Look | null) {
+export function court(lines: { k: string; text: string; sources: Item["sources"]; cites?: string[] }[], approved: string, notes: boolean, look: Look | null) {
   const L = look ?? COURT, wide = `<w:spacing w:after="160" w:line="${Math.round((L.line ?? 1.5) * 240)}" w:lineRule="auto"/>`, body = lines.flatMap((l) => {
     const p = l.k === "title" ? par(run(l.text, B), `<w:keepNext/>${wide}<w:jc w:val="center"/>`) : l.k === "head" ? par(run(l.text, B + '<w:u w:val="single"/>'), `<w:keepNext/>${wide}<w:jc w:val="center"/>`)
       : l.k === "right" ? par(run(l.text), `${wide}<w:jc w:val="right"/>`) : l.k === "para" ? par(run(l.text), `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>${wide}<w:jc w:val="both"/>`)
       : l.k === "gap" ? par(run(`[TO COMPLETE: ${l.text}]`, B + '<w:highlight w:val="yellow"/>'), wide) : par(run(l.text), `${wide}<w:jc w:val="both"/>`);
-    return [p, ...(notes && l.k === "para" ? [par(run(sourceText(l.sources), GREY), '<w:ind w:left="720"/>')] : [])];
+    return [p, ...(notes && l.k === "para" ? [par(run(sourceText(l.sources), GREY), '<w:ind w:left="720"/>')] : []), ...(l.cites ?? []).map((c) => par(run(c, GREY), '<w:ind w:left="720"/>'))];
   }).join("");
   const top = mark(approved, notes), t = (pt: number) => Math.round(pt * 20), room = L.page.w - L.margin.l - L.margin.r, half = Math.round((L.size ?? 13) * 2), face = L.font ?? "Times New Roman";
   const head = (name: string, b: Block | null) => ({ name, type: "header", png: b?.logo?.png, xml: `<w:hdr NS>${(top ? par(run(top, B + '<w:color w:val="B3261E"/><w:sz w:val="18"/>'), '<w:jc w:val="right"/>') : "") + letterhead(b, room) || par("")}</w:hdr>` });
