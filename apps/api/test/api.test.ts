@@ -1061,3 +1061,16 @@ test("each firm has a monthly AI allowance that cannot be passed, and only our s
   await owner.query("update ai_usage set at = (date_trunc('month', now() at time zone 'Asia/Kolkata') - interval '1 minute') at time zone 'Asia/Kolkata' where firm_id = $1", [f]); u = await use(); assert.equal(u.percent, 0); assert.equal(u.months.length, 2); assert.equal(u.months[0].answer, 0); assert.equal(u.months[1].answer, 3); assert.equal((await all()).json.find((x: any) => x.id === f).before, 0.0021);
   await owner.query("update firms set ai_allowance = 10000000");
 });
+
+test("sign-in keeps nothing it no longer needs, one inbox cannot be flooded, and case data is not left in a browser", async () => {
+  const to = senior.email, got = () => mail.outbox.filter((x) => x.to === to && /Reset your/.test(x.subject)).length; await owner.query("delete from email_tokens where email = $1", [to]); mail.outbox.length = 0;
+  const from = (n: number, path: string, email: string) => fetch(base + path, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json", "x-forwarded-for": `9.9.9.${n}` }, body: JSON.stringify({ email }) });
+  const all = await Promise.all(Array.from({ length: 8 }, (_, i) => from(i + 1, "/auth/forgot", to))); assert.deepEqual([...new Set(all.map((r) => r.status))], [202], "the answer gives nothing away"); assert.equal(got(), 3);
+  for (let i = 0; i < 6; i++) await from(20 + i, "/auth/signup", "stranger@example.test"); assert.equal(mail.outbox.filter((x) => x.to === "stranger@example.test").length, 3);
+  await owner.query("update email_tokens set expires_at = now() - interval '2 hours' where email = $1", [to]); await from(40, "/auth/forgot", to); assert.equal(got(), 4, "an hour later it works again");
+  const count = async (t: string) => Number((await owner.query(`select count(*) from ${t}`)).rows[0].count); await owner.query("insert into sessions (token_hash, user_id, expires_at) values ('old', $1, now() - interval '1 minute')", [senior.id]); await owner.query("insert into email_tokens (purpose, email, token_hash, expires_at) values ('reset', $1, 'old', now() - interval '2 hours')", [to]);
+  await app.get(Eraser).run(); assert.equal(await count("sessions where token_hash = 'old' or expires_at < now()"), 0); assert.equal(await count("email_tokens where purpose <> 'invite' and expires_at < now() - interval '1 hour'"), 0); assert.equal((await senior.call("GET", "/matters")).status, 200, "a session in use stays"); assert.equal(await count("email_tokens where email = '" + to + "' and expires_at > now()"), 1, "and so does a link that still works");
+  assert.equal((await fetch(base + "/health")).headers.get("cache-control"), "no-store");
+  const live = { ...settings, NODE_ENV: "production", WEB_ORIGIN: "https://app.example.in", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://m.example.in", ALERT_EMAIL: "a@example.in" }, at = (h: string) => ({ ...live, DATABASE_APP_URL: `postgres://a:b@${h}`, DATABASE_AUTH_URL: `postgres://a:b@${h}` });
+  assert.throws(() => loadConfig(at("db.example.in/x")), /sslmode=verify-full/); assert.throws(() => loadConfig(at("db.example.in/x?sslmode=no-verify")), /sslmode/); assert.ok(loadConfig(at("db.example.in/x?sslmode=verify-full")));
+});

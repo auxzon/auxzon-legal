@@ -18,6 +18,7 @@ export class Eraser implements OnApplicationBootstrap, BeforeApplicationShutdown
   run() { return (this.now ??= this.work().catch((e) => this.alerts.raise("deletion", `Deleting data that is due did not work: ${e.message}`)).finally(() => { this.now = undefined; })); }
 
   private async work() {
+    await this.db.anyone((q) => q("select sweep()"));
     for (const d of await this.db.anyone((q) => q<{ kind: string; id: string }>("select * from due_deletions()"))) try {
       if (d.kind === "case") { if (!(await this.db.anyone((q) => q("select erase_matter($1) as done", [d.id])))[0].done) continue; }
       else { const who = await this.db.anyone((q) => q("select * from erase_firm($1)", [d.id])); if (!who.length) continue; for (const p of who) this.mail.later(p.email, "Your firm's account was deleted", `${p.firm} and everything in it has been deleted from Auxzon Legal, as a partner asked. Encrypted backups that still hold it are removed as they expire.`); }

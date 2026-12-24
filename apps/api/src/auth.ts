@@ -112,6 +112,9 @@ export class Auth {
   }
 
   private async issue(q: Q, purpose: "signup" | "reset", mail: string) {
+    // Counted for each inbox, so that nobody can flood one from many addresses. Links last an hour, so this is three an hour.
+    await q("select pg_advisory_xact_lock(hashtextextended($1, 0))", [mail]);
+    if ((await q("select count(*)::int as n from email_tokens where email = $1 and purpose = $2 and expires_at > now()", [mail, purpose]))[0].n >= 3) return null;
     const t = token();
     await q("insert into email_tokens (purpose, email, token_hash, expires_at) values ($1, $2, $3, now() + interval '1 hour')", [purpose, mail, sha256(t)]);
     return t;
@@ -119,14 +122,14 @@ export class Auth {
   /** The answer is the same for known and unknown emails. Only the email itself differs. */
   async askSignup(mail: string) {
     await this.db.identity(async (q) => {
-      const known = (await q("select 1 from users where email = $1", [mail])).length > 0, t = await this.issue(q, "signup", mail);
+      const known = (await q("select 1 from users where email = $1", [mail])).length > 0, t = await this.issue(q, "signup", mail); if (!t) return;
       if (known) this.mail.later(mail, "You already have an Auxzon Legal account", `Someone asked to open an account with this email. You already have one: ${this.c.WEB_ORIGIN}/login`);
       else this.mail.later(mail, "Open your firm's Auxzon Legal account", `Open this link within one hour to set up your firm:\n\n${this.mail.link("/signup/complete", t)}\n\nIf you did not ask for this, ignore this email.`);
     });
   }
   async askReset(mail: string) {
     await this.db.identity(async (q) => {
-      const known = (await q("select 1 from users where email = $1 and active", [mail])).length > 0, t = await this.issue(q, "reset", mail);
+      const known = (await q("select 1 from users where email = $1 and active", [mail])).length > 0, t = await this.issue(q, "reset", mail); if (!t) return;
       if (known) this.mail.later(mail, "Reset your Auxzon Legal password", `Open this link within one hour to choose a new password:\n\n${this.mail.link("/reset", t)}\n\nIf you did not ask for this, ignore this email.`);
     });
   }

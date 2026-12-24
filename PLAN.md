@@ -23,13 +23,16 @@ Auxzon Legal should **know the case**. The advocate uploads the bundle once. Aft
 
 | | State |
 | --- | --- |
-| Sign-up, two-step sign-in, team, five roles | Done |
-| Cases, people on a case, restricted cases | Done |
-| Encrypted document storage, activity log | Done |
-| AI chronology, drafting and questions | Clickable prototype only, on an invented case, never run by our tests against a real AI model |
-| Reading documents, with AI for scans | Built, accuracy not measured |
-| Chronology, questions, drafting in the real product | Not started |
-| Hosting, billing, real users | Not started |
+| Sign-up, two-step sign-in, team, five roles | Built and tested |
+| Cases, people on a case, restricted cases, encrypted storage, activity log | Built and tested |
+| Reading documents, with AI for scans | Built. Accuracy not measured |
+| Chronology, questions, drafting | Built. Tested only with a stand-in AI |
+| Clients, hearings, orders, tasks, knowledge base, client updates | Built and tested. The AI parts only with a stand-in |
+| Export, deletion, backups, alerts | Built and tested on test data. Not running on real servers |
+| Sample case, AI usage and allowance | Built and tested |
+| Real AI test, advocates' ratings | Not done |
+| Hosting, lawyer's review, outside security test | Not done |
+| Legal research, payments, real users | Not started |
 
 ## The whole product
 

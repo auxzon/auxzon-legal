@@ -2,7 +2,7 @@
 
 Case workspace for Indian advocates and law firms. The aim: upload a case bundle, get a chronology with page references, then a first draft in the firm's own format, with every statement traceable to a page and every result reviewed by an advocate.
 
-**Status: in development, up to first drafts. Do not put real client papers in it yet.** See [Before real client data](#before-real-client-data).
+**Status: in development, up to step 6 of the plan, with parts of step 8. It has not been tested with a real AI model or real users. Do not put real client papers in it yet.** See [Before real client data](#before-real-client-data).
 
 ## What works today
 
@@ -163,6 +163,8 @@ In production the API requires an https `WEB_ORIGIN`, `STORAGE=s3`, `SMTP_URL`, 
 - Set `API_URL` when **building** the web app, since the forwarding address is fixed at build time.
 - Keep the API off the public internet, reachable only from the web app.
 - Set `TRUST_PROXY` to the number of proxies in front of the API, or the activity log records the wrong address.
+- Put a load balancer that adds the visitor's address to `X-Forwarded-For` in front of the web app. **Without one, a visitor can forge their address**, which defeats the per-address limits and the addresses in the activity log.
+- In production the two database addresses need `sslmode=verify-full`, and the mail server must offer TLS.
 - Rate limits are counted in memory, per API process. Use a shared store before running more than one.
 
 ## Malware scanning
