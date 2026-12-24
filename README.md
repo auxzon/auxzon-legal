@@ -33,6 +33,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Activity log | Who did what, with a check that detects altered entries |
 | Data | Download of a whole case or firm, deletion after a waiting time that a partner can stop, a list of closed cases past the firm's own period |
 | Support access | Off. A partner can let our support team look at one case, for up to 3 days, without changing anything |
+| Scan pages | Photos from a phone, joined into one PDF, with turning, moving and taking again |
 | Help | Short guides inside the app, opened from any page at the part that fits it |
 | Alerts | Email when the scanner, storage, a backup or background work fails |
 
@@ -312,6 +313,15 @@ The check opens every file and key and verifies every activity log. After a rest
 - The person who gave a task, a partner or a senior approves or returns it. Nobody approves their own work, except a task they set themselves. The database enforces this.
 - Approving a task does not approve a draft for court. That is done on the draft.
 - What is written in a task is encrypted like the notes of a case. Its title is not, so keep titles plain. Emails name neither the case nor the task.
+
+## Scanning with a phone
+
+- **Scan pages** on a case opens the phone's own camera. The PDF is made in the browser and then goes through the same upload, malware check, encryption and reading as any other paper.
+- Each photo is drawn again at up to 2,400 pixels on its long side. The place, time and phone model written into a photo are not kept.
+- The pages are only in the browser's memory until they are added. Leaving the page asks first, but a phone that closes the browser loses them. One document holds up to 24 MB.
+- The app does not find the edges of the paper, straighten it or improve the light.
+- The app can be put on a phone's home screen. It keeps nothing for use without a connection.
+- This was tested in a simulated phone, not yet on a real Android phone or iPhone.
 
 ## Help guides
 

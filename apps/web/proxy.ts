@@ -11,4 +11,4 @@ export function proxy(req: NextRequest) {
   const headers = new Headers(req.headers); headers.set("Content-Security-Policy", rules); // Next reads the mark from here
   const res = NextResponse.next({ request: { headers } }); res.headers.set("Content-Security-Policy", rules); return res;
 }
-export const config = { matcher: "/((?!api/|_next/static|_next/image|icon.svg).*)" };
+export const config = { matcher: "/((?!api/|_next/static|_next/image|icon.svg|icons/|apple-icon|manifest.webmanifest).*)" };
