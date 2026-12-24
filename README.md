@@ -186,7 +186,7 @@ In production the API requires an https `WEB_ORIGIN`, `STORAGE=s3`, `SMTP_URL`, 
 - In production the two database addresses need `sslmode=verify-full`, and the mail server must offer TLS.
 - Rate limits are counted in memory, per API process. Use a shared store before running more than one.
 
-## Malware scanning
+## Uploaded files
 
 ### The file reader
 
