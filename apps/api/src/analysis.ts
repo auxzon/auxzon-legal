@@ -1,3 +1,4 @@
+import { reported } from "./citations";
 import { z } from "zod";
 import { find } from "./quotes";
 import { rank } from "./search";
@@ -147,7 +148,7 @@ export function parseDraft(answer: string, facts: Fact[], answers: Paper[]): Dra
     const r = DRAFTED.safeParse(o); if (!r.success || !r.data.text) return [];
     const { k, src } = r.data, all = k === "para" ? src.flatMap((s) => (typeof s === "string" ? known.get(s) ?? [] : s ? place([s], text) : [])) : [];
     const line = { k, text: k === "para" ? r.data.text.replace(/^\d{1,3}[.)]\s+/, "") : r.data.text, sources: all.filter((s, i) => all.findIndex((t) => t.doc === s.doc && t.page === s.page && t.quote === s.quote) === i).slice(0, 8) };
-    return REPORTS.test(line.text) && k !== "gap" ? [line, { k: "gap", text: "The AI named a judgment just above. Check that it exists and says this, or take it out.", sources: [] }] : [line];
+    return (REPORTS.test(line.text) || reported(line.text)) && k !== "gap" ? [line, { k: "gap", text: "The AI named a judgment just above. Open the judgment itself and check that it exists and says this, or take it out.", sources: [] }] : [line];
   }).slice(0, 600);
 }
 

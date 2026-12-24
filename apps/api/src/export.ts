@@ -62,6 +62,7 @@ export class Exporter {
       drafts.push({ kind: LABEL[d.kind as DraftKind], format: d.format_name as string, instructions: k.openText(`n/${d.id}`, d.note), by: d.by as string, at: d.created_at as Date, look: d.look ? LOOK.parse(JSON.parse(k.openText(`l/${d.id}`, d.look))) : null,
         versions: (await q("select v.id, v.n, v.origin, v.body, v.created_at, v.approved_at, u.name as by, p.name as approved_by from draft_versions v join users u on u.id = v.made_by left join users p on p.id = v.approved_by where v.draft_id = $1 order by v.n", [d.id]))
           .map((v) => ({ n: v.n as number, origin: v.origin, by: v.by, at: v.created_at, approvedBy: v.approved_by as string | null, approvedAt: v.approved_at, lines: (JSON.parse(k.openText(`d/${v.id}`, v.body)) as DraftRow[]).map(({ src: s, ...l }) => ({ ...l, sources: s.flatMap((x) => from.get(x) ?? []) })) })),
+        judgmentsVerified: (await this.findings.checks(q, me, m, d.id)).map(({ id: _, on: __, ...c }) => c),
         comments: (await q("select c.id, c.line, c.body, c.created_at as at, c.resolved_at, u.name as by from draft_comments c join users u on u.id = c.made_by where c.draft_id = $1 order by c.created_at, c.id", [d.id])).map(({ id: x, body, ...c }) => ({ ...c, text: k.openText(`c/${x}`, body) })) });
     }
     const tasks = [];

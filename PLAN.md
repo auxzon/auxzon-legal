@@ -153,6 +153,7 @@ No real client paper goes in before this is complete.
 - [ ] Supreme Court and Kerala High Court judgments first, then other High Courts
 - [ ] Search by words and by meaning, paragraph links to the source
 - [ ] Three labels that never mix: **verified authority**, **AI analysis**, **unverified lead**
+- [x] List of the judgments a draft names, each unverified until an advocate confirms it
 - [ ] Citation check for any draft: does the judgment exist, and does the quoted paragraph say that?
 - [ ] "No binding authority found" as a normal answer
 - [ ] Later-treatment warnings (overruled, distinguished) only with a reliable source

@@ -1,3 +1,4 @@
+import type { Verified } from "./citations";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import type { Body, DraftLine, Found, Kind, Line, OrderLine, Source } from "./analysis";
@@ -77,6 +78,11 @@ export class Findings {
   async draftSources(q: Q, who: Who, m: string, draft: string) {
     const { by } = await this.check(q, who, m, await q("select s.id, s.id as owner, s.document_id, s.n, s.quote, d.title, d.file_key, d.do_not_quote from draft_sources s join drafts x on x.id = s.draft_id join documents d on d.id = s.document_id where x.matter_id = $1 and x.id = $2", [m, draft]));
     return new Map([...by].map(([k, v]) => [k, v[0]!]));
+  }
+  /** What advocates say they checked against the judgment itself, oldest first. */
+  async checks(q: Q, who: Who, m: string, draft: string): Promise<(Verified & { id: string })[]> {
+    const rows = await q("select c.id, c.body, c.checked_at as at, u.name as by from draft_citations c join users u on u.id = c.checked_by where c.draft_id = $1 order by c.checked_at, c.id", [draft]); if (!rows.length) return [];
+    const k = await this.key(q, who, m); return rows.map((r) => ({ ...(JSON.parse(k.openText(`j/${r.id}`, r.body)) as Pick<Verified, "cite" | "on" | "source">), id: r.id, by: r.by, at: r.at }));
   }
   /** A source a person adds to a draft. Its words must be on the page. */
   async sourceByHand(q: Q, who: Who, m: string, draft: string, s: Source) {
