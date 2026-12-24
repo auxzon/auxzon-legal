@@ -12,21 +12,29 @@ import { HELD } from "./rotate";
 import { Storage } from "./storage";
 
 /** These programs get no keys or passwords they do not need. */
-const BARE = { PATH: process.env.PATH, HOME: process.env.HOME };
+const bare = () => ({ PATH: process.env.PATH, HOME: process.env.HOME });
 /** Settings for PostgreSQL's own tools. A password on the command line would be visible to every user of the machine. */
-const pg = (url: string) => { const u = new URL(url), ssl = u.searchParams.get("sslmode"); return { ...BARE, PGHOST: u.searchParams.get("host") ?? decodeURIComponent(u.hostname), PGPORT: u.port || "5432", PGUSER: decodeURIComponent(u.username), PGPASSWORD: decodeURIComponent(u.password), PGDATABASE: decodeURIComponent(u.pathname.slice(1)), ...(ssl && { PGSSLMODE: ssl }) }; };
-function tool(cmd: string, args: string[], env: NodeJS.ProcessEnv = BARE) {
+const pg = (url: string) => { const u = new URL(url), ssl = u.searchParams.get("sslmode"); return { ...bare(), PGHOST: u.searchParams.get("host") ?? decodeURIComponent(u.hostname), PGPORT: u.port || "5432", PGUSER: decodeURIComponent(u.username), PGPASSWORD: decodeURIComponent(u.password), PGDATABASE: decodeURIComponent(u.pathname.slice(1)), ...(ssl && { PGSSLMODE: ssl }) }; };
+function tool(cmd: string, args: string[], env: NodeJS.ProcessEnv = bare()) {
   const p = spawn(cmd, args, { env, stdio: ["pipe", "pipe", "pipe"] }); let err = "";
   p.stderr.on("data", (d) => { err = (err + d).slice(-3000); });
   p.stdin.on("error", () => {}); // its exit says why
-  const end = new Promise<void>((ok, no) => { p.once("error", (e: any) => no(new Error(e.code === "ENOENT" ? `${cmd} is not installed.` : e.message))); p.once("close", (code) => (code === 0 ? ok() : no(new Error(`${cmd} failed: ${err.trim() || "code " + code}`)))); });
+  const end = new Promise<void>((ok, no) => { p.once("error", (e: any) => no(new Error(e.code === "ENOENT" ? `${cmd} is not installed.` : e.message))); p.once("close", (code) => (code === 0 ? ok() : no(Object.assign(new Error(`${cmd} failed: ${err.trim() || "code " + code}`), { quit: !p.killed })))); });
   end.catch(() => {});
   return { p, end };
+}
+
+/** A copy made by newer tools may not go back into an older server, which would be found out only on the day it is needed. */
+async function sameVersion(cmd: string, c: Client) {
+  const t = tool(cmd, ["--version"]); let said = ""; t.p.stdout.on("data", (d) => { said += d; }); await t.end;
+  const mine = Number(/\(PostgreSQL\) (\d+)/.exec(said)?.[1]), server = Math.floor(Number((await c.query("show server_version_num")).rows[0].server_version_num) / 10_000);
+  if (mine !== server) throw new Error(`${cmd} is version ${mine || "unknown"}, but the database server is version ${server}. Install the PostgreSQL ${server} client tools.`);
 }
 
 /** Copies the database into one file that only the holder of the private key can open. The server never has that key. */
 export async function backup(url: string, publicKey: string, dir: string, keepDays: number, now = new Date()) {
   if (!/^age1[a-z0-9]{50,}$/.test(publicKey)) throw new Error("BACKUP_PUBLIC_KEY must be an age public key, which starts with age1.");
+  const c = new Client({ connectionString: url }); await c.connect(); try { await sameVersion("pg_dump", c); } finally { await c.end(); }
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const name = `auxzon-${now.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}.dump.age`, part = join(dir, name + ".part");
   try {
@@ -47,6 +55,7 @@ export async function backup(url: string, publicKey: string, dir: string, keepDa
 export async function restore(file: string, identity: string, url: string, appUrl: string, authUrl: string) {
   const c = new Client({ connectionString: url }); await c.connect();
   try {
+    await sameVersion("pg_restore", c);
     if ((await c.query("select 1 from pg_class where relnamespace = 'public'::regnamespace limit 1")).rowCount) throw new Error("This database is not empty. Restore into a new one.");
     await roles(c, appUrl, authUrl);
   } finally { await c.end(); }
@@ -54,7 +63,9 @@ export async function restore(file: string, identity: string, url: string, appUr
   // pg_restore is told that the file has ended only once all of it could be opened. Otherwise it is stopped, and the database undoes its work.
   const opened = unlock.end.then(() => { load.p.stdin.end(); }, (e) => { load.p.kill(); throw e; });
   const all = await Promise.allSettled([pipeline(createReadStream(file), unlock.p.stdin), opened, pipeline(unlock.p.stdout, load.p.stdin, { end: false }), load.end]);
-  for (const i of [1, 3, 0, 2]) { const r = all[i]!; if (r.status === "rejected") throw r.reason; }
+  // If pg_restore gave up by itself, age only complains that nobody is listening. The first cause is the one to show.
+  const own = all[3]!.status === "rejected" && all[3]!.reason.quit;
+  for (const i of own ? [3] : [1, 3, 0, 2]) { const r = all[i]!; if (r.status === "rejected") throw r.reason; }
 }
 
 /** Opens everything the way the app would: each file, each key, and each firm's activity log. */

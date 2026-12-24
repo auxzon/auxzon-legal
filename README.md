@@ -165,7 +165,7 @@ Keep the old key, away from the servers, for as long as you keep backups made wi
 
 ## Backups
 
-You need `age`, and PostgreSQL client tools at least as new as the server. Create a key pair once, on a computer that is not the server:
+You need `age`, and PostgreSQL client tools of the same main version as the server. With another version, backup and restore stop and say so. Create a key pair once, on a computer that is not the server:
 
 ```bash
 age-keygen -o backup.key
