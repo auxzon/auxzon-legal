@@ -23,6 +23,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
 | Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
 | Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
+| Client updates | A message to the client after a hearing, in English or Malayalam, drafted by AI or by hand, and sent by email only after a partner or senior approves it |
 | Tasks | Work given to someone on a case, handed in, then approved or returned with comments |
 | Activity log | Who did what, with a check that detects altered entries |
 | Data | Download of a whole case or firm, deletion after a waiting time that a partner can stop, a list of closed cases past the firm's own period |
@@ -70,7 +71,7 @@ docker compose exec postgres createdb -U auxzon_owner auxzon_test
 TEST_DATABASE_URL=postgres://auxzon_owner:dev-owner@localhost:5432/auxzon_test npm test
 ```
 
-To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders and draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
+To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client and draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
 
 ```bash
 npm run eval
@@ -103,6 +104,7 @@ apps/api          NestJS API
   src/clients.ts  Clients, parties and the conflict check
   src/hearings.ts Hearings, the calendar and email reminders
   src/orders.ts   Next dates and directions read from orders
+  src/updates.ts  Messages to clients, approval and sending
   src/tasks.ts    Tasks, handing in and review
   src/keep.ts     Retention and deletion of cases and firms
   src/export.ts   Download of a whole case or firm
@@ -232,6 +234,18 @@ The check opens every file and key and verifies every activity log. After a rest
 - Nothing is on the calendar until someone on the case confirms it. They can change every field first. A result that someone already entered is never written over.
 - A period such as "within two weeks" is shown in the court's words. The app does not work out a last date from it.
 - This has only been tested with a stand-in AI. Run `npm run eval`, and try it on real orders with client details removed, before relying on it.
+
+## Client updates
+
+- A partner, senior or junior starts an update on a case's Updates page, or with **Tell the client** beside a hearing. AI can write it, or a person can.
+- AI is given what was entered for that hearing, the dates ahead, the case's title, number, court and side, and the advocate's note. It is given no papers, and not the client's name or contact details from the client's record. Names that people typed into the case are part of what it is given.
+- A partner or senior approves exactly the text and the address they see. If either has changed since, nothing is sent. The database enforces this.
+- A date in the text that nobody entered for the case is pointed out, and so is a next date that is left out.
+- The email shows the firm's name, and an answer goes to the person who approved it. It is sent from the address in `MAIL_FROM`. The text is in the email itself, so do not put anything in it that others who use that mailbox should not see.
+- If the mail server fails, the update can be sent again. If sending stops half way, the app says that it may have gone out. It is never sent again by itself.
+- Once sent, it cannot be changed, and it goes only with the case. A firm can send 200 of these emails in a day.
+- "Told another way" keeps the text as a record without sending anything.
+- The app cannot tell whether an email arrived. It has only been tested with a stand-in AI and a stand-in mail server.
 
 ## Tasks
 

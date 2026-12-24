@@ -45,11 +45,11 @@ export class Exporter {
     }
     if (hearings.length) yield { name: "Hearings.csv", data: Buffer.from("\ufeff" + [["Date", "Time", "Purpose", "Court hall", "Result"], ...hearings.map((h) => [h.date, h.time, h.purpose, h.place, h.result])].map((r) => r.map(cell).join(",")).join("\r\n")) };
     const kept = items.filter((i) => i.state === "accepted"); if (kept.length) yield { name: "Case note, accepted entries.docx", data: Buffer.from(word(c, kept, true)) };
-    const { questions, drafts, tasks } = await this.db.as(me, (q) => this.written(q, me, m));
+    const { questions, drafts, tasks, updates } = await this.db.as(me, (q) => this.written(q, me, m));
     if (questions.length) yield { name: "Questions and answers.txt", data: Buffer.from("\ufeff" + questions.map((x) => `Q: ${x.question}\r\n(${x.by}, ${x.at.toISOString().slice(0, 10)})\r\n\r\n${x.answer?.map((l: any) => `- ${l.text}${l.sources.map((s: any) => ` [${s.title}, page ${s.page}]`).join("")}`).join("\r\n") ?? "No answer."}`).join("\r\n\r\n\r\n")) };
     for (const [i, d] of drafts.entries()) for (const v of d.versions) yield { name: `Drafts/${no(i, drafts.length)} ${d.kind}/Version ${v.n}${v.approvedBy ? ", approved" : ", not approved"}.docx`, data: Buffer.from(court(v.lines, v.approvedBy ? `Version ${v.n}, approved by ${v.approvedBy}` : "", false, d.look)) };
     // The same again in a form that another program can read, with what has no place in the files above.
-    yield { name: "Case data.json", data: json({ case: c, people, parties, hearings, orders, tasks, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
+    yield { name: "Case data.json", data: json({ case: c, people, parties, hearings, orders, tasks, updates, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
   }
   private async written(q: Q, me: Session, m: string) {
     const k = await this.findings.key(q, me, m), rows = await q("select x.id, x.body, x.answer, x.created_at, u.name from questions x join users u on u.id = x.asked_by where x.matter_id = $1 order by x.created_at, x.id", [m]);
@@ -66,7 +66,9 @@ export class Exporter {
     const tasks = [];
     for (const { id: t, body, ...x } of await q("select t.id, t.title, t.body, t.due::text as due, t.status, t.created_at, a.name as assignee, g.name as given_by from tasks t join users a on a.id = t.assignee join users g on g.id = t.given_by where t.matter_id = $1 order by t.created_at, t.id", [m]))
       tasks.push({ ...x, text: k.openText(`t/${t}`, body), history: (await q("select n.id, n.kind, n.body, n.created_at as at, u.name as by, d.title as document from task_notes n join users u on u.id = n.made_by left join documents d on d.id = n.document_id where n.task_id = $1 order by n.created_at, n.id", [t])).map(({ id: n, body: b, ...y }) => ({ ...y, text: b ? k.openText(`tn/${n}`, b) : "" })) });
-    return { questions, drafts, tasks };
+    const updates = (await q("select x.id, x.lang, x.origin, x.status, x.how, x.note, x.body, x.sent_to, x.created_at, x.approved_at, x.sent_at, c.name as client, b.name as made_by, a.name as approved_by from client_updates x join users b on b.id = x.made_by left join users a on a.id = x.approved_by left join clients c on c.id = x.client_id where x.matter_id = $1 order by x.created_at, x.id", [m]))
+      .map(({ id: u, note, body, sent_to, ...x }) => ({ ...x, note: k.openText(`un/${u}`, note), sentTo: sent_to ? JSON.parse(k.openText(`us/${u}`, sent_to)) : null, ...(body && JSON.parse(k.openText(`u/${u}`, body))) }));
+    return { questions, drafts, tasks, updates };
   }
 
   /** The whole firm, as far as this partner may see it. */
