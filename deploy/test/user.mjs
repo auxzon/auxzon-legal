@@ -22,6 +22,7 @@ const paper = (name, text) => { const f = new FormData(); f.set("file", new File
 
 if (what === "first") {
   const email = `partner-${Date.now()}@example.test`;
+  const site = await fetch(U + "/"), words = await site.text(); assert.ok(site.ok && words.includes("From the case bundle") && words.includes("Early version") && words.includes("noindex"), "the website is at the front door and still says that it is early");
   const plain = await fetch("http://localhost/login", { redirect: "manual" }); assert.ok(plain.status >= 300 && plain.headers.get("location").startsWith("https://"), "http goes to https");
   await ok("POST", "/auth/signup", { email }); const token = /#(\S+)/.exec(await mail(email))[1];
   await ok("POST", "/auth/signup/complete", { token, firm: "Test Chambers", name: "Test Partner", password: PASSWORD });

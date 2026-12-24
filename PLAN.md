@@ -175,7 +175,9 @@ No real client paper goes in before this is complete.
 - [ ] Rest of the admin panel: health, plans
 - [x] Sample case that a new firm can add in one click
 - [x] English help inside the app
-- [ ] Product website, Malayalam help, support desk
+- [x] Product website, in English. Prices come after the pilot
+- [ ] Terms and privacy notice on the website, once the lawyer has written them
+- [ ] Malayalam help, support desk
 - [ ] Malayalam interface
 
 **Done when:** a new advocate can sign up, pay and finish a first chronology without our help.
