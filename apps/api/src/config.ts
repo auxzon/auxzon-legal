@@ -34,6 +34,8 @@ const schema = z.object({
   if (c.AI_PROVIDER === "claude") need(c.ANTHROPIC_API_KEY && c.AI_MODEL, "ANTHROPIC_API_KEY and AI_MODEL are needed when AI_PROVIDER=claude");
   if (c.AI_PROVIDER === "claude") need(c.AI_PRICE_IN && c.AI_PRICE_OUT, "AI_PRICE_IN and AI_PRICE_OUT are needed when AI_PROVIDER=claude, so that each firm's allowance works");
   if (c.NODE_ENV === "production") {
+    const safe = (url: string) => /[?&]sslmode=verify-full\b/.test(url) || /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url);
+    need(safe(c.DATABASE_APP_URL) && safe(c.DATABASE_AUTH_URL), "DATABASE_APP_URL and DATABASE_AUTH_URL need sslmode=verify-full in production, so that the connection is encrypted and goes to the right server");
     need(c.WEB_ORIGIN.startsWith("https://"), "WEB_ORIGIN must be https in production");
     need(c.STORAGE === "s3", "STORAGE must be s3 in production");
     need(c.CLAMAV_HOST, "CLAMAV_HOST is needed in production, so that uploads are scanned for malware");

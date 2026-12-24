@@ -7,7 +7,7 @@ export class Mail {
   /** Kept only when no mail server is set, for local development and tests. */
   readonly outbox: { to: string; subject: string; text: string; name?: string; replyTo?: string }[] = [];
   private smtp?: Transporter;
-  constructor(@Inject(CONFIG) private c: Config) { if (c.SMTP_URL) this.smtp = createTransport(c.SMTP_URL); }
+  constructor(@Inject(CONFIG) private c: Config) { if (c.SMTP_URL) this.smtp = createTransport({ url: c.SMTP_URL, requireTLS: c.NODE_ENV === "production" }); } // never in the clear
 
   /** `as`: sent for a firm, so its name is shown and answers go to a person there. The address stays ours, or the email would be taken for a forgery. */
   async send(to: string, subject: string, text: string, as?: { name: string; replyTo: string }) {
