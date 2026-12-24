@@ -31,6 +31,16 @@ const schema = z.object({
   AI_MODEL: z.preprocess(blank, z.string().optional()),
   AI_PRICE_IN: z.preprocess(blank, z.coerce.number().positive().max(1000).optional()),
   AI_PRICE_OUT: z.preprocess(blank, z.coerce.number().positive().max(1000).optional()),
+  // Other models that may answer when a safety filter stops the first one: model=in/out, model=in/out.
+  AI_PRICES_OTHER: z.preprocess(blank, z.string().optional()).transform((s, ctx) => {
+    const m: Record<string, { in: number; out: number }> = {};
+    for (const part of (s ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
+      const x = /^([\w.:-]+)\s*=\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/.exec(part), i = Number(x?.[2]), o = Number(x?.[3]);
+      if (!x || !(i > 0 && i <= 1000 && o > 0 && o <= 1000)) { ctx.addIssue({ code: "custom", message: "write it as model=in/out, with a comma between models, for example some-model=4/20, other-model=5/25" }); return z.NEVER; }
+      m[x[1]!] = { in: i, out: o };
+    }
+    return m;
+  }),
   // "test" is a stand-in: nobody pays, and buttons play the part of the payment company.
   PAYMENTS: z.enum(["none", "test"]).default("none"),
   // Rupees a month, before GST.

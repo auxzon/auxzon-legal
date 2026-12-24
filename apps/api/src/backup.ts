@@ -41,7 +41,7 @@ export async function backup(url: string, publicKey: string, dir: string, keepDa
   const name = `auxzon-${now.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}.dump.age`, part = join(dir, name + ".part");
   try {
     // Old sessions, known browsers and email links must not come back to life with a restore, so their rows are left out.
-    const dump = tool("pg_dump", ["--format=custom", "--exclude-table-data=sessions", "--exclude-table-data=email_tokens", "--exclude-table-data=known_devices"], pg(url)), lock = tool("age", ["--encrypt", "--recipient", publicKey]);
+    const dump = tool("pg_dump", ["--format=custom", "--exclude-table-data=sessions", "--exclude-table-data=email_tokens", "--exclude-table-data=known_devices", "--exclude-table-data=request_counts"], pg(url)), lock = tool("age", ["--encrypt", "--recipient", publicKey]);
     const flow = Promise.allSettled([pipeline(dump.p.stdout, lock.p.stdin), pipeline(lock.p.stdout, createWriteStream(part, { mode: 0o600, flags: "wx" })), dump.end, lock.end]);
     dump.end.catch(() => lock.p.kill()); lock.end.catch(() => dump.p.kill());
     const [a, b, c, d] = await flow; for (const r of [c, d, a, b]) if (r!.status === "rejected") throw r!.reason;

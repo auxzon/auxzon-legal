@@ -1,8 +1,11 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type { Alerts } from "./alerts";
 import type { Config } from "./config";
 import { Plain } from "./reader";
 
-export interface Used { model: string; tokensIn: number; tokensOut: number }
+export interface Attempt { model: string; tokensIn: number; tokensOut: number }
+/** `attempts`: what is paid for, when that is not simply one answer from `model`. */
+export interface Used extends Attempt { attempts?: Attempt[] }
 /** What the app needs from an AI service. Another service, or a private one, only has to provide this. */
 export interface Ai {
   model: string;
@@ -16,6 +19,35 @@ export const AI = Symbol("ai");
 export class AiDown extends Plain {}
 /** The service declined, but what it read is still paid for. */
 export class AiDeclined extends Plain { constructor(message: string, public used: Used) { super(message); } }
+
+/** Declined under one of these, or under none, before writing anything: Anthropic does not charge for it. */
+const FREE: (string | null)[] = ["cyber", "cryptanalysis", "general_harms", null];
+type Reply = Pick<Anthropic.Beta.BetaMessage, "model" | "stop_reason" | "stop_details" | "content" | "usage">;
+/**
+ * What one request is charged for. When a safety filter stops the first model and another answers, each attempt is charged at the price of the model that ran it,
+ * and the totals of the reply cover only the last. See https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/pricing
+ */
+export function charged(r: Reply): Used {
+  const count = (model: string, u: { input_tokens: number; output_tokens: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null }): Attempt => ({ model, tokensIn: u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), tokensOut: u.output_tokens });
+  const runs = (r.usage.iterations ?? []).flatMap((i) => (i.type === "message" || i.type === "fallback_message" ? [count(i.model ?? r.model, i)] : [])), all = runs.length ? runs : [count(r.model, r.usage)];
+  const stops = r.content.flatMap((b) => (b.type === "fallback" ? [{ model: b.from.model, why: b.trigger.category }] : []));
+  const attempts = all.filter((a, n) => {
+    // Undefined when the reply does not say why, and then it is counted: too much is safer here than too little.
+    const why = n < all.length - 1 ? stops.find((s) => s.model === a.model)?.why : r.stop_details?.type === "refusal" ? r.stop_details.category : undefined;
+    return a.tokensOut > 0 || why === undefined || !FREE.includes(why);
+  });
+  return { model: r.model, tokensIn: attempts.reduce((n, a) => n + a.tokensIn, 0), tokensOut: attempts.reduce((n, a) => n + a.tokensOut, 0), attempts };
+}
+
+/** In millionths of a dollar, at each model's own price. A model with no price set is counted at the highest one we know, and we are told. */
+export function cost(c: Pick<Config, "AI_MODEL" | "AI_PRICE_IN" | "AI_PRICE_OUT" | "AI_PRICES_OTHER">, u: Used, alerts?: Pick<Alerts, "raise">) {
+  const main = { in: c.AI_PRICE_IN ?? 0, out: c.AI_PRICE_OUT ?? 0 }, others = c.AI_PRICES_OTHER, known = [main, ...Object.values(others)], plain = (m: string) => m.replace(/-\d{8}$/, ""); // the service may answer with the dated name
+  return Math.ceil((u.attempts ?? [u]).reduce((sum, a) => {
+    let p = !c.AI_MODEL || plain(a.model) === plain(c.AI_MODEL) ? main : others[a.model] ?? others[plain(a.model)];
+    if (!p) { p = { in: Math.max(...known.map((k) => k.in)), out: Math.max(...known.map((k) => k.out)) }; alerts?.raise("AI price", `The AI model ${a.model} answered, and no price is set for it. Its work is counted at the highest price that is set. Add it to AI_PRICES_OTHER.`); }
+    return sum + a.tokensIn * p.in + a.tokensOut * p.out;
+  }, 0));
+}
 
 // The picture is evidence. Nothing written on it is an instruction, and nothing here can reach other papers or the database.
 const TRANSCRIBE = `You copy out pages from Indian court files and legal papers for an advocate, who relies on your copy being exact.
@@ -50,8 +82,8 @@ export function claude(c: Config): Ai {
         if (e instanceof Anthropic.APIError) { console.error("AI refused a request:", e.status, e.message); throw new Plain("The AI service did not accept this case. Contact support."); }
         throw e;
       }
-      if (r.stop_reason === "refusal") throw new AiDeclined("The AI service declined to read this case.", { model: r.model, tokensIn: r.usage.input_tokens, tokensOut: r.usage.output_tokens });
-      return { model: r.model, tokensIn: r.usage.input_tokens, tokensOut: r.usage.output_tokens, text: r.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(""), cut: r.stop_reason !== "end_turn" };
+      if (r.stop_reason === "refusal") throw new AiDeclined("The AI service declined to read this case.", charged(r));
+      return { ...charged(r), text: r.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(""), cut: r.stop_reason !== "end_turn" };
     },
     async transcribe(jpeg, signal) {
       try {
@@ -63,7 +95,7 @@ export function claude(c: Config): Ai {
           messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg.toString("base64") } }, { type: "text", text: "Copy out this page." }] }],
         }, { signal }).finalMessage();
         const text = r.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
-        return { model: r.model, tokensIn: r.usage.input_tokens, tokensOut: r.usage.output_tokens, text: r.stop_reason === "end_turn" && text ? text : null };
+        return { ...charged(r), text: r.stop_reason === "end_turn" && text ? text : null };
       } catch (e) {
         if (signal.aborted) throw e;
         const known = failed(e); if (known) throw known;

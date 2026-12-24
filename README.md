@@ -184,7 +184,7 @@ In production the API requires an https `WEB_ORIGIN`, `STORAGE=s3`, `SMTP_URL`, 
 - Set `TRUST_PROXY` to the number of proxies in front of the API, or the activity log records the wrong address.
 - Put a load balancer that adds the visitor's address to `X-Forwarded-For` in front of the web app. **Without one, a visitor can forge their address**, which defeats the per-address limits and the addresses in the activity log.
 - In production the two database addresses need `sslmode=verify-full`, and the mail server must offer TLS.
-- Rate limits are counted in memory, per API process. Use a shared store before running more than one.
+- Limits on sign-in, codes, uploads, AI work and other routes with a limit of their own are counted in the database, so they survive a restart and are shared by several API processes. The usual limit of 300 requests a minute for each route is counted by each process alone.
 
 ## Wrong passwords
 
@@ -324,7 +324,8 @@ A real payment company goes in as one class with three methods, `Pay` in `src/bi
 - The database refuses AI work past the allowance. A long job checks again before each request. Requests already under way are finished, so a firm can go a little over.
 - Partners see counts and a percentage, not amounts of money. The support team sees amounts, and no case, paper or person.
 - Usage is kept when a case is deleted, without saying which case it was. It goes when the firm is deleted.
-- **The cost is an estimate** from the two prices in `.env`. Change them when you change the model or its price. If Anthropic answers with another of its models after a safety filter, that is counted at the same prices. A declined request is counted. One that breaks off is not, though Anthropic may charge for it. Check against Anthropic's own bill each month, and set a spending limit there too.
+- **The cost is worked out from the prices in `.env`**, so change them when you change the model or its price. If Anthropic answers with another of its models after a safety filter, each attempt is counted at its own model's price: put those in `AI_PRICES_OTHER`. A model with no price is counted at the highest one set, and an alert goes out.
+- A declined request is counted when Anthropic charges for it. A request that breaks off is not counted, though Anthropic may charge for it. Check against Anthropic's own bill each month, and set a spending limit there too.
 
 ## Sample case
 
