@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer, Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -11,12 +13,15 @@ import { strToU8, unzipSync, zipSync } from "fflate";
 import { draftFaults, faults, QUESTIONS, sampleFacts } from "../eval/questions";
 import { Ai, AiDown } from "../src/ai";
 import { createApp } from "../src/app";
+import { backup, check, restore } from "../src/backup";
 import { loadConfig } from "../src/config";
-import { currentStep, totp } from "../src/crypto";
+import { currentStep, MasterKey, totp } from "../src/crypto";
 import { askPrompt, draftPrompt, Fact, parseAnswer, parseDraft, parts, parse, pick } from "../src/analysis";
 import { Mail } from "../src/mail";
 import { migrate } from "../src/migrate";
 import { dateOn, find } from "../src/quotes";
+import { rotate } from "../src/rotate";
+import { Storage } from "../src/storage";
 import { rank, search } from "../src/search";
 import { court } from "../src/word";
 
@@ -66,6 +71,11 @@ async function raw(who: { id: string } | null, firmId: string | null, sql: strin
   finally { await c.end(); }
 }
 
+/** Stands in for ClamAV and speaks its protocol. `scan` decides the answer. */
+const scanned: Buffer[] = []; let scan: (b: Buffer) => string | null = (b) => (b.includes("TEST-MALWARE") ? "stream: Test.Malware-1 FOUND" : "stream: OK"), clam: Server;
+const clamd = () => new Promise<number>((ok) => { clam = createServer((c) => { let b = Buffer.alloc(0); c.on("error", () => {}); c.on("data", (d) => { b = Buffer.concat([b, d as Buffer]); if (b.length < 14) return; const n = b.readUInt32BE(10); if (b.subarray(0, 10).toString() !== "zINSTREAM\0" || b.length < 18 + n) return; const f = b.subarray(14, 14 + n); scanned.push(Buffer.from(f)); const say = scan(f); if (say === null) c.destroy(); else c.end(say + "\0"); }); }).listen(0, "127.0.0.1", () => ok((clam.address() as any).port)); });
+const MASTER = randomBytes(32).toString("base64"); let settings: Record<string, string>;
+
 /** Stands in for the AI service. `says` decides the answer for each picture it is sent. */
 const sent: Buffer[] = []; let says: (nth: number, signal: AbortSignal) => Promise<string | null> | string | null = () => "വായിച്ചു";
 const asked: string[] = []; let answers: (text: string, signal: AbortSignal) => Promise<string> | string = () => "";
@@ -97,7 +107,8 @@ before(async () => {
   owner = new Client({ connectionString: ownerUrl }); await owner.connect();
   await owner.query("drop schema public cascade; create schema public");
   await migrate(ownerUrl, as("auxzon_app"), as("auxzon_auth"));
-  app = await createApp(loadConfig({ NODE_ENV: "test", DATABASE_APP_URL: as("auxzon_app"), DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: randomBytes(32).toString("base64"), WEB_ORIGIN: ORIGIN, LOCAL_STORAGE_DIR: files, TRUST_PROXY: "1" }), fakeAi);
+  settings = { NODE_ENV: "test", DATABASE_APP_URL: as("auxzon_app"), DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: MASTER, WEB_ORIGIN: ORIGIN, LOCAL_STORAGE_DIR: files, TRUST_PROXY: "1", CLAMAV_HOST: "127.0.0.1", CLAMAV_PORT: String(await clamd()) };
+  app = await createApp(loadConfig(settings), fakeAi);
   // The per-minute limits would stop the tests themselves. They have their own test below.
   const { ThrottlerStorage } = await import("@nestjs/throttler"); const st: any = app.get(ThrottlerStorage), inc = st.increment.bind(st);
   let limited = false; (globalThis as any).limit = (v: boolean) => (limited = v);
@@ -109,7 +120,7 @@ before(async () => {
   caseA = (await senior.call("POST", "/matters", { title: "Secret case A" })).json.id;
   docA = (await upload(senior, caseA, "രസീത്.txt", "രസീത് secret words")).json.id;
 });
-after(async () => { await app?.close(); await owner?.end(); });
+after(async () => { await app?.close(); await owner?.end(); clam?.close(); setTimeout(() => process.exit(), 2000).unref(); });
 
 test("another firm cannot see, change or guess at a case", async () => {
   assert.deepEqual((await B.call("GET", "/matters")).json, []);
@@ -627,4 +638,50 @@ test("a source added by hand must be on its page, and never from a do-not-quote 
   const s = (await put(jr, own.d, "Rs. 47,00,000 was never tendered")).json; assert.deepEqual([s.title, s.page, s.check], ["kept", 1, "found"]);
   const x = (await jr.call("GET", at)).json, rows = x.lines.map((l: any, i: number) => ({ id: l.id, k: l.k, text: l.text, src: [...l.sources.map((y: any) => y.id), ...(i === 2 ? [s.id] : [])] })); assert.equal((await jr.call("POST", at + "/versions", { base: 1, lines: rows })).status, 201);
   assert.deepEqual((await jr.call("GET", at)).json.lines[2].sources.map((y: any) => y.title), ["plaint", "kept"]);
+});
+
+test("every upload is scanned, and nothing is added while the scanner cannot answer", async () => {
+  const count = () => readdirSync(files, { recursive: true }).length, before = count(), bad = "hello TEST-MALWARE";
+  let r = await upload(senior, caseA, "invoice.txt", bad); assert.equal(r.status, 400); assert.match(r.json.message, /malware/); assert.equal(count(), before); assert.equal(scanned.at(-1)!.toString(), bad, "the whole file was sent");
+  const log = (await A.call("GET", "/activity")).json.find((x: any) => x.action === "file.refused"); assert.deepEqual([log.detail.filename, log.detail.found], ["invoice.txt", "Test.Malware-1"]);
+  r = await addFormat(senior, "Bad", "written_statement", wordFile(["TEST-MALWARE " + "x".repeat(60)])); assert.equal(r.status, 201, "compressed: finding it is the real scanner's work"); const old = scan;
+  for (const say of [null, "", "INSTREAM size limit exceeded. ERROR", "stream: OK and more", "stream: x ERROR"]) { scan = () => say; for (const x of [await upload(senior, caseA, "a.txt", "fine"), await addFormat(senior, "Fine")]) { assert.equal(x.status, 503, String(say)); assert.match(x.json.message, /cannot be checked/); } }
+  scan = () => "stream: Bad.Word FOUND"; assert.equal((await addFormat(senior, "Fine")).status, 400); scan = old; assert.equal(count(), before);
+  const n = scanned.length; for (const p of [B, other]) assert.equal((await upload(p, caseA, "a.txt", "x")).status, 404); assert.equal(scanned.length, n);
+  const live = { ...settings, NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x" }; loadConfig(live); assert.throws(() => loadConfig({ ...live, CLAMAV_HOST: "" }), /CLAMAV_HOST is needed/);
+});
+
+let caseR: string, docK: string, docL: string;
+test("the master key can be changed while the app is in use, and the old one then opens nothing", async () => {
+  const next = randomBytes(32).toString("base64"), get = async (c: Record<string, string>) => { const a = await createApp(loadConfig({ ...settings, ...c }), fakeAi); await a.listen(0, "127.0.0.1"); return { a, at: (await a.getUrl()) + "/api" }; };
+  const code = () => { const s = senior.step + 1; senior.step = s; return totp(senior.secret, Math.max(s, currentStep())); }, home = base;
+  caseR = (await senior.call("POST", "/matters", { title: "Kept safe" })).json.id; docK = (await add(senior, caseR, "k.txt", "secret words")).d; docL = (await add(senior, caseR, "l.txt", "other words")).d;
+  const both = await get({ MASTER_KEY: next, MASTER_KEY_PREVIOUS: MASTER }); base = both.at; assert.match((await senior.call("GET", `/matters/${caseR}/documents/${docK}/file`)).buf.toString(), /secret words/);
+  const fresh = (await upload(senior, caseR, "new.txt", "written with the new key")).json.id, keys = new MasterKey(next, MASTER);
+  await owner.query("begin"); await owner.query("update users set totp_secret = 'AAAA' || totp_secret where id = $1", [junior.id]); const spoiled = await rotate(owner, keys); assert.deepEqual(spoiled.failed, [`users.totp_secret ${junior.id}`]); await owner.query("rollback");
+  const one = await rotate(owner, keys); assert.equal(one.failed.length, 0); assert.ok(one.changed > 10 && one.already >= 1); const two = await rotate(owner, keys); assert.deepEqual([two.changed, two.already], [0, one.changed + one.already]); await both.a.close();
+  assert.ok((await check(ownerUrl, new Storage(loadConfig(settings)), new MasterKey(MASTER))).wrong.length >= one.changed, "the old key opens nothing");
+  const only = await get({ MASTER_KEY: next }); base = only.at; for (const [d, w] of [[docK, /secret words/], [fresh, /new key/]] as const) assert.match((await senior.call("GET", `/matters/${caseR}/documents/${d}/file`)).buf.toString(), w);
+  const kept = (await senior.call("GET", "/formats")).json.formats; assert.ok(kept.every((f: any) => f.text.length > 10)); assert.ok((await senior.call("GET", `/formats/${kept.find((f: any) => f.own).id}/look`)).json.look); assert.equal((await senior.call("GET", `/matters/${caseD}/drafts/${draftD}`)).json.lines.length > 5, true);
+  const p = new Person(senior.email); assert.equal((await p.call("POST", "/auth/login", { email: p.email, password: PW })).status, 200); assert.equal((await p.call("POST", "/auth/two-step", { code: code() })).status, 200, "two-step codes still work"); await only.a.close();
+  assert.equal((await rotate(owner, new MasterKey(MASTER, next))).failed.length, 0); base = home; // back, for the tests that follow
+});
+
+test("a backup opens only with the private key, and a restored copy is whole", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "auxzon-backup-")), key = (f: string) => { const r = spawnSync("age-keygen", ["-o", join(dir, f)]); assert.equal(r.status, 0, "install age"); return /public key: (\S+)/.exec(readFileSync(join(dir, f), "utf8"))![1]!; };
+  const pub = key("right.key"); key("wrong.key"); const out = join(dir, "copies"), old = new Date(Date.now() - 40 * 86_400_000);
+  const first = await backup(ownerUrl, pub, out, 30, old); writeFileSync(join(out, "notes.txt"), "not a backup"); const b = await backup(ownerUrl, pub, out, 30);
+  assert.deepEqual(b.gone, [first.file.split("/").at(-1)]); assert.deepEqual(readdirSync(out).sort(), [b.file.split("/").at(-1), "notes.txt"].sort()); assert.equal(statSync(b.file).mode & 0o77, 0); const raw_ = readFileSync(b.file); assert.ok(raw_.subarray(0, 21).toString() === "age-encryption.org/v1" && !raw_.includes("Kept safe"));
+  await assert.rejects(backup(ownerUrl.replace(/\/[^/]*$/, "/no_such_test"), pub, out, 30), /pg_dump failed/); await assert.rejects(backup(ownerUrl, "AGE-SECRET-KEY-1", out, 30), /public key/); assert.equal(readdirSync(out).length, 2, "nothing half-written is left");
+  const name = new URL(ownerUrl).pathname.slice(1) + "_copy", copyUrl = ownerUrl.replace(/\/[^/]*$/, "/" + name), fresh = async () => { await owner.query(`drop database if exists ${name}`); await owner.query(`create database ${name}`); }, to = (file: string, k: string) => restore(file, join(dir, k), copyUrl, as("auxzon_app"), as("auxzon_auth"));
+  await fresh(); const c = async (sql: string) => { const x = new Client({ connectionString: copyUrl }); await x.connect(); try { return (await x.query(sql)).rows; } finally { await x.end(); } }, tables = "select relname from pg_class where relnamespace = 'public'::regnamespace";
+  await assert.rejects(to(b.file, "wrong.key"), /age failed/); const cut = join(dir, "cut.age"); writeFileSync(cut, raw_.subarray(0, raw_.length - 50)); await assert.rejects(to(cut, "right.key"), /age failed/); const flip = Buffer.from(raw_); flip[flip.length >> 1]! ^= 1; writeFileSync(cut, flip); await assert.rejects(to(cut, "right.key"), /age failed/); assert.equal((await c(tables)).length, 0, "a bad backup leaves nothing behind");
+  await to(b.file, "right.key"); await assert.rejects(to(b.file, "right.key"), /not empty/);
+  for (const t of ["firms", "users", "matters", "documents", "pages", "findings", "draft_versions", "audit_log"]) assert.deepEqual(await c(`select count(*) from ${t}`), (await owner.query(`select count(*) from ${t}`)).rows, t);
+  for (const t of ["sessions", "email_tokens"]) assert.equal((await c(`select 1 from ${t}`)).length, 0, t); const sec = "select relname, relrowsecurity, (select count(*)::int from pg_policies p where p.tablename = relname) as n, relacl::text from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' order by 1"; assert.deepEqual(await c(sec), (await owner.query(sec)).rows, "the access rules came along");
+  const store = new Storage(loadConfig(settings)), keys = new MasterKey(MASTER), whole = await check(copyUrl, store, keys); assert.deepEqual(whole.wrong, [`activity log of firm ${firmB}: an entry was changed or removed`], "only the one an earlier test tampered with"); assert.ok(whole.files > 5); assert.equal(whole.firms, (await owner.query("select distinct firm_id from audit_log")).rowCount);
+  const live = await createApp(loadConfig({ ...settings, DATABASE_APP_URL: as("auxzon_app").replace(/\/[^/]*$/, "/" + name), DATABASE_AUTH_URL: as("auxzon_auth").replace(/\/[^/]*$/, "/" + name) }), fakeAi), home = base; await live.listen(0, "127.0.0.1"); base = (await live.getUrl()) + "/api";
+  try { assert.equal((await senior.call("GET", "/matters")).status, 401, "old sessions are gone"); const p = new Person(A.email); await p.call("POST", "/auth/login", { email: p.email, password: PW }); assert.equal((await p.call("POST", "/auth/two-step", { code: A.codes[7] })).status, 200); assert.match((await p.call("GET", `/matters/${caseR}/documents/${docK}/file`)).buf.toString(), /secret words/); assert.equal((await p.call("POST", "/matters", { title: "After the restore" })).status, 201); } finally { await live.close(); base = home; }
+  await c(`update audit_log set detail = '{"x":1}' where id = (select min(id) from audit_log where firm_id = '${firmA}')`); await c(`update documents set sha256 = 'x' where id = '${docK}'`); await store.remove(`${firmA}/${caseR}/${docL}`);
+  const hurt = (await check(copyUrl, store, keys)).wrong.join("\n"); assert.match(hurt, new RegExp(`activity log of firm ${firmA}`)); assert.match(hurt, new RegExp(`${docK}: the stored file is damaged`)); assert.match(hurt, new RegExp(`${docL}: the stored file is missing`)); await owner.query(`drop database ${name}`);
 });

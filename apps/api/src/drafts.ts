@@ -15,6 +15,7 @@ import { sniff } from "./matters";
 import { ANSWERS, DraftKind, KINDS, LABEL, OUTLINE } from "./outlines";
 import { pdf } from "./pdf";
 import { Reader } from "./reader";
+import { Scanner } from "./scan";
 import { Vault } from "./vault";
 import { court } from "./word";
 
@@ -23,7 +24,7 @@ const NAME = z.string().trim().min(1, "Give it a name.").max(120), TEXT = z.stri
 /** The firm's own formats. The AI is given one only after a partner has approved exactly that text. */
 @Controller("formats")
 export class FormatsController {
-  constructor(private db: Db, private vault: Vault, private reader: Reader) {}
+  constructor(private db: Db, private vault: Vault, private reader: Reader, private scanner: Scanner) {}
 
   @Get()
   list(@Me() me: Session) {
@@ -40,6 +41,7 @@ export class FormatsController {
     if (!f) throw new BadRequestException("Choose a file.");
     const mime = sniff(f.buffer), word = !!mime?.includes("wordprocessingml"); let look = null;
     if (!mime || (!word && mime !== "text/plain")) throw new BadRequestException("Use a Word file (.docx).");
+    await this.scanner.check(me, f.buffer, name);
     let pages; try { pages = await this.reader.text(mime, f.buffer); if (word) look = await this.reader.look(f.buffer); } catch (e: any) { throw new BadRequestException(e.message); }
     if (pages.some((p) => p.how !== "file")) throw new BadRequestException("This file uses an old font that cannot be read as text. Save it in Unicode first.");
     const text = parse(TEXT, pages.map((p) => p.text).join("\n").replace(/\n{3,}/g, "\n\n")), x = randomUUID();

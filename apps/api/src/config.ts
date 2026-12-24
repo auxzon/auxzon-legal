@@ -6,6 +6,9 @@ const schema = z.object({
   DATABASE_APP_URL: z.string().min(1),
   DATABASE_AUTH_URL: z.string().min(1),
   MASTER_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes in base64"),
+  MASTER_KEY_PREVIOUS: z.preprocess(blank, z.string().refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes in base64").optional()),
+  CLAMAV_HOST: z.preprocess(blank, z.string().optional()),
+  CLAMAV_PORT: z.preprocess(blank, z.coerce.number().int().default(3310)),
   WEB_ORIGIN: z.string().url().transform((u) => new URL(u).origin),
   API_PORT: z.coerce.number().default(4000),
   TRUST_PROXY: z.coerce.number().int().min(0).default(1),
@@ -28,6 +31,7 @@ const schema = z.object({
   if (c.NODE_ENV === "production") {
     need(c.WEB_ORIGIN.startsWith("https://"), "WEB_ORIGIN must be https in production");
     need(c.STORAGE === "s3", "STORAGE must be s3 in production");
+    need(c.CLAMAV_HOST, "CLAMAV_HOST is needed in production, so that uploads are scanned for malware");
     need(c.SMTP_URL, "SMTP_URL is needed in production");
   }
 });

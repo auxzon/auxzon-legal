@@ -56,7 +56,7 @@ AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and `AI_MODEL`
 
 ## Test
 
-The tests wipe the database they are given, and refuse one without `test` in its name. They use a stand-in AI and send nothing outside.
+The tests wipe the database they are given, and refuse one without `test` in its name. They also create and drop a second one, with `_copy` added to the name. They use a stand-in AI and scanner and send nothing outside. The backup test needs [age](https://github.com/FiloSottile/age) and the PostgreSQL 16 client tools.
 
 ```bash
 docker compose exec postgres createdb -U auxzon_owner auxzon_test
@@ -90,6 +90,9 @@ apps/api          NestJS API
   src/search.ts   Word search over pages held in memory
   src/questions.ts  Asking, saved answers, and search
   src/drafts.ts   Formats, drafts, versions and approval
+  src/scan.ts     Malware scan of every upload, through ClamAV
+  src/rotate.ts   Moves everything to a new master key
+  src/backup.ts   Encrypted backup, restore, and a check that everything opens
   src/look.ts     What is taken from a firm's Word file besides its text
   src/pdf.ts      Drafts as PDF
   src/outlines.ts The standard outlines, for firms with no format of their own yet
@@ -116,7 +119,7 @@ prototype         The clickable prototype. Not part of the product build.
 - **The database enforces it, not only the code.** Row-level security in PostgreSQL limits each request to one person's firm and the cases they may see. A forgotten check in the API returns nothing instead of another firm's case.
 - **Three database roles.** The owner runs migrations only. `auxzon_app` serves requests and cannot read password hashes, two-step secrets or sessions. `auxzon_auth` handles sign-in and cannot read cases or documents. The API refuses to start on a role that skips the rules.
 - **A case someone may not see looks the same as one that does not exist.**
-- **Each file has its own key**, encrypted with `MASTER_KEY`. The text read from it uses the same key. Deleting a document deletes its key. Losing `MASTER_KEY` makes every document and two-step secret unreadable.
+- **Each file has its own key**, encrypted with `MASTER_KEY`. The text read from it uses the same key. Deleting a document deletes its key. Losing `MASTER_KEY` makes every document, case note, format and two-step secret unreadable.
 - **AI follows the same rules.** The database refuses an AI reading unless the case allows it, the paper is not kept back, and the person asking may still see the case. This is checked again before every page, and every sending is logged.
 - **A quote is never trusted.** Whether it is on the page is worked out by code each time it is shown, from the page as it is then. The AI has no say in it.
 - **A new run cannot overwrite a person's work.** The database lets a run delete only AI entries nobody has reviewed. Entries use a key for each case, and quotes use the key of the document they come from.
@@ -132,20 +135,73 @@ Rules for changes:
 
 ## Deploying
 
-In production the API requires an https `WEB_ORIGIN`, `STORAGE=s3` and `SMTP_URL`, and stops if one is missing.
+In production the API requires an https `WEB_ORIGIN`, `STORAGE=s3`, `SMTP_URL` and `CLAMAV_HOST`, and stops if one is missing.
 
 - Set `API_URL` when **building** the web app, since the forwarding address is fixed at build time.
 - Keep the API off the public internet, reachable only from the web app.
 - Set `TRUST_PROXY` to the number of proxies in front of the API, or the activity log records the wrong address.
 - Rate limits are counted in memory, per API process. Use a shared store before running more than one.
 
+## Malware scanning
+
+Every upload goes to [ClamAV](https://www.clamav.net) before it is opened or stored. A flagged file is refused and logged. If the scanner does not answer, no file can be added. To try it locally, set `CLAMAV_HOST=localhost` in `.env` and run:
+
+```bash
+docker compose --profile scan up -d
+```
+
+In production, set `StreamMaxLength 30M` and `AlertExceedsMax yes` in `clamd.conf`. Without the second one, ClamAV passes the parts of a file that are too large for it to check. Keep `freshclam` running, since a scanner with old signatures misses new malware. No scanner finds everything, so files are still opened in a separate locked-down process.
+
+## Changing the master key
+
+Do this if the key may have leaked, when someone who knew it leaves, and otherwise about once a year.
+
+1. Make a backup.
+2. Set `MASTER_KEY` to a new key and `MASTER_KEY_PREVIOUS` to the old one, then restart the API. If several API processes run, stop them all first, because one that knows only the old key cannot read what the others write.
+3. Run `npm run rotate-key` until it moves nothing.
+4. Run `npm run check-data`, remove `MASTER_KEY_PREVIOUS`, and restart the API.
+
+Keep the old key, away from the servers, for as long as you keep backups made with it. The files themselves are not encrypted again, only the key each one has. If someone may have copied both the old key and the database, those files must be treated as exposed.
+
+## Backups
+
+You need `age`, and PostgreSQL client tools at least as new as the server. Create a key pair once, on a computer that is not the server:
+
+```bash
+age-keygen -o backup.key
+```
+
+Put only the public key it prints in the server's `BACKUP_PUBLIC_KEY`, and set `BACKUP_DIR`. Keep `backup.key` offline in two places. **Without it no backup can be opened. `MASTER_KEY` is not in the backup either, so keep that safe separately.** Then run this every day, and copy the result to another place:
+
+```bash
+npm run backup
+```
+
+Backups older than `BACKUP_KEEP_DAYS` are removed after a new one is written. To restore, point the three `DATABASE_…_URL` settings at a new, empty database, then run these two:
+
+```bash
+npm run restore -- /full/path/to/backup.dump.age /full/path/to/backup.key
+```
+
+```bash
+npm run check-data
+```
+
+The check opens every file and key and verifies every activity log. After a restore:
+
+- Everyone has to sign in again, and open invitations have to be sent again.
+- Changes made after the backup are lost. **Go through people who left and access that was removed since then, because they are back.**
+- Documents deleted after the backup are listed again. The check reports their files as missing.
+- The backup holds the database only. The uploaded files, already encrypted, are in the bucket and need their own copies.
+
 ## Before real client data
 
 Not done yet:
 
-- [ ] Malware scanning of uploads
-- [ ] `MASTER_KEY` in a managed key service, with rotation
-- [ ] Encrypted backups, with a tested restore
+- [ ] `MASTER_KEY` in a managed key service. It can be changed, but it still sits in the server's settings
+- [ ] Backups running every day on the real servers, kept in another place, with one real restore done there
+- [ ] Copies of the stored files, for example with bucket versioning
+- [ ] An alert when a scan, a backup or a check fails
 - [ ] Data retention, export and deletion of a whole case or firm
 - [ ] Monitoring, alerts and an incident process, including CERT-In reporting
 - [ ] Outside penetration test

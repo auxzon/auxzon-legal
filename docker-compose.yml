@@ -8,5 +8,13 @@ services:
       POSTGRES_DB: auxzon_legal
     ports: ["127.0.0.1:5432:5432"]
     volumes: ["pg:/var/lib/postgresql/data"]
+  # Scans uploads for malware. Start it with: docker compose --profile scan up -d
+  # The first start downloads its signatures and takes a few minutes.
+  clamav:
+    image: clamav/clamav:stable
+    profiles: ["scan"]
+    ports: ["127.0.0.1:3310:3310"]
+    volumes: ["clam:/var/lib/clamav"]
 volumes:
+  clam:
   pg:

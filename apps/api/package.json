@@ -8,6 +8,10 @@
     "dev": "npm run build && node --env-file-if-exists=../../.env dist/src/main.js",
     "start": "node dist/src/main.js",
     "eval": "npm run build && node --env-file-if-exists=../../.env dist/eval/run.js",
+    "rotate-key": "npm run build && node --env-file-if-exists=../../.env dist/src/rotate.js",
+    "backup": "npm run build && node --env-file-if-exists=../../.env dist/src/backup.js make",
+    "restore": "npm run build && node --env-file-if-exists=../../.env dist/src/backup.js restore",
+    "check-data": "npm run build && node --env-file-if-exists=../../.env dist/src/backup.js check",
     "test": "npm run build && node --test --test-concurrency=1 --test-timeout=60000 dist/test/*.test.js"
   },
   "dependencies": {
