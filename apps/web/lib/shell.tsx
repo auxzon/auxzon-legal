@@ -1,5 +1,5 @@
 "use client";
-import { Archive, Briefcase, ChevronDown, CircleUser, FileText, LayoutDashboard, LifeBuoy, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
+import { Archive, Briefcase, CalendarDays, ChevronDown, CircleUser, Contact, FileText, LayoutDashboard, LifeBuoy, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +15,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const tools = useMemo(() => ({ toast, confirm: setAsk }), [toast]);
   if (error) return <main className="page"><Problem>{error}</Problem></main>;
   if (!me?.twoStepDone) return <div className="app"><div className="top" /><div className="side" /><main className="page"><Loading /></main></div>;
-  const groups: [string, [string, string, typeof Users][]][] = [["Work", [["/", "Dashboard", LayoutDashboard], ["/cases", "Cases", Briefcase]]], ["Firm", [["/formats", "Formats", FileText], ["/team", "Team", Users], ...(me.role === "partner" ? [["/activity", "Activity log", ScrollText], ["/data", "Data and retention", Archive]] : []), ...(me.staff ? [["/support", "Support access", LifeBuoy]] : [])] as [string, string, typeof Users][]]];
+  const groups: [string, [string, string, typeof Users][]][] = [["Work", [["/", "Dashboard", LayoutDashboard], ["/calendar", "Calendar", CalendarDays], ["/cases", "Cases", Briefcase], ["/clients", "Clients", Contact]]], ["Firm", [["/formats", "Formats", FileText], ["/team", "Team", Users], ...(me.role === "partner" ? [["/activity", "Activity log", ScrollText], ["/data", "Data and retention", Archive]] : []), ...(me.staff ? [["/support", "Support access", LifeBuoy]] : [])] as [string, string, typeof Users][]]];
   if (me.supportUntil) groups.splice(0, 2, ["Support", [["/cases", "Cases", Briefcase]]]);
   const out = () => api("/auth/logout", "POST", { everywhere: false }).finally(() => { location.href = "/login"; });
   const find = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const q = String(new FormData(e.currentTarget).get("q")).trim(); e.currentTarget.reset(); router.push(q ? `/cases?q=${encodeURIComponent(q)}` : "/cases"); };

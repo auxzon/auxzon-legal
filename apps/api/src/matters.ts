@@ -55,6 +55,7 @@ export class MattersController {
         ...(await q("select id, title, case_number, court, side, about, status, restricted, ai_allowed, created_at, closed_at, delete_after, (select name from users where id = delete_by) as delete_by, (select max(expires_at) from support_grants g where g.matter_id = matters.id and g.revoked_at is null and g.expires_at > now()) as support_until from matters where id = $1", [m]))[0],
         ai: !!this.ai,
         people: await q("select u.id, u.name, u.role, u.active from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
+        parties: await q("select p.id, p.client_id, coalesce(c.name, p.name) as name, c.phone from parties p left join clients c on c.id = p.client_id where p.matter_id = $1 order by p.client_id is null, p.created_at, p.id", [m]),
         documents: await q(`select d.id, d.title, d.filename, d.mime, d.size, d.do_not_quote, d.no_ai, d.created_at, u.name as uploaded_by,
           (select count(*)::int from pages p where p.document_id = d.id) as pages, (select count(*)::int from pages p where p.document_id = d.id and p.how in ('scan', 'font')) as unread,
           (select count(*)::int from pages p where p.document_id = d.id and p.how = 'ai') as unchecked,
