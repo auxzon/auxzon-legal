@@ -140,6 +140,7 @@ dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
 .note.bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-bottom: 16px; } .note.bar span { flex: 1 1 320px; } .list.set select { flex: none; width: 160px; } .list.set.tight li { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12px; } .list.tight .icon { flex: none; }
 
 .cols > aside .body > p + p:not(.about) { margin-top: 10px; } .letter { white-space: pre-wrap; overflow-wrap: anywhere; } .mailhead { display: flex; gap: 12px; padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid var(--line); } .mailhead span { color: var(--soft); } .letter + .letter { margin-top: 20px; } .tall { min-height: 320px; line-height: 1.6; }
+.kinds .seg { max-width: 100%; overflow-x: auto; } .kinds .seg button { flex: none; }
 .reading { display: grid; gap: 16px; margin: 0; } .reading > div { display: grid; grid-template-columns: 140px 1fr; gap: 16px; } .reading > div + div { border-top: 1px solid var(--line); padding-top: 16px; } .reading dt { color: var(--soft); font-size: 14px; } .reading dd { margin: 0; min-width: 0; display: grid; gap: 12px; } .reading p { margin: 0; } .dir { display: grid; justify-items: start; gap: 4px; } .dir + .dir { border-top: 1px solid var(--line); padding-top: 12px; }
 @media (max-width: 640px) { .reading > div { grid-template-columns: 1fr; gap: 4px; } }
 .fields > .note, .reading .note { margin: 0; }

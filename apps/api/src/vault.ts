@@ -33,6 +33,9 @@ export class Vault {
   sealFormat(firm: string, id: string, text: string) { return this.master.seal(Buffer.from(text), `${firm}#format/${id}`); }
   openFormat(firm: string, id: string, body: Buffer) { return this.master.open(body, `${firm}#format/${id}`).toString("utf8"); }
 
+  sealKnown(firm: string, id: string, text: string) { return this.master.seal(Buffer.from(text), `${firm}#knowledge/${id}`); }
+  openKnown(firm: string, id: string, body: Buffer) { return this.master.open(body, `${firm}#knowledge/${id}`).toString("utf8"); }
+
   sealLook(firm: string, id: string, text: string) { return this.master.seal(Buffer.from(text), `${firm}#look/${id}`); }
   openLook(firm: string, id: string, body: Buffer) { return this.master.open(body, `${firm}#look/${id}`).toString("utf8"); }
 
