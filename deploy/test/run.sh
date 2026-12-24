@@ -69,5 +69,5 @@ dc exec -T web printenv | grep -E "MASTER_KEY|PASSWORD|DATABASE" && fail "the we
 dc exec -T backup printenv | grep -E "MASTER_KEY" && fail "the backup has the master key"
 dc exec -T api printenv | grep -E "OWNER" && fail "the app has the owner's password"
 for s in api web backup; do [ "$(dc exec -T $s id -u)" != 0 ] || fail "$s runs as root"; dc exec -T $s sh -c 'touch /app/x' 2>/dev/null && fail "$s can change its own files"; done
-dc exec -T postgres psql "postgres://auxzon_app@postgres/auxzon_legal?sslmode=disable" -c 'select 1' >/dev/null 2>&1 && fail "the database opened without a password"
+dc exec -T postgres psql -w "postgres://auxzon_app@postgres/auxzon_legal?sslmode=disable" -c 'select 1' >/dev/null 2>&1 && fail "the database opened without a password"
 part "all passed"
