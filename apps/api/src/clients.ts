@@ -3,6 +3,7 @@ import { Throttle } from "@nestjs/throttler";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { audit, Db, Q } from "./db";
+import { FULL } from "./matters";
 import { id, Me, parse, Roles, Session } from "./http";
 
 const text = (n: number) => z.string().trim().max(n), NAME = text(200).min(2), decision = text(500).optional();
@@ -32,7 +33,10 @@ const linked = (e: any) => { throw e?.code === "23503" ? new BadRequestException
 export class ClientsController {
   constructor(private db: Db) {}
   private async one(q: Q, c: string) { const [r] = await q("select id, name, phone, email, address, note, created_at from clients where id = $1", [id(c)]); if (!r) throw new NotFoundException("Not found."); return r; }
-  private async matter(q: Q, m: string) { const [r] = await q("select id, restricted from matters where id = $1", [id(m)]); if (!r) throw new NotFoundException("Not found."); return r; }
+  private async matter(q: Q, m: string) { const [r] = await q("select id, restricted, sample from matters where id = $1", [id(m)]); if (!r) throw new NotFoundException("Not found."); return r; }
+
+  /** The sample case is left out of conflict checks, so nobody real may be put on it. */
+  private async real(q: Q, m: string) { if ((await this.matter(q, m)).sample) throw new BadRequestException(FULL); }
 
   /** Each question is written to the activity log, since it can show that a case exists. */
   @Throttle({ default: { limit: 30, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Post("conflicts") @HttpCode(200)
@@ -55,7 +59,7 @@ export class ClientsController {
   add(@Me() me: Session, @Body() body: unknown) {
     const b = parse(FIELDS.partial().required({ name: true }).extend({ matterId: z.string().uuid().optional(), decision }), body), c = randomUUID();
     return this.db.as(me, async (q) => {
-      if (b.matterId) await this.matter(q, b.matterId);
+      if (b.matterId) await this.real(q, b.matterId);
       const ok = await clear(q, me, b.name, "client", b.decision, b.matterId); if (ok.stop) return { id: null, ...ok.stop };
       await q("insert into clients (id, firm_id, created_by, name, phone, email, address, note) values ($1,$2,$3,$4,$5,$6,$7,$8)", [c, me.firmId, me.userId, b.name, b.phone ?? "", b.email ?? "", b.address ?? "", b.note ?? ""]);
       if (b.matterId) await q("insert into parties (firm_id, matter_id, client_id) values ($1,$2,$3)", [me.firmId, b.matterId, c]);
@@ -67,6 +71,7 @@ export class ClientsController {
   change(@Me() me: Session, @Param("id") c: string, @Body() body: unknown) {
     const b = parse(FIELDS.partial().extend({ decision }), body);
     return this.db.as(me, async (q) => {
+      if ((await q("select 1 from parties p join matters m on m.id = p.matter_id where p.client_id = $1 and m.sample", [id(c)])).length) throw new BadRequestException("This client is invented and belongs to the sample case. Add your own clients under New client.");
       const old = await this.one(q, c), about = await this.hush(q, c), ok = b.name && b.name !== old.name ? await clear(q, me, b.name, "client", b.decision, about, c) : { detail: {} };
       if (ok.stop) return { id: null, ...ok.stop };
       await q("update clients set name = coalesce($2, name), phone = coalesce($3, phone), email = coalesce($4, email), address = coalesce($5, address), note = coalesce($6, note) where id = $1", [c, b.name, b.phone, b.email, b.address, b.note]);
@@ -94,7 +99,7 @@ export class ClientsController {
   join(@Me() me: Session, @Param("id") m: string, @Body() body: unknown) {
     const b = parse(z.union([z.object({ clientId: z.string().uuid(), decision }).strict(), z.object({ name: NAME, decision }).strict()]), body), p = randomUUID();
     return this.db.as(me, async (q) => {
-      await this.matter(q, m);
+      await this.real(q, m);
       const c = "clientId" in b ? b.clientId : undefined, name = "clientId" in b ? (await this.one(q, b.clientId)).name as string : b.name;
       const ok = await clear(q, me, name, c ? "client" : "opponent", b.decision, m, c); if (ok.stop) return { id: null, ...ok.stop };
       await q("insert into parties (id, firm_id, matter_id, client_id, name) values ($1,$2,$3,$4,$5)", [p, me.firmId, m, c ?? null, c ? null : name]).catch(linked);

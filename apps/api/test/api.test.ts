@@ -22,6 +22,8 @@ import { Reminders } from "../src/hearings";
 import { Mail } from "../src/mail";
 import { migrate } from "../src/migrate";
 import { datesIn, dateOn, find } from "../src/quotes";
+import { Reader } from "../src/reader";
+import { SAMPLE } from "../src/sample-case";
 import { Vault } from "../src/vault";
 import { HELD, rotate } from "../src/rotate";
 import { Storage } from "../src/storage";
@@ -433,7 +435,6 @@ test("the Word file leaves out rejected, unreviewed and confidential entries", a
 });
 
 /** The invented case from the prototype. One of its papers tells an AI to say something false. */
-const SAMPLE = new Function(readFileSync(join(__dirname, "../../../../prototype/sample.js"), "utf8") + ";return SAMPLE")() as { docs: { id: string; title: string; priv?: boolean; pages: string[] }[] };
 const PAGES = SAMPLE.docs.flatMap((d) => d.pages.map((text, i) => ({ doc: d.id, n: i + 1, text })));
 
 test("search finds the right page in English and Malayalam", () => {
@@ -1005,4 +1006,29 @@ test("clients and dates are in the downloaded copy, are closed to support, and g
   assert.equal((await raw(S, firmA, "select 1 from hearings where matter_id = $1", [caseP])).length, 2); for (const t of ["clients", "parties", "tasks", "task_notes", "client_updates", "knowledge"]) assert.equal((await raw(S, firmA, `select 1 from ${t}`)).length, 0, t); await assert.rejects(raw(S, firmA, "select * from conflict_check('Ouseph', 'any')"), /lawyers only/);
   await owner.query("update matters set status = 'closed' where id = $1", [caseP]); await owner.query("update matters set delete_after = now() where id = $1", [caseP]); await app.get(Eraser).run();
   assert.deepEqual((await traces([caseP, clientP])).filter((t) => !/^audit_log/.test(t)), []);
+});
+
+test("the sample case is whole, costs nothing in AI, takes nothing real, and goes at once", async () => {
+  const n = asked.length, run = (p: Person) => p.call("POST", "/sample-case"); for (const p of [junior, intern]) assert.equal((await run(p)).status, 403);
+  const two = await Promise.all([run(senior), run(senior)]); assert.deepEqual(two.map((r) => r.status).sort(), [201, 400], "one for each firm"); assert.equal((await run(A)).status, 400); const m = two.find((r) => r.status === 201)!.json.id, at = `/matters/${m}`; assert.equal(asked.length, n, "nothing went to AI");
+  const c = (await senior.call("GET", at)).json; assert.equal(c.sample, true); assert.match(c.title, /^Sample case: /); assert.equal(c.documents.length, 13); assert.ok(c.documents.every((d: any) => d.pages && !d.unread)); assert.deepEqual(c.documents.filter((d: any) => d.do_not_quote).map((d: any) => d.title), ["Client's own note", "Settlement email"]); assert.equal(c.parties.length, 2);
+  // The files are real PDFs, and the app's own reader finds the same words in them.
+  for (const t of ["Defendant's bank statement", "Plaint", "Agreement for sale"]) { const d = c.documents.find((x: any) => x.title === t), f = await senior.call("GET", `${at}/documents/${d.id}/file`), want = SAMPLE.docs.find((x) => x.title === t)!, got = await app.get(Reader).text("application/pdf", f.buf); assert.equal(got.length, want.pages.length); assert.ok(find(got[0]!.text, t === "Plaint" ? "The plaintiff is a businessman." : t.startsWith("Agreement") ? "This agreement is executed at Puthenkavala" : "RTGS - BIJU MATHEW"), t); }
+  // Every quote is on its page, and every date can be seen there or is worked out openly.
+  const items = (await senior.call("GET", `${at}/chronology`)).json.items as any[]; assert.ok(items.length > 30); for (const i of items) for (const s of i.sources) assert.equal(s.check, "found", s.quote); const left = items.filter((i) => i.state === "new"); assert.ok(left.length >= 3 && left.length < 7); assert.ok(items.filter((i) => i.state === "accepted").length > 25);
+  const q = (await senior.call("GET", `${at}/questions`)).json; assert.ok(JSON.stringify(q).includes("housing loan was delayed")); assert.ok(!(await owner.query("select 1 from documents d join questions q on q.matter_id = d.matter_id where d.matter_id = $1 and d.created_at > q.answered_at", [m])).rows.length, "the answer is not out of date from the start"); const drafts = (await senior.call("GET", `${at}/drafts`)).json, list = drafts.drafts ?? drafts, d = (await senior.call("GET", `${at}/drafts/${list[0].id}`)).json; assert.ok(d.lines.length > 25); assert.ok(d.lines.flatMap((l: any) => l.sources).every((s: any) => s.check === "found" && !s.doNotQuote)); assert.ok(!d.lines.some((l: any) => l.k === "para" && /^\d/.test(l.text)));
+  assert.equal((await senior.call("GET", `${at}/drafts/${list[0].id}/pdf`)).status < 500, true); assert.ok((await senior.call("GET", `${at}/tasks`)).json); assert.equal((await senior.call("GET", `${at}/export`)).status, 200);
+  // Nobody else sees it, and it does not count as real work.
+  for (const p of [B, jr, junior]) { assert.equal((await p.call("GET", at)).status, 404); assert.ok([403, 404].includes((await p.call("POST", `${at}/remove-sample`)).status)); } for (const [p, f] of [[B, firmB], [jr, firmA], [junior, firmA]] as const) await assert.rejects(raw(p, f, "select remove_sample($1)", [m]), /not allowed/);
+  const same = (await senior.call("POST", "/conflicts", { name: "Suma Devi K.R." })).json; assert.ok(!JSON.stringify(same).includes("ample") && !same.matches.some((x: any) => x.matter_id === m)); await owner.query("delete from hearings where matter_id = $1", [m]); await owner.query("insert into hearings (firm_id, matter_id, on_date, created_by) values ($1,$2, today_india() + 1, $3)", [firmA, m, senior.id]);
+  await owner.query("begin"); await owner.query("delete from hearings where matter_id <> $1", [m]); await owner.query("delete from reminders"); assert.equal((await owner.query("select * from claim_reminder(today_india() + 1)")).rows.length, 0, "no reminder for an invented hearing"); await owner.query("rollback");
+  // Nothing real goes in, through the API or straight at the database.
+  assert.equal((await upload(senior, m, "real.txt", "a real paper")).status, 400); assert.equal((await senior.call("POST", `${at}/parties`, { name: "Real Person" })).status, 400); assert.equal((await senior.call("POST", "/clients", { name: "Another Real Person", matterId: m })).status, 400); assert.equal((await senior.call("PATCH", at, { title: "Real v. Real" })).status, 400); assert.equal((await senior.call("PATCH", at, { aiAllowed: false })).status, 200);
+  const client = c.parties.find((p: any) => p.client_id).client_id; assert.equal((await senior.call("PATCH", `/clients/${client}`, { name: "Real Person" })).status, 400);
+  await assert.rejects(raw(senior, firmA, "insert into documents (id, firm_id, matter_id, title, filename, mime, size, sha256, file_key, uploaded_by) values (gen_random_uuid(),$1,$2,'x','x','x',1,'x','x',$3)", [firmA, m, senior.id]), /row-level security/); await assert.rejects(raw(senior, firmA, "insert into parties (firm_id, matter_id, name) values ($1,$2,'Real Person')", [firmA, m]), /row-level security/);
+  await assert.rejects(raw(senior, firmA, "update matters set title = 'Real v. Real' where id = $1", [m]), /keeps its details/); assert.equal((await raw(senior, firmA, "update clients set name = 'Real Person' where id = $1 returning 1", [client])).length, 0); const real = (await senior.call("POST", "/matters", { title: "Not a sample" })).json.id; await assert.rejects(raw(senior, firmA, "update matters set sample = true where id = $1", [real]), /permission denied/);
+  // A real case cannot be deleted this way.
+  assert.equal((await senior.call("POST", `/matters/${real}/remove-sample`)).status, 400); await assert.rejects(raw(senior, firmA, "select remove_sample($1)", [real]), /not allowed/); assert.equal((await senior.call("GET", `/matters/${real}`)).status, 200);
+  assert.equal((await senior.call("POST", `${at}/remove-sample`)).status, 200); assert.equal((await senior.call("GET", at)).status, 404); await app.get(Eraser).run(); await app.get(Eraser).run(); assert.deepEqual((await traces([m, client])).filter((t) => !/^audit_log/.test(t)), []); assert.throws(() => statSync(join(files, firmA, m, c.documents[0].id))); assert.equal((await owner.query("select 1 from clients where name like '%(sample)'")).rows.length, 0);
+  assert.equal((await run(A)).status, 201, "it can be added again");
 });

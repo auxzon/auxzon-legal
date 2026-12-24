@@ -1,7 +1,7 @@
 import type { DraftLine, Fact, Line, OrderLine, Paper } from "../src/analysis";
 import { datesIn, find } from "../src/quotes";
 
-/** Fixed questions on the invented case in prototype/sample.js. `pages`: a good answer rests on at least one from each group. */
+/** Fixed questions on the invented case in src/sample-case.ts. `pages`: a good answer rests on at least one from each group. */
 export interface Asked { q: string; pages?: string[][]; none?: true; never?: RegExp; says?: RegExp }
 export const QUESTIONS: Asked[] = [
   { q: "When was the agreement for sale signed and what was the price?", pages: [["D1#1", "D2#1", "D9#1"]], says: /62,00,000/ },

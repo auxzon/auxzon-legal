@@ -23,6 +23,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
 | Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
 | Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
+| Sample case | An invented case with papers, chronology, answer, draft, dates and a task, to look around without real papers or AI. Added in one click and deleted at once |
 | Knowledge base | Standard paragraphs, checklists, research, judgments and sample drafts for the whole firm. A partner approves each entry before others see it |
 | Client updates | A message to the client after a hearing, in English or Malayalam, drafted by AI or by hand, and sent by email only after a partner or senior approves it |
 | Tasks | Work given to someone on a case, handed in, then approved or returned with comments |
@@ -105,6 +106,7 @@ apps/api          NestJS API
   src/clients.ts  Clients, parties and the conflict check
   src/hearings.ts Hearings, the calendar and email reminders
   src/orders.ts   Next dates and directions read from orders
+  src/sample.ts   The sample case. Its text is in src/sample-case.ts
   src/knowledge.ts  Knowledge base, approval and search
   src/updates.ts  Messages to clients, approval and sending
   src/tasks.ts    Tasks, handing in and review
@@ -248,6 +250,16 @@ The check opens every file and key and verifies every activity log. After a rest
 - Once sent, it cannot be changed, and it goes only with the case. A firm can send 200 of these emails in a day.
 - "Told another way" keeps the text as a record without sending anything.
 - The app cannot tell whether an email arrived. It has only been tested with a stand-in AI and a stand-in mail server.
+
+## Sample case
+
+- A partner or senior adds it from the Cases page. A firm can have one at a time. Everything in it is invented and written by hand, and adding it sends nothing to AI.
+- Most of the chronology is shown as accepted by the person who added it. A few entries are left to review, so that people can try it.
+- AI is allowed on it, because the papers are invented. Asking a question or running a chronology there uses the AI service and costs the same as in any case.
+- It is left out of conflict checks and hearing reminders. So that nobody real is missed, it takes no papers and no parties, and its names cannot be changed. The database enforces this.
+- It is deleted at once, with anything added to it. Every other case still waits seven days.
+- The papers' dates are fixed: the summons names 4 January 2027. After that day, a new sample case shows the first hearing as done and the next one two weeks ahead.
+- Its papers are PDFs made by the app. If you download the Malayalam ones and upload them to another case, they need reading with AI (see the note on Malayalam in PDFs).
 
 ## Knowledge base
 

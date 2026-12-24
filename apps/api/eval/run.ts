@@ -1,15 +1,13 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { claude } from "../src/ai";
 import { askPrompt, draftPrompt, orderPrompt, Paper, parseAnswer, parseDraft, parseOrder, parseUpdate, updatePrompt } from "../src/analysis";
 import type { Config } from "../src/config";
 import { LABEL, OUTLINE } from "../src/outlines";
+import { SAMPLE as sample } from "../src/sample-case";
 import { draftFaults, faults, orderFaults, ORDERS, QUESTIONS, sampleFacts, UPDATE, updateFaults } from "./questions";
 
 // Asks the real AI the fixed questions, has it read a few invented orders and write two messages to a client, and has it draft one written statement. It needs a key and costs money. It uses the invented case only, and no database.
 const { ANTHROPIC_API_KEY, AI_MODEL } = process.env;
 if (!ANTHROPIC_API_KEY || !AI_MODEL) { console.error("Set ANTHROPIC_API_KEY and AI_MODEL in .env first."); process.exit(1); }
-const sample = new Function(readFileSync(join(__dirname, "../../../../prototype/sample.js"), "utf8") + ";return SAMPLE")();
 const papers: Paper[] = sample.docs.map((d: any) => ({ id: d.id, title: d.title, restricted: !!d.priv, pages: d.pages.map((text: string, i: number) => ({ n: i + 1, text })) }));
 const matter = { title: sample.matter.title, case_number: sample.matter.number, court: sample.matter.court, side: sample.matter.side, about: sample.matter.about };
 const ai = claude({ ANTHROPIC_API_KEY, AI_MODEL } as Config);

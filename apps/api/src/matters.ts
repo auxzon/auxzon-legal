@@ -13,11 +13,12 @@ import { Vault } from "./vault";
 
 const text = (n: number) => z.string().trim().max(n);
 const fields = z.object({ title: text(300).min(1), caseNumber: text(100), court: text(200), side: text(100), about: text(5000) });
+export const FULL = "This is the sample case. Create a case of your own to add papers and people from real work.";
 const LIMIT = 25 * 1024 * 1024;
 
 // A case someone may not see looks exactly like one that does not exist.
 async function visible(q: Q, m: string) {
-  const [r] = await q("select id, title, restricted, delete_after from matters where id = $1", [id(m)]);
+  const [r] = await q("select id, title, restricted, sample, delete_after from matters where id = $1", [id(m)]);
   if (!r) throw new NotFoundException("Not found.");
   return r;
 }
@@ -28,7 +29,7 @@ export class MattersController {
 
   @Get()
   list(@Me() me: Session) {
-    return this.db.as(me, (q) => q(`select m.id, m.title, m.case_number, m.court, m.side, m.status, m.restricted, m.updated_at, m.delete_after,
+    return this.db.as(me, (q) => q(`select m.id, m.title, m.case_number, m.court, m.side, m.status, m.restricted, m.sample, m.updated_at, m.delete_after,
       (select count(*)::int from documents d where d.matter_id = m.id) as documents,
       exists (select 1 from matter_members x where x.matter_id = m.id and x.user_id = $1) as mine,
       (select coalesce(jsonb_agg(u.name order by u.name), '[]') from matter_members x join users u on u.id = x.user_id where x.matter_id = m.id and u.active) as people,
@@ -52,7 +53,7 @@ export class MattersController {
     return this.db.as(me, async (q) => {
       await visible(q, m);
       return {
-        ...(await q("select id, title, case_number, court, side, about, status, restricted, ai_allowed, created_at, closed_at, delete_after, (select name from users where id = delete_by) as delete_by, (select max(expires_at) from support_grants g where g.matter_id = matters.id and g.revoked_at is null and g.expires_at > now()) as support_until from matters where id = $1", [m]))[0],
+        ...(await q("select id, title, case_number, court, side, about, status, restricted, sample, ai_allowed, created_at, closed_at, delete_after, (select name from users where id = delete_by) as delete_by, (select max(expires_at) from support_grants g where g.matter_id = matters.id and g.revoked_at is null and g.expires_at > now()) as support_until from matters where id = $1", [m]))[0],
         ai: !!this.ai,
         people: await q("select u.id, u.name, u.role, u.active from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
         parties: await q("select p.id, p.client_id, coalesce(c.name, p.name) as name, c.phone from parties p left join clients c on c.id = p.client_id where p.matter_id = $1 order by p.client_id is null, p.created_at, p.id", [m]),
@@ -69,6 +70,7 @@ export class MattersController {
     const b = parse(fields.extend({ status: z.enum(["open", "closed"]), restricted: z.boolean(), aiAllowed: z.boolean() }).partial(), body);
     return this.db.as(me, async (q) => {
       const old = await visible(q, m);
+      if (old.sample && [b.title, b.caseNumber, b.court, b.side, b.about].some((v) => v !== undefined)) throw new BadRequestException("The sample case keeps its details. Create a case of your own for real work.");
       if (b.status === "open" && old.delete_after) throw new BadRequestException("This case is going to be deleted. A partner has to stop that first.");
       // Whoever restricts a case stays on it, so it cannot end up with nobody.
       if (b.restricted && !old.restricted) await q("insert into matter_members (matter_id, user_id, firm_id) values ($1,$2,$3) on conflict do nothing", [m, me.userId, me.firmId]);
@@ -126,7 +128,7 @@ export class DocumentsController {
   @Post() @UseInterceptors(FileInterceptor("file", { limits: { fileSize: LIMIT, files: 1 } }))
   async upload(@Me() me: Session, @Param("id") m: string, @UploadedFile() f?: Express.Multer.File) {
     if (!f) throw new BadRequestException("Choose a file.");
-    await this.db.as(me, (q) => visible(q, m));
+    if ((await this.db.as(me, (q) => visible(q, m))).sample) throw new BadRequestException(FULL);
     const mime = sniff(f.buffer);
     if (!mime) throw new BadRequestException("This type of file is not accepted. Use PDF, Word (.docx), text, JPEG, PNG or WebP.");
     // Multer reads names as Latin-1, which breaks Malayalam file names.

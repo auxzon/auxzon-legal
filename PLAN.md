@@ -164,7 +164,8 @@ No real client paper goes in before this is complete.
 - [ ] Payments through an Indian gateway: UPI Autopay, cards, bank transfer for firms
 - [ ] GST invoices, renewals, failed payments, cancellation with full export
 - [ ] Admin panel for us: firms, usage, AI cost, health. No case content
-- [ ] Product website, English and Malayalam help, sample case on sign-up, support desk
+- [x] Sample case that a new firm can add in one click
+- [ ] Product website, English and Malayalam help, support desk
 - [ ] Malayalam interface
 
 **Done when:** a new advocate can sign up, pay and finish a first chronology without our help.
