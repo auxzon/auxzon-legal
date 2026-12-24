@@ -23,6 +23,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
 | Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
 | Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
+| Knowledge base | Standard paragraphs, checklists, research, judgments and sample drafts for the whole firm. A partner approves each entry before others see it |
 | Client updates | A message to the client after a hearing, in English or Malayalam, drafted by AI or by hand, and sent by email only after a partner or senior approves it |
 | Tasks | Work given to someone on a case, handed in, then approved or returned with comments |
 | Activity log | Who did what, with a check that detects altered entries |
@@ -104,6 +105,7 @@ apps/api          NestJS API
   src/clients.ts  Clients, parties and the conflict check
   src/hearings.ts Hearings, the calendar and email reminders
   src/orders.ts   Next dates and directions read from orders
+  src/knowledge.ts  Knowledge base, approval and search
   src/updates.ts  Messages to clients, approval and sending
   src/tasks.ts    Tasks, handing in and review
   src/keep.ts     Retention and deletion of cases and firms
@@ -125,9 +127,9 @@ prototype         The clickable prototype. Not part of the product build.
 | See cases | All, except restricted ones they are not on | Assigned | Assigned | Assigned | Assigned |
 | Create cases | Yes | Yes | Yes | | |
 | Allow AI on a case | Yes | Yes | | | |
-| Start AI reading or a chronology, ask questions, correct page text, review entries, start and edit drafts, add formats | Yes | Yes | Yes | | |
+| Start AI reading or a chronology, ask questions, correct page text, review entries, start and edit drafts, add formats and knowledge base entries | Yes | Yes | Yes | | |
 | Edit cases, assign people, delete documents, approve drafts | Yes | Yes | | | |
-| Approve formats | Yes | | | | |
+| Approve formats and knowledge base entries | Yes | | | | |
 | Add, open and search documents, read saved answers and drafts, comment on drafts | Yes | Yes | Yes | Yes | Yes |
 | Manage the team, read activity | Yes | | | | |
 
@@ -246,6 +248,15 @@ The check opens every file and key and verifies every activity log. After a rest
 - Once sent, it cannot be changed, and it goes only with the case. A firm can send 200 of these emails in a day.
 - "Told another way" keeps the text as a record without sending anything.
 - The app cannot tell whether an email arrived. It has only been tested with a stand-in AI and a stand-in mail server.
+
+## Knowledge base
+
+- Partners, seniors and juniors add entries. Until a partner approves one, only the person who added it and the partners can see it. Any change takes the approval away, and hides it from everyone else again. The database enforces this.
+- An entry belongs to no case. Whoever adds one confirms that no client's details are in it, and so does the partner who approves it. The app points out client names, opponents' names and case numbers that it knows from cases the reader can open, but only when they are spelled the same way. It cannot find other details, so read each entry.
+- A judgment must say where it is reported. It is shown as "Not checked" until an advocate says that they have compared it with the judgment itself. The app does not look judgments up.
+- Nothing in the knowledge base is given to AI.
+- Entries are encrypted in the database, titles included. Once an entry is approved, its title is written to the activity log, which cannot be changed.
+- A firm can keep 2,000 entries. They are in the firm's copy, and are deleted with the firm.
 
 ## Tasks
 
