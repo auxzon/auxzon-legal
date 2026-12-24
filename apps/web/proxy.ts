@@ -9,6 +9,9 @@ export function proxy(req: NextRequest) {
     "img-src 'self' data:", "font-src 'self' data:", `connect-src 'self'${dev ? " ws:" : ""}`, "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
   ].join("; ");
   const headers = new Headers(req.headers); headers.set("Content-Security-Policy", rules); // Next reads the mark from here
-  const res = NextResponse.next({ request: { headers } }); res.headers.set("Content-Security-Policy", rules); return res;
+  // A visitor who has not signed in sees the website at the front door. This only picks a page: the API decides who may read anything.
+  const at = req.nextUrl.pathname, known = req.cookies.getAll().some((c) => c.name.endsWith("auxzon_session"));
+  if (at === "/welcome" && !known) return NextResponse.redirect(new URL("/", req.url), 308);
+  const res = at === "/" && !known ? NextResponse.rewrite(new URL("/welcome", req.url), { request: { headers } }) : NextResponse.next({ request: { headers } }); res.headers.set("Content-Security-Policy", rules); return res;
 }
-export const config = { matcher: "/((?!api/|_next/static|_next/image|icon.svg|icons/|apple-icon|manifest.webmanifest).*)" };
+export const config = { matcher: "/((?!api/|_next/static|_next/image|icon.svg|icons/|site/|robots.txt|apple-icon|manifest.webmanifest).*)" };

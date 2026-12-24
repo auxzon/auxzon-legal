@@ -8,6 +8,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 
 | Area | Included |
 | --- | --- |
+| Website | Home, How it works, Security and Plans, for visitors who are not signed in. It says what is not done yet and names no prices |
 | Firms | Sign-up by email link, single advocates included |
 | Sign-in | Password plus compulsory two-step codes, recovery codes, password reset, lockout after five wrong tries, and an email to the owner when the password changes, a recovery code is used or codes are guessed |
 | Team | Invitations, five roles, role changes, ending access at once. Making someone a partner, or resetting their two-step codes, needs a fresh code |
@@ -284,7 +285,7 @@ The check opens every file and key and verifies every activity log. After a rest
 - The database refuses AI work past the allowance. A long job checks again before each request. Requests already under way are finished, so a firm can go a little over.
 - Partners see counts and a percentage, not amounts of money. The support team sees amounts, and no case, paper or person.
 - Usage is kept when a case is deleted, without saying which case it was. It goes when the firm is deleted.
-- **The cost is an estimate** from the two prices in `.env`. Change them when you change the model or its price. If Anthropic answers with another of its models after a safety filter, that is counted at the same prices. A request that breaks off or is declined is not counted, though Anthropic may charge for it. Check against Anthropic's own bill each month, and set a spending limit there too.
+- **The cost is an estimate** from the two prices in `.env`. Change them when you change the model or its price. If Anthropic answers with another of its models after a safety filter, that is counted at the same prices. A declined request is counted. One that breaks off is not, though Anthropic may charge for it. Check against Anthropic's own bill each month, and set a spending limit there too.
 
 ## Sample case
 
@@ -369,6 +370,7 @@ Not done yet:
 - [ ] An uptime monitor outside our own servers, and server logs kept in India
 - [ ] [INCIDENT.md](INCIDENT.md) checked by a lawyer, filled in and practised
 - [ ] Nobody who runs the servers can reach the database and the master key together without it being recorded
+- [ ] Website text checked against what is true then, above all "What is not done yet" on the Security page, before `SITE_OPEN=true`
 - [ ] Outside penetration test
 - [ ] Legal review of terms, privacy notice, data-processing agreement and advocate-client confidentiality
 

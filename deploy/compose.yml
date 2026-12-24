@@ -57,6 +57,7 @@ services:
     <<: *app
     image: auxzon-web:${TAG}
     build: { context: .., dockerfile: deploy/Dockerfile, target: web }
+    environment: { SITE_OPEN: "${SITE_OPEN-false}", CONTACT_EMAIL: "${CONTACT_EMAIL-}" }
     tmpfs: ["/tmp:mode=1777", "/app/apps/web/.next/cache:mode=1777"]
     networks: [front, middle]
     healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 12 }

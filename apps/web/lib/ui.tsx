@@ -133,7 +133,7 @@ export function useLinkToken() {
 export function Card({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   useEffect(() => { document.title = `${title} | Auxzon Legal`; }, [title]);
   return <div className="gate">
-    <main><p className="brand"><Mark size={32} />Auxzon Legal</p><div className="card"><h1>{title}</h1>{sub && <p className="lead">{sub}</p>}{children}</div><p className="base">Two-step sign-in is required for every account.</p></main>
+    <main><a className="brand" href="/"><Mark size={32} />Auxzon Legal</a><div className="card"><h1>{title}</h1>{sub && <p className="lead">{sub}</p>}{children}</div><p className="base">Two-step sign-in is required for every account.</p></main>
     <aside><div><h2>From the case bundle to the first draft</h2><ul>{["A chronology where every date points to its page", "First drafts in your firm’s own format, for your advocates to check and approve", "Access by role and by case, with a record of who opened what"].map((t) => <li key={t}><Check size={18} aria-hidden="true" />{t}</li>)}</ul></div><Preview /></aside>
   </div>;
 }
