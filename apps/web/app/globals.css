@@ -156,3 +156,6 @@ dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
 .guide .body { display: grid; gap: 10px; line-height: 1.6; } .guide ol, .guide .body ul { margin: 0; padding-left: 22px; display: grid; gap: 6px; } .guide .body ul { list-style: disc; } .guide li::marker { color: var(--soft); }
 @media (max-width: 640px) { .helper span { display: none; } .helper { min-width: 44px; justify-content: center; } }
 .guide .next { margin-top: 16px; }
+.shots li { display: flex; gap: 16px; align-items: center; padding: 12px 16px; } .shots li + li { border-top: 1px solid var(--line); } .shot { flex: none; width: 104px; height: 104px; display: grid; place-items: center; background: var(--bg, #f3f4f6); overflow: hidden; } .shot img { max-width: 104px; max-height: 104px; } .which { flex: 1; min-width: 0; } .shot-keys { display: flex; margin: 6px 0 0 -10px; } .shot-keys .icon { min-width: 40px; min-height: 44px; } .said { margin: 12px 0; } .said p { margin: 0; }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; } .empty .pick { justify-content: center; }
+@media (max-width: 640px) { .shots li { gap: 12px; } .shot { width: 88px; height: 104px; } .shot img { max-width: 88px; max-height: 88px; } .narrow > .pick button, .narrow > .savebar button { flex: 1; min-height: 48px; } }

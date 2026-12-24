@@ -1,5 +1,5 @@
 "use client";
-import { Archive, Ban, CloudUpload, Download, FileText, FolderOpen, LifeBuoy, Lock, Pencil, Quote, Sparkles, Trash2, UserMinus, UserPlus, X } from "lucide-react";
+import { Archive, Ban, Camera, CloudUpload, Download, FileText, FolderOpen, LifeBuoy, Lock, Pencil, Quote, Sparkles, Trash2, UserMinus, UserPlus, X } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -34,6 +34,7 @@ export default function Case() {
   return <>
     <Head title={m.title} crumbs={[["/cases", "Cases"]]} tags={<>{m.sample && <Badge tone="info">Sample</Badge>}{m.restricted && <Badge><Lock size={12} />Restricted</Badge>}<Badge tone={m.status === "open" ? "good" : "plain"}>{m.status === "open" ? "Open" : "Closed"}</Badge></>} sub={[m.case_number, m.court].filter(Boolean).join(", ")}>
       {lead && !m.sample && <button onClick={() => setOpen("edit")}><Pencil size={16} />Edit details</button>}
+      {!me.supportUntil && !m.sample && <Link className="button" href={`/cases/${id}/scan`}><Camera size={17} />Scan pages</Link>}
       {!me.supportUntil && !m.sample && <button className="primary" disabled={up.busy} onClick={() => file.current?.click()}><CloudUpload size={17} />Add documents</button>}
     </Head>
     {m.delete_after && <div className="note warnish bar"><span><b>This case will be deleted for good on {day(m.delete_after)}.</b> {m.delete_by ?? "A partner"} asked for this.{me.role !== "partner" && " A partner can stop it."}</span>{me.role === "partner" && <button disabled={act.busy} onClick={() => act.run(async () => { await api(`/matters/${id}/delete/cancel`, "POST"); await reload(); toast("The case will be kept"); })}>Keep this case</button>}</div>}

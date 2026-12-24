@@ -26,6 +26,7 @@ export const GUIDES: Guide[] = [
   ] },
   { slug: "papers", group: "Working on a case", title: "Papers and reading", about: "Adding papers, reading scans, and correcting the text", parts: [
     { h: "Add papers", steps: ["On the case’s Documents page, choose [[Add documents]].", "Wait for the reading to finish. Typed PDF and Word files are read without AI.", "If pages are not read, they are scans or use an old Malayalam font. Read them with AI, or open the paper and choose [[Type it in]]."] },
+    { h: "Scan paper with your phone", steps: ["Open the case on your phone and choose [[Scan pages]].", "Choose [[Take a photo]] for the first page, then [[Next page]] for each one after it. [[Choose photos]] takes pictures you already have.", "Turn, move, take again or remove a page with the buttons beside it.", "Name the document and add it. All its pages become one PDF."], points: ["**The photos stay on that screen until you add them.** If the browser closes first, they are lost, so add a long bundle in parts.", "The location that a phone writes into its pictures is removed.", "Pictures already in your phone’s gallery stay there. Delete them yourself if they should not.", "To open the app from your home screen, use “Add to Home Screen” in your phone’s browser menu."] },
     { h: "Check a page", steps: ["Open the paper. The picture of the page is beside its text.", "Choose [[Check or correct]], compare the two, and correct the text.", "Choose [[Save as checked]]. Your name is kept with it."] },
     { h: "Good to know", points: ["Pictures pasted inside a Word file are not read. Save the file as PDF first.", "Page numbers of a Word file can differ from your printed copy.", "The case’s Search page finds words, in English or Malayalam, without AI. It does not correct spelling."] },
   ] },
@@ -76,7 +77,7 @@ export const GUIDES: Guide[] = [
 ];
 
 /** The guide for the page someone is on. */
-const AT: [RegExp, string][] = [[/^\/cases\/[^/]+\/documents/, "papers"], [/^\/cases\/[^/]+\/hearings|^\/calendar/, "hearings"], [/^\/cases\/[^/]+\/tasks|^\/tasks/, "tasks"], [/^\/cases\/[^/]+\/chronology/, "chronology"], [/^\/cases\/[^/]+\/ask/, "ask"], [/^\/cases\/[^/]+\/drafts/, "drafts"],
+const AT: [RegExp, string][] = [[/^\/cases\/[^/]+\/(documents|scan)/, "papers"], [/^\/cases\/[^/]+\/hearings|^\/calendar/, "hearings"], [/^\/cases\/[^/]+\/tasks|^\/tasks/, "tasks"], [/^\/cases\/[^/]+\/chronology/, "chronology"], [/^\/cases\/[^/]+\/ask/, "ask"], [/^\/cases\/[^/]+\/drafts/, "drafts"],
   [/^\/cases\/[^/]+\/updates|^\/clients/, "clients"], [/^\/cases\/[^/]+/, "papers"], [/^\/(formats|knowledge)/, "formats"], [/^\/(team|account)/, "team"], [/^\/(usage|activity)/, "plan"], [/^\/data/, "privacy"], [/^\/cases/, "start"]];
 export const helpFor = (path: string) => { const g = AT.find(([r]) => r.test(path)); return g ? `/help/${g[1]}` : "/help"; };
 

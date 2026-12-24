@@ -181,7 +181,8 @@ No real client paper goes in before this is complete.
 
 - [ ] Malayalam and English translation, marked as unofficial
 - [ ] Malayalam dictation
-- [ ] Phone app or installable web app, camera scanning first
+- [x] Scanning paper with a phone camera, and the app on the phone's home screen
+- [ ] Test on real phones, find the edges of the page, work without a connection
 - [ ] Case-status and cause-list alerts, only through a permitted source
 - [ ] Single sign-on, dedicated hosting, on-premises option for large firms
 - [ ] Tamil, Kannada and Hindi, then other states
