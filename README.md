@@ -20,6 +20,8 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Drafts | Written statement, plaint, notices, affidavit and interim application in the firm's own format, from accepted entries only. Sources for each paragraph, gaps marked, every version kept, comparison, comments, approval by a named advocate, export to Word and PDF |
 | Formats | The firm's own formats from Word files, with letterhead, footer, font and margins. A partner approves each one before it is used |
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
+| Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
+| Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
 | Activity log | Who did what, with a check that detects altered entries |
 | Data | Download of a whole case or firm, deletion after a waiting time that a partner can stop, a list of closed cases past the firm's own period |
 | Support access | Off. A partner can let our support team look at one case, for up to 3 days, without changing anything |
@@ -96,6 +98,8 @@ apps/api          NestJS API
   src/scan.ts     Malware scan of every upload, through ClamAV
   src/rotate.ts   Moves everything to a new master key
   src/backup.ts   Encrypted backup, restore, and a check that everything opens
+  src/clients.ts  Clients, parties and the conflict check
+  src/hearings.ts Hearings, the calendar and email reminders
   src/keep.ts     Retention and deletion of cases and firms
   src/export.ts   Download of a whole case or firm
   src/support.ts  Support access, given by the firm
@@ -202,6 +206,19 @@ The check opens every file and key and verifies every activity log. After a rest
 - Documents deleted after the backup are listed again. The check reports their files as missing.
 - Never start the API on a restored copy that uses the live bucket, except to replace the live system. It would carry out deletions that are due in the copy.
 - The backup holds the database only. The uploaded files, already encrypted, are in the bucket and need their own copies.
+
+## Clients and the conflict check
+
+- People see a client only through a case they may open. A client on no case is seen by partners and by whoever added it.
+- Every new client is compared with the firm's clients, opponents and case names, and every opponent with its clients. If a name matches, a partner or senior has to decide and write down why there is no conflict.
+- The check covers restricted cases too. It then says only that there is a match in a case the person cannot open, without naming it. So anyone who may run a check can learn that much, and each check is in the activity log.
+- It finds usual spellings in English letters, such as Lakshmi and Laxmi. **It does not match an English spelling with a Malayalam one**, and it can miss a name, so it helps with the check and does not replace it.
+- Deleting a case for good deletes its clients too, unless they are on another case.
+
+## Hearings
+
+- Dates are entered by hand. The app does not read the court's website or cause list.
+- One email goes out from 18:00 India time to each person on a case that is listed the next day or a week later. It has the number of hearings and the first time, never the case. If the server was down in the evening, it is sent before 09:00.
 
 ## Alerts
 

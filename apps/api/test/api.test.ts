@@ -18,6 +18,7 @@ import { loadConfig } from "../src/config";
 import { currentStep, MasterKey, totp } from "../src/crypto";
 import { askPrompt, draftPrompt, Fact, parseAnswer, parseDraft, parts, parse, pick } from "../src/analysis";
 import { Eraser } from "../src/keep";
+import { Reminders } from "../src/hearings";
 import { Mail } from "../src/mail";
 import { migrate } from "../src/migrate";
 import { dateOn, find } from "../src/quotes";
@@ -798,4 +799,85 @@ test("someone hears when the scanner, storage or backup fails, and an outside mo
     const st = a.get(Storage), get = st.get.bind(st); st.get = async () => { throw new Error("bucket is gone"); }; await w.look(); await w.look(); assert.ok(box.some((m) => /alert: storage/.test(m.subject))); st.get = get;
   } finally { scan = was; await a.close(); }
   const live = { ...settings, NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x" }; assert.throws(() => loadConfig(live), /ALERT_EMAIL is needed/);
+});
+
+/* Running the practice */
+const words = async (n: string) => (await owner.query("select name_words($1) as w", [n])).rows[0].w as string[];
+const alike = async (a: string, b: string) => (await owner.query("select name_match(name_words($1), name_words($2)) as n, name_match(name_words($2), name_words($1)) as m", [a, b])).rows[0];
+const inDays = (n: number) => new Date(Date.now() + 5.5 * 36e5 + n * 864e5).toISOString().slice(0, 10);
+
+test("names that are spelled in different ways are found, and different people are not mixed up", async () => {
+  for (const [a, b] of [["Lakshmi Amma", "LAXMI AMMA"], ["Suma Devi", "Smt. Sumadevy"], ["K. V. Mathew", "Mathew K.V."], ["Joseph", "Josef"], ["Krishnan Nair", "Krisnan Nair"], ["Sreedharan", "Sridharan"], ["ABC Traders Pvt. Ltd.", "M/s ABC Traders"], ["സുമ ദേവി", "ദേവി സുമ"], ["Fathima Beevi", "Fatima Bivi"]] as const) assert.deepEqual(await alike(a, b), { n: 2, m: 2 }, `${a} / ${b}: ${await words(a)} / ${await words(b)}`);
+  for (const [a, b] of [["Mathew K.V.", "Biju Mathew"], ["Rajan Pillai", "Rajam Pillai"], ["Nair", "Suresh Nayar"]] as const) assert.deepEqual(await alike(a, b), { n: 1, m: 1 }, `${a} / ${b}`);
+  for (const [a, b] of [["Biju Mathew", "Suma Mathew"], ["Suma Devi", "Sam Devan"], ["State of Kerala", "Kerala Water Authority"], ["K. V.", "K. V. Mathew"], ["രാജൻ", "സുമ"]] as const) assert.deepEqual(await alike(a, b), { n: 0, m: 0 }, `${a} / ${b}`);
+});
+
+let caseP: string, clientP: string;
+test("a client is added after a conflict check that covers the whole firm and gives nothing away", async () => {
+  junior = await join_(A, "junior2@firm-a.test", "junior"); caseP = (await junior.call("POST", "/matters", { title: "Ouseph Chacko v. Beena Paulose" })).json.id;
+  clientP = (await junior.call("POST", "/clients", { name: "Ouseph Chacko", phone: "0484 000000", matterId: caseP })).json.id; assert.ok(clientP, "the case's own name is no conflict");
+  assert.ok((await junior.call("POST", `/matters/${caseP}/parties`, { name: "Beena Paulose" })).json.id);
+  assert.deepEqual((await junior.call("GET", `/matters/${caseP}`)).json.parties.map((p: any) => [p.name, !!p.client_id]), [["Ouseph Chacko", true], ["Beena Paulose", false]]);
+  // Someone we act against wants to be a client.
+  let r = await junior.call("POST", "/clients", { name: "Bina Paulose" }); assert.equal(r.json.id, null); assert.deepEqual(r.json.matches.map((x: any) => [x.kind, x.matter_id]), [["opponent", caseP]]);
+  assert.equal((await junior.call("POST", "/clients", { name: "Bina Paulose", decision: "It is fine" })).status, 403);
+  r = await A.call("POST", "/clients", { name: "Bina Paulose", decision: "Another person, checked the address" }); assert.ok(r.json.id);
+  assert.equal((await A.call("GET", "/activity")).json.find((x: any) => x.action === "client.added").detail.decision, "Another person, checked the address");
+  // The other way round, and an existing client joining a case against an old opponent.
+  const other = (await senior.call("POST", "/matters", { title: "Chacko matter" })).json.id;
+  r = await senior.call("POST", `/matters/${other}/parties`, { name: "Ouseph Chacko" }); assert.equal(r.json.id, null); assert.ok(r.json.matches.every((x: any) => x.kind === "client"));
+  // Restricted, and the person asking is not on it.
+  const w = (await senior.call("POST", "/matters", { title: "Quiet matter" })).json.id, c = (await senior.call("POST", "/clients", { name: "Zubaida Rahiman", matterId: w })).json.id; await senior.call("PATCH", `/matters/${w}`, { restricted: true });
+  for (const p of [A, junior]) {
+    r = await p.call("POST", "/conflicts", { name: "Subaida Rahman" }); assert.deepEqual([r.json.matches, r.json.hidden], [[], true]); assert.ok(!r.buf.toString().includes(w) && !/Zubaida|Quiet/.test(r.buf.toString()));
+    assert.equal((await p.call("GET", `/clients/${c}`)).status, 404); assert.ok(!(await p.call("GET", "/clients")).buf.toString().includes("Zubaida"));
+    assert.equal((await raw(p, firmA, "select 1 from clients where id = $1", [c])).length, 0);
+  }
+  assert.ok(!(await A.call("GET", "/activity")).buf.toString().includes("Zubaida"));
+  assert.equal((await B.call("POST", "/conflicts", { name: "Zubaida Rahiman" })).json.hidden, false, "another firm learns nothing");
+  assert.equal((await intern.call("POST", "/conflicts", { name: "Zubaida Rahiman" })).status, 403); await assert.rejects(raw(intern, firmA, "select * from conflict_check('Zubaida', 'any')"), /lawyers only/); assert.equal((await A.call("POST", "/conflicts", { name: "K. V." })).status, 400);
+  // Taken off the restricted case, the client would be seen by every partner. So the record goes.
+  const p = (await senior.call("GET", `/matters/${w}`)).json.parties[0].id; assert.equal((await senior.call("DELETE", `/matters/${w}/parties/${p}`)).status, 200); assert.equal((await owner.query("select 1 from clients where id = $1", [c])).rows.length, 0);
+});
+test("clients are seen only through a case, and never by another firm", async () => {
+  const at = `/clients/${clientP}`; assert.equal((await junior.call("GET", at)).json.cases[0].id, caseP);
+  for (const p of [B, intern]) { assert.equal((await p.call("GET", at)).status, 404); assert.ok(!(await p.call("GET", "/clients")).buf.toString().includes(clientP)); for (const [m, u, b] of [["PATCH", at, { phone: "1" }], ["DELETE", at], ["POST", `/matters/${caseP}/parties`, { name: "Someone New" }], ["DELETE", `/matters/${caseP}/parties/${caseP}`]] as const) assert.ok([403, 404].includes((await p.call(m, u, b)).status), `${m} ${u}`); }
+  for (const [who, f] of [[B, firmB], [intern, firmA], [B, firmA]] as const) for (const t of ["clients", "parties"]) assert.equal((await raw(who, f, `select 1 from ${t} where ${t === "clients" ? "id" : "client_id"} = $1`, [clientP])).length, 0);
+  const caseB = (await B.call("POST", "/matters", { title: "B only" })).json.id; assert.equal((await B.call("POST", `/matters/${caseB}/parties`, { clientId: clientP })).status, 404);
+  await assert.rejects(raw(B, firmB, "insert into parties (firm_id, matter_id, client_id) values ($1,$2,$3)", [firmB, caseB, clientP]));
+  assert.equal((await A.call("DELETE", at)).status, 400); assert.equal((await A.call("POST", `/matters/${caseP}/parties`, { clientId: clientP })).status, 400);
+  assert.ok((await junior.call("PATCH", at, { phone: "0484 111111" })).json.id); assert.equal((await junior.call("GET", at)).json.phone, "0484 111111");
+  assert.equal((await junior.call("PATCH", at, { name: "Beena Paulose" })).json.id, null); assert.equal((await junior.call("GET", at)).json.name, "Ouseph Chacko");
+});
+test("dates are kept by everyone on the case, and seen by nobody else", async () => {
+  const at = `/matters/${caseP}/hearings`; assert.equal((await A.call("POST", `/matters/${caseP}/people`, { userId: intern.id })).status, 200);
+  const h = (await intern.call("POST", at, { date: inDays(0), time: "10:30", purpose: "Evidence" })).json.id; assert.ok(h);
+  for (const b of [{ date: "2026-02-30" }, { date: "0026-02-03" }, { date: inDays(1), time: "25:00" }]) assert.equal((await junior.call("POST", at, b)).status, 400);
+  const span = `/hearings?from=${inDays(-1)}&to=${inDays(30)}`; assert.deepEqual((await junior.call("GET", span)).json.map((x: any) => [x.id, x.date, x.time]), [[h, inDays(0), "10:30"]]);
+  for (const p of [B, jr]) { assert.equal((await p.call("GET", at)).status, 404); assert.ok(!(await p.call("GET", span)).buf.toString().includes(caseP)); assert.ok(!(await p.call("GET", "/hearings/todo")).buf.toString().includes(caseP)); for (const [m, u, b] of [["POST", at, { date: inDays(2) }], ["PATCH", `${at}/${h}`, { purpose: "x" }], ["POST", `${at}/${h}/result`, { result: "x" }], ["DELETE", `${at}/${h}`]] as const) assert.equal((await p.call(m, u, b)).status, 404, `${m} ${u}`); }
+  assert.equal((await raw(jr, firmA, "select 1 from hearings where matter_id = $1", [caseP])).length, 0); assert.equal((await raw(B, firmB, "select 1 from hearings where matter_id = $1", [caseP])).length, 0);
+  assert.equal((await intern.call("DELETE", `${at}/${h}`)).status, 400); assert.equal((await intern.call("POST", `${at}/${h}/result`, { result: "Adjourned", next: { date: inDays(0) } })).status, 400); assert.equal((await junior.call("GET", at)).json.hearings[0].result, "", "a refused next date leaves nothing half done");
+  const n = (await intern.call("POST", `${at}/${h}/result`, { result: "PW1 examined. File proof affidavit in a week.", next: { date: inDays(1), time: "11:00", purpose: "Cross" } })).json.next; assert.ok(n);
+  assert.equal((await junior.call("POST", `${at}/${n}/result`, { result: "x" })).status, 400);
+  await owner.query("update hearings set on_date = on_date - 3, result = '' where id = $1", [h]); let t = (await junior.call("GET", "/hearings/todo")).json; assert.equal(t.today, inDays(0)); assert.deepEqual(t.past.map((x: any) => x.id), [h]); assert.deepEqual(t.next.map((x: any) => x.id), [n]); assert.ok(!t.undated.some((x: any) => x.id === caseP));
+  await senior.call("POST", `/matters/${caseP}/people`, { userId: senior.id }); assert.equal((await A.call("PATCH", `/matters/${caseP}`, { status: "closed" })).status, 200);
+  assert.equal((await junior.call("POST", at, { date: inDays(5) })).status, 400); assert.deepEqual((await junior.call("GET", span)).json.map((x: any) => x.id), []); await A.call("PATCH", `/matters/${caseP}`, { status: "open" });
+});
+test("one reminder goes out in the evening, naming no case, and again if it could not be sent", async () => {
+  const run = (hour: string) => app.get(Reminders).run(new Date(`${inDays(0)}T${hour}:00+05:30`)), got = (p: Person) => mail.outbox.filter((x) => x.to === p.email && /hearings? on /.test(x.subject));
+  assert.equal((await intern.call("PATCH", "/account/reminders", { on: false })).status, 200); assert.equal((await intern.call("GET", "/auth/me")).json.reminders, false); assert.equal((await junior.call("GET", "/auth/me")).json.reminders, true);
+  await run("17:00"); assert.equal(got(junior).length, 0);
+  const send = mail.send; mail.send = async () => { throw new Error("mail is down"); }; try { await run("18:10"); } finally { mail.send = send; }
+  await run("18:15"); assert.equal(got(junior).length, 0, "not at once"); await owner.query("update reminders set claimed_at = now() - interval '11 minutes'");
+  await run("18:25"); await owner.query("update reminders set claimed_at = now() - interval '11 minutes'"); await run("18:30");
+  const [m, ...more] = got(junior); assert.equal(more.length, 0); assert.match(m!.text, /1 hearing on .*first at 11:00/); assert.ok(!/Ouseph|Beena|Cross/.test(m!.subject + m!.text)); assert.equal(got(intern).length, 0); assert.equal(got(B).length, 0); assert.equal(got(A).length, 0, "only people on the case");
+  assert.deepEqual(await raw(null, null, "select * from claim_reminder(today_india() + 5)"), []);
+});
+test("clients and dates are in the downloaded copy, are closed to support, and go when the case goes", async () => {
+  const z = unzipSync(new Uint8Array((await A.call("GET", `/matters/${caseP}/export`)).buf)), data = JSON.parse(Buffer.from(z["Case data.json"]!).toString()); assert.deepEqual(data.parties.map((p: any) => p.name), ["Ouseph Chacko", "Beena Paulose"]); assert.equal(data.hearings.length, 2); assert.ok(z["Hearings.csv"]);
+  await owner.query("update firms set support = true where name = 'Auxzon'"); const S = (await owner.query("select id from users where email = 'help@auxzon.test'")).rows[0];
+  await owner.query("insert into support_grants (firm_id, matter_id, granted_by, expires_at) values ($1,$2,$3, now() + interval '1 hour')", [firmA, caseP, A.id]);
+  assert.equal((await raw(S, firmA, "select 1 from hearings where matter_id = $1", [caseP])).length, 2); for (const t of ["clients", "parties"]) assert.equal((await raw(S, firmA, `select 1 from ${t}`)).length, 0, t); await assert.rejects(raw(S, firmA, "select * from conflict_check('Ouseph', 'any')"), /lawyers only/);
+  await owner.query("update matters set status = 'closed' where id = $1", [caseP]); await owner.query("update matters set delete_after = now() where id = $1", [caseP]); await app.get(Eraser).run();
+  assert.deepEqual((await traces([caseP, clientP])).filter((t) => !/^audit_log/.test(t)), []);
 });

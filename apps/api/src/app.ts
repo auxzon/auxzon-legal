@@ -9,10 +9,12 @@ import { Alerts } from "./alerts";
 import { Auth, AuthController } from "./auth";
 import { ChronologyController } from "./chronology";
 import { CONFIG, Config } from "./config";
+import { ClientsController } from "./clients";
 import { Db } from "./db";
 import { ExportController, Exporter } from "./export";
 import { Findings } from "./findings";
 import { DraftsController, FormatsController } from "./drafts";
+import { HearingsController, Reminders } from "./hearings";
 import { Errors, Gate } from "./http";
 import { Jobs } from "./jobs";
 import { Eraser, KeepController } from "./keep";
@@ -31,8 +33,8 @@ import { HealthController, Watch } from "./watch";
 export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null) {
   @Module({
     imports: [ThrottlerModule.forRoot([{ limit: 300, ttl: 60_000 }])],
-    controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, MattersController],
-    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Exporter, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, { provide: AI, useValue: ai },
+    controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, HearingsController, MattersController],
+    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Reminders, Exporter, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, { provide: AI, useValue: ai },
       { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })
   class AppModule {}

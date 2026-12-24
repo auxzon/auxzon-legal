@@ -25,11 +25,13 @@ export class Exporter {
 
   /** One case. Rights are checked by the database at each step, so it stops if they are taken away meanwhile. */
   async *matter(me: Session, m: string, wrong: string[]): AsyncGenerator<File> {
-    const { c, people, docs, items } = await this.db.as(me, async (q) => ({
+    const { c, people, docs, items, parties, hearings } = await this.db.as(me, async (q) => ({
       c: (await q("select id, title, case_number, court, side, about, status, restricted, ai_allowed, created_at, closed_at from matters where id = $1", [m]))[0],
       people: await q("select u.name, u.email, u.role from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
       docs: await q("select d.id, d.title, d.filename, d.mime, d.size, d.sha256, d.file_key, d.do_not_quote, d.no_ai, d.created_at, u.name as uploaded_by from documents d join users u on u.id = d.uploaded_by where d.matter_id = $1 order by d.created_at, d.id", [m]),
       items: await this.findings.load(q, me, m),
+      parties: await q("select case when p.client_id is null then 'opponent' else 'client' end as side, coalesce(c.name, p.name) as name, c.phone, c.email, c.address, c.note from parties p left join clients c on c.id = p.client_id where p.matter_id = $1 order by p.client_id is null, p.created_at, p.id", [m]),
+      hearings: await q("select on_date::text as date, to_char(at, 'HH24:MI') as time, purpose, place, result from hearings where matter_id = $1 order by on_date, at, id", [m]),
     }));
     if (!c) throw new NotFoundException("Not found.");
     const names = new Map<string, string>();
@@ -41,12 +43,13 @@ export class Exporter {
       const pages = await this.db.as(me, (q) => q("select n, how, body from pages where document_id = $1 order by n", [d.id])), how: Record<string, string> = { scan: "not read", font: "not read, old font", ai: "read by AI, not checked", person: "checked by a person" };
       if (pages.length) yield { name: `Text of the papers/${base}.txt`, data: Buffer.from("\ufeff" + pages.map((p) => `--- Page ${p.n}${how[p.how] ? ` (${how[p.how]})` : ""} ---\r\n${this.vault.openPage(place, d.file_key, p.n, p.body)}`).join("\r\n\r\n")) };
     }
+    if (hearings.length) yield { name: "Hearings.csv", data: Buffer.from("\ufeff" + [["Date", "Time", "Purpose", "Court hall", "Result"], ...hearings.map((h) => [h.date, h.time, h.purpose, h.place, h.result])].map((r) => r.map(cell).join(",")).join("\r\n")) };
     const kept = items.filter((i) => i.state === "accepted"); if (kept.length) yield { name: "Case note, accepted entries.docx", data: Buffer.from(word(c, kept, true)) };
     const { questions, drafts } = await this.db.as(me, (q) => this.written(q, me, m));
     if (questions.length) yield { name: "Questions and answers.txt", data: Buffer.from("\ufeff" + questions.map((x) => `Q: ${x.question}\r\n(${x.by}, ${x.at.toISOString().slice(0, 10)})\r\n\r\n${x.answer?.map((l: any) => `- ${l.text}${l.sources.map((s: any) => ` [${s.title}, page ${s.page}]`).join("")}`).join("\r\n") ?? "No answer."}`).join("\r\n\r\n\r\n")) };
     for (const [i, d] of drafts.entries()) for (const v of d.versions) yield { name: `Drafts/${no(i, drafts.length)} ${d.kind}/Version ${v.n}${v.approvedBy ? ", approved" : ", not approved"}.docx`, data: Buffer.from(court(v.lines, v.approvedBy ? `Version ${v.n}, approved by ${v.approvedBy}` : "", false, d.look)) };
     // The same again in a form that another program can read, with what has no place in the files above.
-    yield { name: "Case data.json", data: json({ case: c, people, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
+    yield { name: "Case data.json", data: json({ case: c, people, parties, hearings, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
   }
   private async written(q: Q, me: Session, m: string) {
     const k = await this.findings.key(q, me, m), rows = await q("select x.id, x.body, x.answer, x.created_at, u.name from questions x join users u on u.id = x.asked_by where x.matter_id = $1 order by x.created_at, x.id", [m]);
@@ -65,9 +68,10 @@ export class Exporter {
 
   /** The whole firm, as far as this partner may see it. */
   async *firm(me: Session, wrong: string[]): AsyncGenerator<File> {
-    const { f, people, cases, hidden, formats } = await this.db.as(me, async (q) => ({
+    const { f, people, cases, hidden, formats, clients } = await this.db.as(me, async (q) => ({
       f: (await q("select name, keep_years, created_at from firms"))[0], people: await q("select name, email, role, active, created_at from users order by name"),
       cases: await q("select id, title from matters order by created_at, id"), hidden: (await q("select hidden_matters() as n"))[0].n as number,
+      clients: await q("select name, phone, email, address, note, created_at from clients order by lower(name), id"),
       formats: await q("select id, kind, name, body, approved_at, created_at from formats order by name, id"),
     }));
     if (hidden) wrong.push(`${hidden} restricted ${hidden === 1 ? "case is" : "cases are"} not in this copy, because you are not on ${hidden === 1 ? "it" : "them"}. Someone on the case can download it from its page.`);
@@ -78,7 +82,7 @@ export class Exporter {
       wrong.push(...some.map((s) => `${dir}: ${s}`));
     }
     for (const [i, x] of formats.entries()) yield { name: `Formats/${no(i, formats.length)} ${clean(x.name)}.txt`, data: Buffer.from("\ufeff" + this.vault.openFormat(me.firmId, x.id, x.body)) };
-    yield { name: "Firm.json", data: json({ firm: f, people, formats: formats.map(({ id: _, body, ...x }) => x) }) };
+    yield { name: "Firm.json", data: json({ firm: f, people, clients, formats: formats.map(({ id: _, body, ...x }) => x) }) };
     const rows: string[] = [["Time (UTC)", "Person", "Action", "Case", "Details", "Address"].map(cell).join(",")];
     for (let before: string | null = null; ;) {
       const part: any[] = await this.db.as(me, (q) => q("select a.id, a.at, u.name, a.action, m.title, a.detail, a.ip from audit_log a left join users u on u.id = a.user_id left join matters m on m.id = a.matter_id where ($1::bigint is null or a.id < $1) order by a.id desc limit 5000", [before]));
