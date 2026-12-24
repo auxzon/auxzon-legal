@@ -20,7 +20,7 @@ function Updates() {
     <CaseHead id={id} tab="Updates">{lawyer && <button className="primary" onClick={() => setAdd(true)}><Plus size={17} />New update</button>}</CaseHead>
     {data.updates.length ? <div className="grid"><table className="listed"><thead><tr><th>Client</th><th>About</th><th>Language</th><th>Written</th><th>Status</th></tr></thead><tbody>{data.updates.map((u: any) => <tr key={u.id}>
       <td className="main"><Link href={`/cases/${id}/updates/${u.id}`}>{u.client ?? "Client removed"}</Link></td><td data-l="About">{u.date ? `Hearing on ${short(u.date)}` : "Something else"}</td><td data-l="Language">{LANG[u.lang as "en"]}</td><td data-l="Written">{day(u.created_at)}, {u.by}</td><td data-l="Status"><span className="tags"><State u={u} /></span></td></tr>)}</tbody></table></div>
-      : <section className="panel"><Empty as="h2" icon={Mail} title="No updates yet">{lawyer && "Tell the client what happened at a hearing and what comes next."}</Empty></section>}
+      : <section className="panel"><Empty icon={Mail} title="No updates yet">{lawyer && "Tell the client what happened at a hearing and what comes next."}</Empty></section>}
     {add && lawyer && <UpdateDialog id={id} data={data} hearing={data.hearings.some((h: any) => h.id === hearing) ? hearing : undefined} onClose={(u) => { setAdd(false); if (u) router.push(`/cases/${id}/updates/${u}`); else if (hearing) router.replace(`/cases/${id}/updates`); }} />}
   </>;
 }

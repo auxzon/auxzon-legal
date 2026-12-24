@@ -30,8 +30,8 @@ export function Avatar({ name, off }: { name: string; off?: boolean }) {
 }
 export const Panel = ({ title, note, action, children, flush }: { title?: ReactNode; note?: ReactNode; action?: ReactNode; children: ReactNode; flush?: boolean }) =>
   <section className={flush ? "panel flush" : "panel"}>{title && <header><div><h2>{title}</h2>{note && <p className="soft">{note}</p>}</div>{action}</header>}<div className="body">{children}</div></section>;
-export const Empty = ({ icon: Icon, title, as: H = "h3", children }: { icon: ComponentType<{ size?: number; strokeWidth?: number }>; title: string; as?: "h2" | "h3"; children?: ReactNode }) =>
-  <div className="empty"><Icon size={28} strokeWidth={1.5} /><H>{title}</H>{children && <div className="soft">{children}</div>}</div>;
+export const Empty = ({ icon: Icon, title, children }: { icon: ComponentType<{ size?: number; strokeWidth?: number }>; title: string; children?: ReactNode }) =>
+  <div className="empty"><Icon size={28} strokeWidth={1.5} /><h2>{title}</h2>{children && <div className="soft">{children}</div>}</div>;
 export const Loading = ({ rows = 5 }: { rows?: number }) => <div className="loading" role="status" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <i key={i} />)}</div>;
 export const Problem = ({ children }: { children: ReactNode }) => <p className="error" role="alert">{children}</p>;
 

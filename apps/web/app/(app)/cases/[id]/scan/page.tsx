@@ -64,7 +64,7 @@ export default function Scan() {
           <button className="icon" disabled={a.busy || i === shots.length - 1} aria-label={`Move page ${i + 1} down`} title="Move down" onClick={() => move(i, 1)}><ArrowDown size={18} /></button>
           <button className="icon" disabled={a.busy} aria-label={`Take page ${i + 1} again`} title="Take again" onClick={() => open(camera, s.id)}><Camera size={18} /></button>
           <button className="icon" disabled={a.busy} aria-label={`Remove page ${i + 1}`} title="Remove" onClick={() => setShots((l) => l.filter((x) => x.id !== s.id))}><Trash2 size={18} /></button></span></span></li>)}</ul>
-        : <Empty as="h2" icon={Camera} title="No pages yet"><p>Lay the page flat in good light, and fill the picture with it. The photos stay on this screen until you add them to the case.</p><div className="pick">{buttons}</div></Empty>}</Panel>
+        : <Empty icon={Camera} title="No pages yet"><p>Lay the page flat in good light, and fill the picture with it. The photos stay on this screen until you add them to the case.</p><div className="pick">{buttons}</div></Empty>}</Panel>
       {(now || a.note) && <div className="said">{now && <p role="status">{now}</p>}{a.note}</div>}
       {any && <><div className="pick">{buttons}</div><Panel title="Add to the case"><Field label="Name of the document" value={name} maxLength={150} onChange={(e) => setName(e.target.value)} />
         <p className="soft key">Check that every page is sharp and complete before you put the paper away.</p></Panel></>}

@@ -17,9 +17,9 @@ export default function Find() {
     <CaseHead id={id} tab="Search" />
     <form className="find" role="search" onSubmit={go}><div className="search"><Search size={16} aria-hidden="true" /><input name="words" type="search" required minLength={2} maxLength={200} aria-label="Words to find in this case" placeholder="Words in this case's papers, in English or Malayalam" /></div><button className="primary" disabled={a.busy}>{a.busy ? "Searching…" : "Search"}</button></form>
     {a.note}
-    {!r ? <Panel><Empty as="h2" icon={Search} title="Find a page by its words"><p>Shows pages that contain every word you type. Nothing is sent to AI.</p></Empty></Panel>
+    {!r ? <Panel><Empty icon={Search} title="Find a page by its words"><p>Shows pages that contain every word you type. Nothing is sent to AI.</p></Empty></Panel>
       : <Panel flush title={r.total ? plural(r.total, "page") + " found" : "Results"} note={[r.total > r.hits.length && `Showing the first ${r.hits.length}. Add a word to narrow it down.`, r.unread > 0 && `${plural(r.unread, "page")} not read yet could not be searched.`].filter(Boolean).join(" ")}>
         {r.hits.length ? <ul className="list hits">{r.hits.map((h) => <li key={`${h.doc}-${h.n}`}><Link href={`/cases/${id}/documents/${h.doc}?page=${h.n}`}><span><b>{h.title}, page {h.n}</b><small>{h.before}<mark className="spot">{h.hit}</mark>{h.after}</small></span></Link></li>)}</ul>
-          : <Empty as="h2" icon={SearchX} title={`No page contains “${r.words}”`}><p>Try fewer words, or only the beginning of a word.</p></Empty>}</Panel>}
+          : <Empty icon={SearchX} title={`No page contains “${r.words}”`}><p>Try fewer words, or only the beginning of a word.</p></Empty>}</Panel>}
   </>;
 }
