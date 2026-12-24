@@ -1150,3 +1150,16 @@ test("a cited judgment stays unverified until an advocate says where they read i
   const n4 = (await save(rows.slice(0, 2), n3)).json.n; assert.equal((await get()).cited[0].state, "verified"); assert.equal((await mark(jr, { n: n4 }, "/undo")).status, 200); assert.equal((await get()).cited[0].state, "none"); assert.equal((await mark(jr, { n: n4 })).status, 201); assert.equal((await ok({}, n4)).status, 200);
   const z = unzipSync((await senior.call("GET", `/matters/${caseD}/export`)).buf), data = JSON.parse(Buffer.from(Object.entries(z).find(([k]) => k.endsWith("Case data.json"))![1]).toString()); assert.ok(JSON.stringify(data).includes('"judgmentsVerified":[{"cite":"Alpha Traders'));
 });
+
+test("finding by name and the summary of a case show each person only what is theirs", async () => {
+  const m = (await senior.call("POST", "/matters", { title: "Zebrawood v. Quillfeather", caseNumber: "O.S. 9001 of 2026" })).json.id, at = `/matters/${m}`, find = async (p: Person, words = "zebrawood") => (await p.call("POST", "/find", { words })).json;
+  const { d } = await add(senior, m, "Zebrawood lease.txt", "The rent is due on the first day."), c = (await senior.call("POST", "/clients", { name: "Zebrawood Traders", matterId: m })).json; assert.ok(c.id, JSON.stringify(c));
+  assert.equal((await senior.call("POST", `${at}/tasks`, { title: "Zebrawood inventory", body: "", assignee: senior.id, due: inDays(-1) })).status, 201); assert.equal((await senior.call("POST", `${at}/hearings`, { date: inDays(3), time: "10:30", purpose: "Evidence" })).status, 201); assert.equal((await senior.call("POST", `${at}/hearings`, { date: inDays(-3) })).status, 201);
+  const mine = await find(senior); assert.deepEqual([mine.cases[0].id, mine.clients[0].id, mine.papers[0].id, mine.tasks[0].title], [m, c.id, d, "Zebrawood inventory"]); assert.equal((await find(senior, "9001  ZEBRA")).cases.length, 1, "every word counts, in any order"); assert.equal((await find(senior, "zebra%")).cases.length, 0, "signs are not wildcards");
+  for (const p of [B, other, intern]) assert.deepEqual(await find(p), { cases: [], clients: [], papers: [], tasks: [] }); assert.equal((await senior.call("POST", "/find", { words: "z" })).status, 400);
+  const now = (await senior.call("GET", at)).json; assert.deepEqual([now.next.date, now.next.time, now.owed, now.tasks, now.late, now.events, now.fresh, now.drafts, now.approved], [inDays(3), "10:30", 1, 1, 1, 0, 0, 0, 0]);
+  for (const p of [B, other, intern]) assert.equal((await p.call("GET", at)).status, 404);
+  // On the case, an intern sees its papers and dates, but not a task between two others.
+  await senior.call("POST", `${at}/people`, { userId: intern.id }); const seen = (await intern.call("GET", at)).json, got = await find(intern); assert.equal(seen.next.date, inDays(3)); assert.deepEqual([seen.tasks, seen.late, got.tasks.length, got.papers.length, got.cases.length], [0, 0, 0, 1, 1]);
+  await A.call("PATCH", at, { restricted: true }); assert.equal((await find(A)).cases.length, 1, "whoever restricts a case stays on it");
+});

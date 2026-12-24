@@ -10,12 +10,19 @@ export class ApiError extends Error { constructor(public status: number, message
 export async function api<T = any>(path: string, method = "GET", body?: unknown): Promise<T> {
   const form = body instanceof FormData;
   let r: Response;
-  try { r = await fetch("/api" + path, { method, body: form ? body : body ? JSON.stringify(body) : undefined, headers: body && !form ? { "content-type": "application/json" } : {}, cache: "no-store" }); }
+  const go = () => fetch("/api" + path, { method, body: form ? body : body ? JSON.stringify(body) : undefined, headers: body && !form ? { "content-type": "application/json" } : {}, cache: "no-store" });
+  // Looking something up is safe to ask twice, so one lost connection is not shown to anyone. A change is never sent twice.
+  const lost = (x: Response) => x.status >= 500 && !x.headers.get("content-type")?.includes("json");
+  try { r = await go().catch((e) => { if (method !== "GET") throw e; return new Promise((ok) => setTimeout(ok, 400)).then(go); }); if (method === "GET" && lost(r)) r = await go(); }
   catch { throw new ApiError(0, "Could not reach the server. Check your connection."); }
   const data = await r.json().catch(() => null);
   if (!r.ok) throw new ApiError(r.status, data?.message ?? "Something went wrong. Please try again.");
   return data;
 }
+
+/** Signing in leads back to the page someone was on, or the link in an email that they opened. Kept for this browser tab only. */
+export const toSignIn = (where: "/login" | "/two-step" = "/login") => { try { sessionStorage.setItem("back", location.pathname + location.search); } catch {} location.href = where; };
+export const signedIn = () => { let to = "/"; try { to = sessionStorage.getItem("back") ?? "/"; sessionStorage.removeItem("back"); } catch {} location.href = /^\/(?![/\\])/.test(to) ? to : "/"; };
 
 /** Loads data for a page. Someone who is no longer signed in goes to the sign-in page. */
 export function useApi<T = any>(path: string | null) {
@@ -23,7 +30,7 @@ export function useApi<T = any>(path: string | null) {
   const reload = useCallback(async () => {
     if (!path) return;
     try { setData(await api<T>(path)); setError(""); }
-    catch (e: any) { if (e.status === 401) location.href = "/login"; else setError(e.message); }
+    catch (e: any) { if (e.status === 401) toSignIn(); else setError(e.message); }
   }, [path]);
   useEffect(() => { reload(); }, [reload]);
   return { data, error, reload };

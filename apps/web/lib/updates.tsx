@@ -14,7 +14,7 @@ export function State({ u }: { u: { status: string; how: string | null; job: str
 /** What to tell, to whom, and in which language. AI writes it, or the person does. */
 export function UpdateDialog({ id, data, hearing, onClose }: { id: string; data: any; hearing?: string; onClose: (u?: string) => void }) {
   const can = data.ai && data.allowed, [ai, setAi] = useState<boolean>(can);
-  return <Dialog title="New update for a client" onClose={() => onClose()}>{!data.clients.length ? <><p>No client is on this case yet. <Link href={`/cases/${id}`}>Add the client</Link> on the Documents page first.</p><div className="foot"><button onClick={() => onClose()}>Close</button></div></>
+  return <Dialog title="New update for a client" onClose={() => onClose()}>{!data.clients.length ? <><p>No client is on this case yet. <Link href={`/cases/${id}`}>Add the client</Link> on the Overview page first.</p><div className="foot"><button onClick={() => onClose()}>Close</button></div></>
     : <Form label={ai ? "Write with AI" : "Continue"} onCancel={() => onClose()} submit={async (v) => onClose((await api(`/matters/${id}/updates`, "POST", { ...v, ai })).id)}>
       <div className="two"><Select label="Client" name="clientId" required defaultValue={data.clients.length === 1 ? data.clients[0].id : ""}><option value="" disabled>Choose a client</option>{data.clients.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>
         <Select label="Language" name="lang" defaultValue="en">{Object.entries(LANG).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></div>

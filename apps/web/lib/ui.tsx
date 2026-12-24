@@ -1,7 +1,7 @@
 "use client";
 import { Check, ChevronDown, Ellipsis, Eye, EyeOff, FileText, LoaderCircle, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ComponentType, createContext, FormEvent, Fragment, ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, Tone, User } from "./api";
 
@@ -15,18 +15,13 @@ export const useTools = () => useContext(Tools);
 export const Mark = ({ size = 28 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="4" fill="#17427f" /><path d="M9 7h10l5 5v13H9z" fill="#fff" /><path d="M19 7v5h5" fill="#a9bfdd" /><path d="M12 16h9M12 20h9" stroke="#17427f" strokeWidth="2" /></svg>;
 
 /** Title, facts and actions at the top of a page. */
-export function Head({ title, crumbs, tags, sub, children }: { title: string; crumbs?: [string, string][]; tags?: ReactNode; sub?: ReactNode; children?: ReactNode }) {
-  useEffect(() => { document.title = `${title} | Auxzon Legal`; }, [title]);
+export function Head({ title, silent, crumbs, tags, sub, children }: { title: string; silent?: boolean; crumbs?: [string, string][]; tags?: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+  useEffect(() => { if (!silent) document.title = `${title} | Auxzon Legal`; }, [title, silent]);
   return <header className="head">
     <div>{crumbs && <nav className="crumbs" aria-label="Where you are">{crumbs.map(([href, label], i) => <Fragment key={href}>{i > 0 && <span aria-hidden="true">/</span>}<Link href={href}>{label}</Link></Fragment>)}</nav>}
       <h1>{title}{tags && <span className="tags">{tags}</span>}</h1>{sub && <p className="sub">{sub}</p>}</div>
     {children && <div className="acts">{children}</div>}
   </header>;
-}
-/** The parts of one case. */
-export function CaseTabs({ id }: { id: string }) {
-  const at = usePathname();
-  return <nav className="tabs" aria-label="Parts of this case">{[[`/cases/${id}`, "Documents"], [`/cases/${id}/hearings`, "Hearings"], [`/cases/${id}/tasks`, "Tasks"], [`/cases/${id}/chronology`, "Chronology"], [`/cases/${id}/ask`, "Ask"], [`/cases/${id}/search`, "Search"], [`/cases/${id}/drafts`, "Drafts"], [`/cases/${id}/updates`, "Updates"]].map(([href, label]) => <Link key={href} href={href!} aria-current={at === href || (["Drafts", "Tasks", "Updates"].includes(label!) && at.startsWith(href + "/")) ? "page" : undefined}>{label}</Link>)}</nav>;
 }
 export const Badge = ({ tone = "plain", busy, children }: { tone?: Tone; busy?: boolean; children: ReactNode }) => <span className={`badge ${tone}`}>{busy && <LoaderCircle size={13} className="spin" aria-hidden="true" />}{children}</span>;
 export function Avatar({ name, off }: { name: string; off?: boolean }) {
@@ -36,7 +31,7 @@ export function Avatar({ name, off }: { name: string; off?: boolean }) {
 export const Panel = ({ title, note, action, children, flush }: { title?: ReactNode; note?: ReactNode; action?: ReactNode; children: ReactNode; flush?: boolean }) =>
   <section className={flush ? "panel flush" : "panel"}>{title && <header><div><h2>{title}</h2>{note && <p className="soft">{note}</p>}</div>{action}</header>}<div className="body">{children}</div></section>;
 export const Empty = ({ icon: Icon, title, children }: { icon: ComponentType<{ size?: number; strokeWidth?: number }>; title: string; children?: ReactNode }) =>
-  <div className="empty"><Icon size={28} strokeWidth={1.5} /><h3>{title}</h3>{children && <div className="soft">{children}</div>}</div>;
+  <div className="empty"><Icon size={28} strokeWidth={1.5} /><h2>{title}</h2>{children && <div className="soft">{children}</div>}</div>;
 export const Loading = ({ rows = 5 }: { rows?: number }) => <div className="loading" role="status" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <i key={i} />)}</div>;
 export const Problem = ({ children }: { children: ReactNode }) => <p className="error" role="alert">{children}</p>;
 
@@ -45,6 +40,18 @@ export function useAction() {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const run = async (fn: () => Promise<unknown>) => { if (busy) return; setBusy(true); setError(""); try { await fn(); } catch (e: any) { setError(e.message); } finally { setBusy(false); } };
   return { busy, run, note: error ? <Problem>{error}</Problem> : null };
+}
+let unsaved = false;
+export const hold = (on: boolean) => { unsaved = on; };
+export const mayLeave = () => !unsaved || window.confirm("Leave without saving your changes?");
+/** Words typed and not saved yet: leaving the page asks first. */
+export function useUnsaved(on: boolean) {
+  useEffect(() => {
+    if (!on) return; unsaved = true;
+    const stay = (e: BeforeUnloadEvent) => e.preventDefault(), link = (e: MouseEvent) => { const a = (e.target as Element).closest?.("a[href]"); if (a && !a.hasAttribute("target") && !a.getAttribute("href")!.startsWith("/api/") && !e.ctrlKey && !e.metaKey && !mayLeave()) { e.preventDefault(); e.stopPropagation(); } };
+    addEventListener("beforeunload", stay); document.addEventListener("click", link, true);
+    return () => { unsaved = false; removeEventListener("beforeunload", stay); document.removeEventListener("click", link, true); };
+  }, [on]);
 }
 export function Form({ submit, label, children, onDone, onCancel }: { submit: (v: Record<string, string>) => Promise<unknown>; label: string; children: ReactNode; onDone?: () => void; onCancel?: () => void }) {
   const a = useAction();
@@ -110,6 +117,11 @@ export function Menu({ label, items, trigger }: { label: string; items: Item[]; 
   </>;
 }
 
+/** "New case" and the like, chosen from the search box: the address ends in ?new=1, and the page opens its own form. */
+export function useNew(open: () => void) {
+  const on = useSearchParams().get("new") === "1", router = useRouter(), path = usePathname();
+  useEffect(() => { if (on) { open(); router.replace(path, { scroll: false }); } }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
+}
 /** The token arrives after # in an emailed link. It is taken out of the address bar as soon as it is read. */
 export function useLinkToken() {
   const [t, setT] = useState<string | null>(null);
@@ -122,12 +134,11 @@ export function Card({ title, sub, children }: { title: string; sub?: string; ch
   useEffect(() => { document.title = `${title} | Auxzon Legal`; }, [title]);
   return <div className="gate">
     <main><p className="brand"><Mark size={32} />Auxzon Legal</p><div className="card"><h1>{title}</h1>{sub && <p className="lead">{sub}</p>}{children}</div><p className="base">Two-step sign-in is required for every account.</p></main>
-    <aside><div><h2>Case documents, organised and ready to use</h2><ul>{["Every page of a case file in one place, typed or scanned", "AI turns scanned pages into text, and your team checks it against the page", "Access by role and by case, with a record of who opened what"].map((t) => <li key={t}><Check size={18} aria-hidden="true" />{t}</li>)}</ul></div><Preview /></aside>
+    <aside><div><h2>From the case bundle to the first draft</h2><ul>{["A chronology where every date points to its page", "First drafts in your firm’s own format, for your advocates to check and approve", "Access by role and by case, with a record of who opened what"].map((t) => <li key={t}><Check size={18} aria-hidden="true" />{t}</li>)}</ul></div><Preview /></aside>
   </div>;
 }
 /** A small picture of the product. The case is invented. */
-const Preview = () => <div className="preview" aria-hidden="true">
-  <header><b>Mathew v. Coastal Builders</b><Badge tone="good">Open</Badge></header>
-  <table><thead><tr><th>Document</th><th className="num">Pages</th><th>Reading</th></tr></thead><tbody>{([["Agreement for sale", 14, "good", "Read"], ["Advance receipt", 1, "info", "1 to check"], ["Lawyer’s notice", 3, "good", "Read"], ["Bank statement", 22, "good", "Read"], ["Written statement", 18, "warn", "4 of 18 not read"]] as [string, number, Tone, string][]).map(([n, c, t, l]) => <tr key={n}><td><FileText size={16} />{n}</td><td className="num">{c}</td><td><Badge tone={t}>{l}</Badge></td></tr>)}</tbody></table>
+const Preview = () => <div className="preview" aria-hidden="true"><header><b>Mathew v. Coastal Builders</b><Badge tone="good">Open</Badge></header>
+  <ol>{([["14 Mar 2025", "Agreement for sale signed. Balance due in six months.", "Agreement for sale, page 2", "good", "Accepted"], ["2 Sep 2025", "Buyer asks for two more months to arrange the loan.", "Letter, page 1", "good", "Accepted"], ["1 Oct 2025", "Seller’s lawyer sends a notice ending the agreement.", "Lawyer’s notice, page 3", "warn", "To review"]] as [string, string, string, Tone, string][]).map(([d, what, src, tone, state]) => <li key={d}><time>{d}</time><div><p>{what}</p><small><FileText size={13} />{src}</small></div><Badge tone={tone}>{state}</Badge></li>)}</ol>
 </div>;
 export { api };

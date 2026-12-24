@@ -9,7 +9,10 @@ export interface Task { id: string; matter_id: string; matter: string; title: st
 const STATE: Record<Task["status"], [Tone, string]> = { open: ["plain", "To do"], submitted: ["info", "Handed in"], returned: ["warn", "Returned"], approved: ["good", "Approved"] };
 export const State = ({ t }: { t: Task }) => <span className="tags"><Badge tone={STATE[t.status][0]}>{STATE[t.status][1]}</Badge>{t.late && <Badge tone="bad">Late</Badge>}{t.away && t.status !== "approved" && <Badge tone="bad">Not on the case</Badge>}</span>;
 
-export const TaskTable = ({ list, inCase }: { list: Task[]; inCase?: boolean }) => <div className="grid"><table className="listed"><thead><tr><th>Task</th><th>For</th><th>Given by</th><th>Due</th><th>Status</th></tr></thead><tbody>{list.map((t) => <tr key={t.id}>
+/** Tasks in a narrow place: what, whose, and by when. */
+export const TaskList = ({ list, inCase }: { list: Task[]; inCase?: boolean }) => <ul className="list">{list.map((t) => <li key={t.id}><Link href={`/cases/${t.matter_id}/tasks/${t.id}`}><span><b>{t.title}</b><small>{[!inCase && t.matter, t.mine ? "For you" : `For ${t.for}`, t.due ? `due ${short(t.due)}` : "no due date"].filter(Boolean).join(", ")}</small></span><State t={t} /></Link></li>)}</ul>;
+
+export const TaskTable = ({ list, inCase }: { list: Task[]; inCase?: boolean }) => <div className="grid"><table className="listed brief"><thead><tr><th>Task</th><th>For</th><th>Given by</th><th>Due</th><th>Status</th></tr></thead><tbody>{list.map((t) => <tr key={t.id}>
   <td className="main"><Link href={`/cases/${t.matter_id}/tasks/${t.id}`}>{t.title}</Link>{!inCase && <small>{t.matter}</small>}</td><td data-l="For">{t.mine ? "You" : t.for}</td><td data-l="Given by">{t.given ? "You" : t.by}</td><td data-l="Due" className="when">{t.due ? short(t.due) : <span className="soft">No date</span>}</td><td data-l="Status"><State t={t} /></td></tr>)}</tbody></table></div>;
 
 /** A new task or a change. Without a case, it asks for one first, since only people on a case can be given its work. */

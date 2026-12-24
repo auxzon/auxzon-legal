@@ -4,7 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { day, plural, size, useApi } from "@/lib/api";
 import { FULL, Shot, shot, toPdf } from "@/lib/scan";
-import { api, Empty, Field, Head, Loading, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
+import { hold, api, Empty, Field, Head, Loading, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
 
 export default function Scan() {
   const { id } = useParams<{ id: string }>(), me = useMe(), router = useRouter(), { toast, confirm } = useTools(), { data: m, error } = useApi(`/matters/${id}`), [shots, setShots] = useState<Shot[]>([]), [name, setName] = useState(() => `Scan ${day(new Date().toISOString())}`), [now, setNow] = useState(""), a = useAction();
@@ -17,7 +17,7 @@ export default function Scan() {
       const l = (e.target as Element).closest?.("a[href]") as HTMLAnchorElement | null; if (!l || l.origin !== location.origin || l.target || l.hash || e.ctrlKey || e.metaKey || done.current) return;
       e.preventDefault(); e.stopPropagation(); drop(l.pathname + l.search);
     };
-    addEventListener("beforeunload", leave); document.addEventListener("click", link, true); return () => { removeEventListener("beforeunload", leave); document.removeEventListener("click", link, true); };
+    hold(true); addEventListener("beforeunload", leave); document.addEventListener("click", link, true); return () => { hold(false); removeEventListener("beforeunload", leave); document.removeEventListener("click", link, true); };
   });
   // The back button of a phone, too: one extra step is kept in the history while there are pages.
   const ask = useRef(() => {});

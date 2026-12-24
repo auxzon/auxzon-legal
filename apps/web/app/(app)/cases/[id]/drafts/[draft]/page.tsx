@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { day, plural, ROLE, Role, useApi, working } from "@/lib/api";
 import { Compare } from "@/lib/compare";
 import { Source, Sources } from "@/lib/sources";
-import { api, Badge, CaseTabs, Dialog, Field, Form, Head, Loading, Menu, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Dialog, Field, Form, Head, Loading, Menu, Problem, Select, Switch, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 
 interface Line { id: string; k: string; text: string; sources: Source[]; lost: number }
 interface Cited { line: string; text: string; state: "none" | "changed" | "verified"; by?: string; at?: string; source?: string }
@@ -15,10 +15,10 @@ const KIND: [string, string][] = [["para", "Numbered paragraph"], ["plain", "Unn
 const who = (v: Version) => (v.origin === "ai" ? `AI, asked by ${v.by}` : `${v.by}, ${ROLE[v.as_role].toLowerCase()}`);
 
 export default function Draft() {
-  const { id, draft } = useParams<{ id: string; draft: string }>(), router = useRouter(), me = useMe(), { toast, confirm } = useTools(), [v, setV] = useState(0), [against, setAgainst] = useState(0), [edit, setEdit] = useState<{ base: number; lines: Line[] } | null>(null), [closed, setClosed] = useState(false), [on, setOn] = useState<string | null>(null), a = useAction();
-  const base = `/matters/${id}/drafts/${draft}`, { data: d, error, reload } = useApi(base + (v ? `?v=${v}` : "")), { data: old } = useApi(against ? `${base}?v=${against}` : null), busy = working(d?.job), dirty = !!edit;
+  const { id, draft } = useParams<{ id: string; draft: string }>(), router = useRouter(), me = useMe(), { toast, confirm } = useTools(), [v, setV] = useState(0), [against, setAgainst] = useState(0), [edit, setEdit] = useState<{ was: Line[]; base: number; lines: Line[] } | null>(null), [closed, setClosed] = useState(false), [on, setOn] = useState<string | null>(null), a = useAction();
+  const base = `/matters/${id}/drafts/${draft}`, { data: d, error, reload } = useApi(base + (v ? `?v=${v}` : "")), { data: old } = useApi(against ? `${base}?v=${against}` : null), busy = working(d?.job);
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  useEffect(() => { if (!dirty) return; const f = (e: BeforeUnloadEvent) => e.preventDefault(); addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f); }, [dirty]);
+  useUnsaved(!!edit && JSON.stringify(edit.lines) !== JSON.stringify(edit.was));
   if (error && !d) return <Problem>{error === "Not found." ? "This draft does not exist, or you are not assigned to the case." : error}</Problem>;
   if (!d) return <Loading />;
   const c = d.matter, versions: Version[] = d.versions, last = versions[0]?.n ?? 0, cur = versions.find((x) => x.n === d.n), newest = d.n === last, lead = me.role === "partner" || me.role === "senior", lawyer = lead || me.role === "junior", ever = versions.some((x) => x.approved_by), lines: Line[] = d.lines, comments: Comment[] = d.comments, left = comments.filter((x) => !x.resolved_at).length, shown = comments.filter((x) => closed || !x.resolved_at), here = new Set(lines.map((l) => l.id)), gone = shown.filter((x) => !here.has(x.line));
@@ -32,11 +32,10 @@ export default function Draft() {
       {!edit && <>
         {cur && <a className="button" href={`/api${base}/word?v=${d.n}`}><Download size={16} />Word</a>}
         {cur && <a className="button" href={`/api${base}/pdf?v=${d.n}`}><Download size={16} />PDF</a>}
-        {cur && newest && !against && lawyer && <button onClick={() => { setEdit({ base: d.n, lines }); }}><Pencil size={16} />Edit</button>}
+        {cur && newest && !against && lawyer && <button onClick={() => { setEdit({ was: lines, base: d.n, lines }); }}><Pencil size={16} />Edit</button>}
         {cur && newest && !against && lead && !cur.approved_by && <button className="primary" disabled={!!d.stops.length} onClick={approve}><BadgeCheck size={16} />Approve</button>}
         <Menu label="More actions for this draft" items={[...(cur ? [{ label: "Word with sources, for the office", icon: FileText, href: `/api${base}/word?v=${d.n}&notes=1` }, { label: "PDF with sources, for the office", icon: FileText, href: `/api${base}/pdf?v=${d.n}&notes=1` }] : []), ...(lead || (d.mine && !ever) ? [{ label: "Delete draft", icon: Trash2, danger: true, run: () => confirm({ title: "Delete this draft?", body: "All its versions will be deleted for everyone.", action: "Delete", run: async () => { await api(base, "DELETE"); router.push(`/cases/${id}/drafts`); toast("Draft deleted"); } }) }] : [])]} /></>}
     </Head>
-    <CaseTabs id={id} />
     {!edit && a.note}
     {busy && <p className="note info" role="status"><Badge tone="info" busy>Drafting</Badge>The AI is writing the first draft. This can take several minutes. You can leave this page.</p>}
     {!busy && !cur && <div className="note bad"><p>The draft was not written. {d.job?.message}</p>{lawyer && c.ai_allowed && <p style={{ marginTop: 10 }}><button disabled={a.busy} onClick={() => a.run(async () => { await api(base + "/again", "POST"); await reload(); })}><RotateCcw size={16} />Try again</button></p>}</div>}
