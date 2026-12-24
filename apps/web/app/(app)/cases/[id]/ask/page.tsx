@@ -27,7 +27,7 @@ export default function Ask() {
     {a.note}
     {!list.length ? <Panel><Empty icon={MessageSquareText} title="No questions yet"><p>Questions and answers are kept here for the people on this case.</p></Empty></Panel>
       : <Panel flush><ul>{list.map((q) => { const busy = working(q as any), again = can && !busy, unsure = q.lines?.some((l) => l.kind === "fact" && !l.sources.some((s) => s.check !== "missing")); return <li key={q.id} className="entry"><div>
-        <h3>{q.question}</h3><p className="line soft">{q.by}, {day(q.at)}{busy && <Badge tone="info" busy>{q.lines ? "Answering again" : "Answering"}</Badge>}{q.old && !busy && <Badge tone="warn">Papers changed since</Badge>}{unsure && <Badge tone="bad">Has an unsupported statement</Badge>}</p>
+        <h2>{q.question}</h2><p className="line soft">{q.by}, {day(q.at)}{busy && <Badge tone="info" busy>{q.lines ? "Answering again" : "Answering"}</Badge>}{q.old && !busy && <Badge tone="warn">Papers changed since</Badge>}{unsure && <Badge tone="bad">Has an unsupported statement</Badge>}</p>
         {q.status === "failed" && <p className="bad-line" role="status">{q.lines ? "The new attempt failed" : "Not answered"}. {q.message}</p>}
         {q.withdrawn && !busy && <p className="soft">The answer was removed because a paper it rested on, or may have rested on, was deleted.{can && " You can ask again."}</p>}
         {q.lines && <ul className="answer">{q.lines.map((l, i) => <li key={i} className={l.kind}>{l.kind === "none" && <Badge>Not in the papers</Badge>}<p>{l.text}</p>{l.kind === "fact" && <Sources id={id} list={l.sources} />}</li>)}</ul>}
