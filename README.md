@@ -22,6 +22,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
 | Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
+| Tasks | Work given to someone on a case, handed in, then approved or returned with comments |
 | Activity log | Who did what, with a check that detects altered entries |
 | Data | Download of a whole case or firm, deletion after a waiting time that a partner can stop, a list of closed cases past the firm's own period |
 | Support access | Off. A partner can let our support team look at one case, for up to 3 days, without changing anything |
@@ -100,6 +101,7 @@ apps/api          NestJS API
   src/backup.ts   Encrypted backup, restore, and a check that everything opens
   src/clients.ts  Clients, parties and the conflict check
   src/hearings.ts Hearings, the calendar and email reminders
+  src/tasks.ts    Tasks, handing in and review
   src/keep.ts     Retention and deletion of cases and firms
   src/export.ts   Download of a whole case or firm
   src/support.ts  Support access, given by the firm
@@ -219,6 +221,14 @@ The check opens every file and key and verifies every activity log. After a rest
 
 - Dates are entered by hand. The app does not read the court's website or cause list.
 - One email goes out from 18:00 India time to each person on a case that is listed the next day or a week later. It has the number of hearings and the first time, never the case. If the server was down in the evening, it is sent before 09:00.
+
+## Tasks
+
+- Partners, seniors and juniors give tasks. Only people on the case can get them.
+- A task is seen by the person who has it, the person who gave it, and partners and seniors who can open the case.
+- The person who gave a task, a partner or a senior approves or returns it. Nobody approves their own work, except a task they set themselves. The database enforces this.
+- Approving a task does not approve a draft for court. That is done on the draft.
+- What is written in a task is encrypted like the notes of a case. Its title is not, so keep titles plain. Emails name neither the case nor the task.
 
 ## Alerts
 
