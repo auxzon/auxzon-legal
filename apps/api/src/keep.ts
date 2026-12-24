@@ -21,7 +21,7 @@ export class Eraser implements OnApplicationBootstrap, BeforeApplicationShutdown
     await this.db.anyone((q) => q("select sweep()"));
     for (const d of await this.db.anyone((q) => q<{ kind: string; id: string }>("select * from due_deletions()"))) try {
       if (d.kind === "case") { if (!(await this.db.anyone((q) => q("select erase_matter($1) as done", [d.id])))[0].done) continue; }
-      else { const who = await this.db.anyone((q) => q("select * from erase_firm($1)", [d.id])); if (!who.length) continue; for (const p of who) this.mail.later(p.email, "Your firm's account was deleted", `${p.firm} and everything in it has been deleted from Auxzon Legal, as a partner asked. Encrypted backups that still hold it are removed as they expire.`); }
+      else { const who = await this.db.anyone((q) => q("select * from erase_firm($1)", [d.id])); if (!who.length) continue; for (const p of who) this.mail.later(p.email, "Your firm's account was deleted", `${p.firm} and everything in it has been deleted from Auxzon Legal, as a partner asked. Only invoices for payments are kept, as tax law asks. Encrypted backups that still hold it are removed as they expire.`); }
       // Kept outside the database: after restoring an older backup, these have to be deleted again.
       console.log(`DELETED ${d.kind} ${d.id}`);
     } catch (e: any) { this.alerts.raise("deletion", `Deleting ${d.kind} ${d.id} did not work: ${e.message}. It is tried again every ten minutes.`); }
@@ -83,6 +83,7 @@ export class KeepController {
   async close(@Me() me: Session) {
     const { at, firm, to } = await this.db.as(me, async (q) => {
       const [f] = await q("select name, delete_after from firms"); if (f.delete_after) throw new BadRequestException("The account is already going to be deleted.");
+      if ((await q("select 1 from subscriptions where status in ('active', 'failing')")).length) throw new BadRequestException("Cancel your plan first, under Plan and usage, so that no more payments are taken.");
       const [{ at }] = await q("select schedule_firm(true) as at") as [{ at: Date | null }]; if (!at) throw new BadRequestException("This account cannot be deleted.");
       await audit(q, me, "firm.delete_planned", { detail: { on: at } });
       return { at, firm: f.name as string, to: await q("select email from users where active") };

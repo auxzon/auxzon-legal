@@ -29,6 +29,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
 | Storage | 5 GB on trial, 50 GB for a single advocate, 200 GB for a professional plan and 1,000 GB for a firm. Partners see how much is used |
 | Plans | A new firm gets a 30-day trial for 5 people. Our support team sets the plan, last day, places and AI allowance. When a plan ends, the firm keeps everything it has and only new work stops |
+| Payments | Monthly payment, GST invoices, failed payments and cancelling, tried with a stand-in only. No real payment company is connected |
 | AI usage | Partners see what the firm used each month. A monthly allowance stops new AI work when it is used up, with a warning at 80%. Our support team sees the cost for each firm and can change its allowance |
 | Sample case | An invented case with papers, chronology, answer, draft, dates and a task, to look around without real papers or AI. Added in one click and deleted at once |
 | Judgments cited | Each draft lists the judgments it names. All are "Not verified" until an advocate says where they read them. Answers and chronology entries that name one carry the same mark. The app does not look judgments up |
@@ -117,6 +118,8 @@ apps/api          NestJS API
   src/hearings.ts Hearings, the calendar and email reminders
   src/orders.ts   Next dates and directions read from orders
   src/plans.ts    What still works when a plan is over, and the reminders
+  src/billing.ts  Choosing and paying for a plan, and the stand-in for the payment company
+  src/gst.ts      States, the tax rate and the check of a GSTIN
   src/usage.ts    AI usage and the monthly allowance
   src/sample.ts   The sample case. Its text is in src/sample-case.ts
   src/citations.ts  Finds the judgments a draft names, and whether each is verified
@@ -273,10 +276,23 @@ The check opens every file and key and verifies every activity log. After a rest
 ## Plans, trial and places
 
 - A new firm starts on a trial of 30 days with 5 places. **Firms that already exist when `016_plans.sql` runs start the same trial that day**, with enough places for everyone they have.
-- Partners see the plan under Plan and usage. Our support team changes it under All firms, with a code. Payments are not connected.
+- Partners see the plan under Plan and usage. Our support team changes it under All firms, with a code.
 - Partners get an email a week before the end, the day before, and once it is over, between 9 am and 6 pm Indian time.
 - When a plan is over, people can still sign in, open, search, download and delete everything, and keep hearing dates up to date. New cases, papers, drafts, tasks and AI work stop, in the app and in the database. Nothing is deleted.
 - An open invitation takes a place. The database refuses one person too many, also when two accept at the same moment. Lowering the number of places removes nobody.
+
+## Payments and invoices
+
+**No real payment company is connected, and no money can move.** `PAYMENTS=none`, the default, shows no prices. `PAYMENTS=test` runs everything against a stand-in, and the server refuses to start with it in production.
+
+- A partner chooses a plan, gives the details for the invoice, and approves a monthly payment on the payment company's page. Card and UPI details never come to us.
+- Prices come from the server's settings, never from the browser. The amount is fixed when the plan is chosen, so a later change of our prices does not touch firms that already pay.
+- Only a signed report from the payment company counts as paid. Each report and each payment counts once. A wrong amount changes nothing and raises an alert.
+- Each payment pays for a month and makes a GST invoice: CGST and SGST for a buyer in our state, IGST for any other. Numbers run without gaps through each financial year. An invoice is stored as it was on the day and does not change.
+- When a payment fails, partners get an email and have a week after the paid month before new work stops. A cancelled plan works to the end of the month that is paid for, and nothing is deleted.
+- A firm has to cancel before it can delete its account. Its invoices stay, because tax law asks us to keep them. They are also in the firm's download of everything.
+
+A real payment company goes in as one class with three methods, `Pay` in `src/billing.ts`. Before that is switched on: a contract with the company, prices, our GST registration, and an accountant's check of the tax rate, the service code, the invoice and what has to be reported. Refunds, credit notes, yearly plans, bank transfer and extra places are not built.
 
 ## AI usage and allowance
 

@@ -33,7 +33,8 @@ Auxzon Legal should **know the case**. The advocate uploads the bundle once. Aft
 | Our own security and AI code audit | Done. It does not replace the outside security test |
 | Real AI test, advocates' ratings | Not done |
 | Hosting, lawyer's review, outside security test | Not done |
-| Legal research, payments, real users | Not started |
+| Payments and GST invoices | Built. Tested only with a stand-in payment company |
+| Legal research, real users | Not started |
 
 ## The whole product
 
@@ -169,8 +170,10 @@ No real client paper goes in before this is complete.
 
 - [x] Monthly AI allowance for each firm, with a warning before the limit
 - [x] Plans, trial and seats, set by our support team
-- [ ] Payments through an Indian gateway: UPI Autopay, cards, bank transfer for firms
-- [ ] GST invoices, renewals, failed payments, cancellation with full export
+- [x] Choosing a plan, monthly payment, renewals, failed payments, cancellation with full export and GST invoices, against a stand-in for the payment company
+- [ ] A real Indian payment company: UPI Autopay and cards. Needs a contract, prices and our GST registration
+- [ ] Accountant checks the invoice, tax rate, service code and reporting
+- [ ] Refunds and credit notes, bank transfer for firms, yearly plans, extra places
 - [x] For us: each firm's AI use and cost, without case content
 - [ ] Rest of the admin panel: health, plans
 - [x] Sample case that a new firm can add in one click

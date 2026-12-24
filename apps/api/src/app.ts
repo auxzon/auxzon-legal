@@ -7,6 +7,7 @@ import helmet from "helmet";
 import { Ai, AI, claude } from "./ai";
 import { Alerts } from "./alerts";
 import { Auth, AuthController } from "./auth";
+import { Billing, BillingController, PAY, Pay, StandInPay } from "./billing";
 import { ChronologyController } from "./chronology";
 import { CONFIG, Config } from "./config";
 import { ClientsController } from "./clients";
@@ -37,15 +38,15 @@ import { UpdatesController } from "./updates";
 import { Vault } from "./vault";
 import { HealthController, Watch } from "./watch";
 
-export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null) {
+export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null, pay: Pay | null = config.PAYMENTS === "test" ? new StandInPay(config.WEB_ORIGIN) : null) {
   @Module({
     imports: [ThrottlerModule.forRoot([{ limit: 300, ttl: 60_000 }])],
-    controllers: [HealthController, FindController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, HearingsController, TasksController, OrdersController, UpdatesController, KnowledgeController, SampleController, UsageController, FirmsController, MattersController],
-    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Reminders, Plans, Exporter, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, { provide: AI, useValue: ai },
+    controllers: [HealthController, FindController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, HearingsController, TasksController, OrdersController, UpdatesController, KnowledgeController, SampleController, UsageController, FirmsController, BillingController, MattersController],
+    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Reminders, Plans, Exporter, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, Billing, { provide: PAY, useValue: pay }, { provide: AI, useValue: ai },
       { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })
   class AppModule {}
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], abortOnError: false });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], abortOnError: false, rawBody: true });
   app.setGlobalPrefix("api");
   app.set("trust proxy", config.TRUST_PROXY);
   // A long draft or a full page in Malayalam is far more than the usual 100 kB. Files do not come this way.
