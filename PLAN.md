@@ -171,7 +171,8 @@ No real client paper goes in before this is complete.
 - [x] For us: each firm's AI use and cost, without case content
 - [ ] Rest of the admin panel: health, plans
 - [x] Sample case that a new firm can add in one click
-- [ ] Product website, English and Malayalam help, support desk
+- [x] English help inside the app
+- [ ] Product website, Malayalam help, support desk
 - [ ] Malayalam interface
 
 **Done when:** a new advocate can sign up, pay and finish a first chronology without our help.

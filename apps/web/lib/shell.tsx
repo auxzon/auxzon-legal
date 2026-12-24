@@ -1,9 +1,10 @@
 "use client";
-import { Building2, Gauge, Archive, Briefcase, CalendarDays, ChevronDown, CircleUser, Contact, FileText, LayoutDashboard, LibraryBig, LifeBuoy, ListChecks, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
+import { Building2, Gauge, Archive, Briefcase, CalendarDays, ChevronDown, CircleHelp, CircleUser, Contact, FileText, LayoutDashboard, LibraryBig, LifeBuoy, ListChecks, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, day, moment, ROLE, useApi, User } from "./api";
+import { helpFor } from "./help";
 import { Ask, Avatar, Confirm, Loading, Mark, Me, Menu, Problem, Tools } from "./ui";
 
 /** The signed-in frame. It stays in place while pages change inside it. */
@@ -25,6 +26,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <button className="icon bars" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <X size={20} /> : <Bars size={20} />}</button>
       <Link className="brand" href="/"><Mark />Auxzon Legal</Link>
       <form className="search" role="search" onSubmit={find}><Search size={16} aria-hidden="true" /><input type="search" name="q" aria-label="Search all cases" placeholder="Search all cases" /></form>
+      <Link className="helper" href={path.startsWith("/help") ? "/help" : helpFor(path)} title="Help with this page"><CircleHelp size={18} aria-hidden="true" /><span>Help</span></Link>
       <Menu label={`Account menu for ${me.name}`} trigger={<><Avatar name={me.name} /><span className="who"><b>{me.name}</b><small>{me.supportUntil ? "Auxzon support" : ROLE[me.role]}</small></span><ChevronDown size={16} /></>} items={[{ label: "Your account", icon: CircleUser, run: () => router.push("/account") }, { label: "Sign out", icon: LogOut, run: out }]} />
     </header>
     <div className={open ? "side open" : "side"}>
