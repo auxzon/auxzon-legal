@@ -23,6 +23,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
 | Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
 | Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
+| AI usage | Partners see what the firm used each month. A monthly allowance stops new AI work when it is used up, with a warning at 80%. Our support team sees the cost for each firm and can change its allowance |
 | Sample case | An invented case with papers, chronology, answer, draft, dates and a task, to look around without real papers or AI. Added in one click and deleted at once |
 | Knowledge base | Standard paragraphs, checklists, research, judgments and sample drafts for the whole firm. A partner approves each entry before others see it |
 | Client updates | A message to the client after a hearing, in English or Malayalam, drafted by AI or by hand, and sent by email only after a partner or senior approves it |
@@ -62,7 +63,7 @@ Open http://localhost:3000. Without a mail server, emails such as the sign-up li
 
 ## Turn on AI
 
-AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and `AI_MODEL` in `.env`. **Use invented papers only for now.** Page pictures, for a chronology or a question the text of the case, and for a draft the accepted entries, the format, your instructions and the paper being answered, then go to Anthropic's API, and some models keep requests for up to 30 days, so check the terms of the model you choose. If a safety filter declines a page, Anthropic retries it on another of its own models.
+AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY`, `AI_MODEL`, `AI_PRICE_IN` and `AI_PRICE_OUT` in `.env`. The two prices are the model's price in US dollars for a million tokens, in and out. **Use invented papers only for now.** Page pictures, for a chronology or a question the text of the case, and for a draft the accepted entries, the format, your instructions and the paper being answered, then go to Anthropic's API, and some models keep requests for up to 30 days, so check the terms of the model you choose. If a safety filter declines a page, Anthropic retries it on another of its own models.
 
 ## Test
 
@@ -106,6 +107,7 @@ apps/api          NestJS API
   src/clients.ts  Clients, parties and the conflict check
   src/hearings.ts Hearings, the calendar and email reminders
   src/orders.ts   Next dates and directions read from orders
+  src/usage.ts    AI usage and the monthly allowance
   src/sample.ts   The sample case. Its text is in src/sample-case.ts
   src/knowledge.ts  Knowledge base, approval and search
   src/updates.ts  Messages to clients, approval and sending
@@ -250,6 +252,15 @@ The check opens every file and key and verifies every activity log. After a rest
 - Once sent, it cannot be changed, and it goes only with the case. A firm can send 200 of these emails in a day.
 - "Told another way" keeps the text as a record without sending anything.
 - The app cannot tell whether an email arrived. It has only been tested with a stand-in AI and a stand-in mail server.
+
+## AI usage and allowance
+
+- Every firm starts with 10 US dollars of AI work a month. Our support team changes it for each firm on the All firms page, with a fresh code. The month begins on the 1st, Indian time.
+- At 80% and at 100% the partners get one email, and everyone who can start AI work sees a notice. At 100% new AI work stops until next month or until the allowance is raised. Papers, search, dates, tasks and drafts already written keep working.
+- The database refuses AI work past the allowance. A long job checks again before each request. Requests already under way are finished, so a firm can go a little over.
+- Partners see counts and a percentage, not amounts of money. The support team sees amounts, and no case, paper or person.
+- Usage is kept when a case is deleted, without saying which case it was. It goes when the firm is deleted.
+- **The cost is an estimate** from the two prices in `.env`. Change them when you change the model or its price. If Anthropic answers with another of its models after a safety filter, that is counted at the same prices. A request that breaks off or is declined is not counted, though Anthropic may charge for it. Check against Anthropic's own bill each month, and set a spending limit there too.
 
 ## Sample case
 

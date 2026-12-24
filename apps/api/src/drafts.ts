@@ -10,6 +10,7 @@ import { audit, Db, Q } from "./db";
 import { DraftRow, Findings, Item } from "./findings";
 import { id, Me, parse, Roles, Session } from "./http";
 import { Jobs } from "./jobs";
+import { spend } from "./usage";
 import { LOOK } from "./look";
 import { sniff } from "./matters";
 import { ANSWERS, DraftKind, KINDS, LABEL, OUTLINE } from "./outlines";
@@ -126,7 +127,7 @@ export class DraftsController {
   private async usable(q: Q, m: string) {
     const c = await this.matter(q, m);
     if (!this.ai) throw new BadRequestException("AI is not set up on this server.");
-    if (!c.ai_allowed) throw new ForbiddenException("AI is turned off for this case.");
+    if (!c.ai_allowed) throw new ForbiddenException("AI is turned off for this case."); await spend(q);
   }
 
   @Get()

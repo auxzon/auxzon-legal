@@ -7,6 +7,7 @@ import { Findings } from "./findings";
 import { addHearing, DAY, text, WHEN } from "./hearings";
 import { id, Me, parse, Roles, Session } from "./http";
 import { Jobs } from "./jobs";
+import { spend } from "./usage";
 
 /** Next dates and directions read from orders. AI only suggests. A person puts them on the calendar. */
 @Controller("matters/:id")
@@ -30,7 +31,7 @@ export class OrdersController {
       const c = await this.matter(q, m), [x] = await q("select title, no_ai, exists (select 1 from pages p where p.document_id = documents.id and p.how not in ('scan', 'font')) as ready from documents where id = $1 and matter_id = $2", [id(d), m]);
       if (!x) throw new NotFoundException("Not found.");
       if (!this.ai) throw new BadRequestException("AI is not set up on this server.");
-      if (!c.ai_allowed) throw new ForbiddenException("AI is turned off for this case.");
+      if (!c.ai_allowed) throw new ForbiddenException("AI is turned off for this case."); await spend(q);
       if (x.no_ai) throw new ForbiddenException("This paper is kept from AI.");
       if (c.status !== "open") throw new BadRequestException("This case is closed. Reopen it first.");
       if (!x.ready) throw new BadRequestException("This paper's pages are not read yet. Read them first.");

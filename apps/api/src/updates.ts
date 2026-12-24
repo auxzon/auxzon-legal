@@ -7,6 +7,7 @@ import { audit, Db, Q } from "./db";
 import { Findings } from "./findings";
 import { id, Me, parse, Roles, Session } from "./http";
 import { Jobs } from "./jobs";
+import { spend } from "./usage";
 import { foot, hearingFacts, letter, TODO } from "./letters";
 import { Mail } from "./mail";
 import { datesIn } from "./quotes";
@@ -40,7 +41,7 @@ export class UpdatesController {
   async add(@Me() me: Session, @Param("id") m: string, @Body() body: unknown) {
     const b = parse(z.object({ clientId: z.string().uuid(), hearingId: z.union([z.literal(""), z.string().uuid()]).nullish(), lang: z.enum(["en", "ml"]), note: text(2000).default(""), ai: z.boolean() }), body), u = randomUUID();
     await this.db.as(me, async (q) => {
-      const c = await this.matter(q, m); if (b.ai) this.checkAi(c);
+      const c = await this.matter(q, m); if (b.ai) { this.checkAi(c); await spend(q); }
       const [p] = await q("select c.name, f.name as firm from parties p join clients c on c.id = p.client_id join firms f on f.id = p.firm_id where p.matter_id = $1 and p.client_id = $2", [m, b.clientId]); if (!p) throw new BadRequestException("Choose a client who is on this case.");
       const f = await hearingFacts(q, m, b.hearingId || null); if (b.hearingId && !f.hearing?.result) throw new BadRequestException("Enter what happened at that hearing first.");
       if (b.ai && !f.hearing && !b.note) throw new BadRequestException("Choose a hearing, or write what to tell the client.");
@@ -77,7 +78,7 @@ export class UpdatesController {
   }
   @Throttle({ default: { limit: 10, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Post(":u/again") @HttpCode(200)
   async again(@Me() me: Session, @Param("id") m: string, @Param("u") u: string) {
-    await this.db.as(me, async (q) => { this.checkAi(await this.matter(q, m)); const x = await this.one(q, m, u); if (x.body || x.origin !== "ai") throw new BadRequestException("This is already written."); if (!(await this.ask(q, me, m, u)).length) throw new BadRequestException("This is already being written."); });
+    await this.db.as(me, async (q) => { this.checkAi(await this.matter(q, m)); await spend(q); const x = await this.one(q, m, u); if (x.body || x.origin !== "ai") throw new BadRequestException("This is already written."); if (!(await this.ask(q, me, m, u)).length) throw new BadRequestException("This is already being written."); });
     this.jobs.kick(); return {};
   }
   /** Approves exactly the text and the address that the person saw, and sends it. `other` only records that it was given in another way. */

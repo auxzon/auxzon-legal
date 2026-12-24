@@ -160,10 +160,12 @@ No real client paper goes in before this is complete.
 
 ### Step 8. Sell it
 
-- [ ] Plans, trial, seats, page allowance, clear warning before a limit
+- [x] Monthly AI allowance for each firm, with a warning before the limit
+- [ ] Plans, trial, seats
 - [ ] Payments through an Indian gateway: UPI Autopay, cards, bank transfer for firms
 - [ ] GST invoices, renewals, failed payments, cancellation with full export
-- [ ] Admin panel for us: firms, usage, AI cost, health. No case content
+- [x] For us: each firm's AI use and cost, without case content
+- [ ] Rest of the admin panel: health, plans
 - [x] Sample case that a new firm can add in one click
 - [ ] Product website, English and Malayalam help, support desk
 - [ ] Malayalam interface

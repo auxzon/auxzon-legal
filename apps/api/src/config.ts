@@ -25,11 +25,14 @@ const schema = z.object({
   AI_PROVIDER: z.enum(["none", "claude"]).default("none"),
   ANTHROPIC_API_KEY: z.preprocess(blank, z.string().optional()),
   AI_MODEL: z.preprocess(blank, z.string().optional()),
+  AI_PRICE_IN: z.preprocess(blank, z.coerce.number().positive().max(1000).optional()),
+  AI_PRICE_OUT: z.preprocess(blank, z.coerce.number().positive().max(1000).optional()),
   MAIL_FROM: z.string().default("Auxzon Legal <no-reply@example.com>"),
 }).superRefine((c, ctx) => {
   const need = (ok: unknown, message: string) => { if (!ok) ctx.addIssue({ code: "custom", message }); };
   if (c.STORAGE === "s3") need(c.S3_BUCKET, "S3_BUCKET is needed when STORAGE=s3");
   if (c.AI_PROVIDER === "claude") need(c.ANTHROPIC_API_KEY && c.AI_MODEL, "ANTHROPIC_API_KEY and AI_MODEL are needed when AI_PROVIDER=claude");
+  if (c.AI_PROVIDER === "claude") need(c.AI_PRICE_IN && c.AI_PRICE_OUT, "AI_PRICE_IN and AI_PRICE_OUT are needed when AI_PROVIDER=claude, so that each firm's allowance works");
   if (c.NODE_ENV === "production") {
     need(c.WEB_ORIGIN.startsWith("https://"), "WEB_ORIGIN must be https in production");
     need(c.STORAGE === "s3", "STORAGE must be s3 in production");
