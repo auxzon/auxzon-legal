@@ -8,6 +8,7 @@ import { sha256 } from "./crypto";
 import { audit, Db, Q } from "./db";
 import { id, Me, parse, Roles, Session } from "./http";
 import { Jobs } from "./jobs";
+import { Scanner } from "./scan";
 import { Vault } from "./vault";
 
 const text = (n: number) => z.string().trim().max(n);
@@ -118,7 +119,7 @@ export function sniff(b: Buffer): string | null {
 
 @Controller("matters/:id/documents")
 export class DocumentsController {
-  constructor(private db: Db, private vault: Vault, private jobs: Jobs) {}
+  constructor(private db: Db, private vault: Vault, private jobs: Jobs, private scanner: Scanner) {}
 
   @Post() @UseInterceptors(FileInterceptor("file", { limits: { fileSize: LIMIT, files: 1 } }))
   async upload(@Me() me: Session, @Param("id") m: string, @UploadedFile() f?: Express.Multer.File) {
@@ -128,6 +129,7 @@ export class DocumentsController {
     if (!mime) throw new BadRequestException("This type of file is not accepted. Use PDF, Word (.docx), text, JPEG, PNG or WebP.");
     // Multer reads names as Latin-1, which breaks Malayalam file names.
     const name = Buffer.from(f.originalname, "latin1").toString("utf8").replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 200) || "document";
+    await this.scanner.check(me, f.buffer, name, m);
     const d = randomUUID(), place = { firm: me.firmId, matter: m, doc: d }, key = await this.vault.put(place, f.buffer);
     try {
       await this.db.as(me, async (q) => {

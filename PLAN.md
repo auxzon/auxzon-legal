@@ -113,9 +113,11 @@ No real client paper goes in before this is complete.
 
 - [ ] Hosting in India: production and a separate test system, automatic deployment
 - [ ] AI processing under a business contract, with no training on our data (see decision 2)
-- [ ] Master key in a managed key service, with rotation
-- [ ] Malware scan of uploads
-- [ ] Encrypted backups, and one real restore done
+- [x] Changing the master key, while the app is in use
+- [ ] Master key in a managed key service (needs the hosting choice)
+- [x] Malware scan of uploads
+- [x] Encrypted database backups, with restore and a check of the result, tested on test data
+- [ ] Backups running daily on the real servers, stored files copied too, and one real restore done there
 - [ ] Case and firm export, deletion, retention periods
 - [ ] Alerts, uptime checks, security logs kept 180 days in India, incident plan covering CERT-In's six-hour reporting
 - [ ] Our staff cannot open customer cases. Support access only with the firm's permission, time-limited and logged

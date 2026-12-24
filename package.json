@@ -1,8 +1,12 @@
 {
   "name": "auxzon-legal",
   "private": true,
-  "workspaces": ["apps/*"],
-  "engines": { "node": ">=22" },
+  "workspaces": [
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "migrate": "npm run migrate -w apps/api",
     "dev:api": "npm run dev -w apps/api",
@@ -10,6 +14,10 @@
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
     "eval": "npm run eval -w apps/api",
-    "test": "npm test -w apps/api"
+    "test": "npm test -w apps/api",
+    "rotate-key": "npm run rotate-key -w apps/api",
+    "backup": "npm run backup -w apps/api",
+    "restore": "npm run restore -w apps/api --",
+    "check-data": "npm run check-data -w apps/api"
   }
 }

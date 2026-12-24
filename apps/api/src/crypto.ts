@@ -14,6 +14,18 @@ export function open(key: Buffer, sealed: Buffer, context: string): Buffer {
   return Buffer.concat([d.update(sealed.subarray(28)), d.final()]);
 }
 
+/** The master key. While it is being changed, what the previous key locked can still be opened. New things always use the current one. */
+export class MasterKey {
+  private keys: Buffer[];
+  constructor(now: string, previous?: string) { this.keys = [now, ...(previous ? [previous] : [])].map((k) => Buffer.from(k, "base64")); }
+  seal(data: Buffer, context: string) { return seal(this.keys[0]!, data, context); }
+  open(sealed: Buffer, context: string) {
+    for (const k of this.keys.slice(0, -1)) try { return open(k, sealed, context); } catch { /* perhaps the previous key */ }
+    return open(this.keys.at(-1)!, sealed, context);
+  }
+  current(sealed: Buffer, context: string) { try { open(this.keys[0]!, sealed, context); return true; } catch { return false; } }
+}
+
 // Two-step codes (RFC 6238: SHA-1, 6 digits, 30 seconds), as authenticator apps expect.
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 export function base32(b: Buffer) {

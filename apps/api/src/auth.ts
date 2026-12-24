@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { toDataURL } from "qrcode";
 import { z } from "zod";
 import { CONFIG, Config } from "./config";
-import { base32, matchTotp, open, seal, sha256, token } from "./crypto";
+import { base32, MasterKey, matchTotp, sha256, token } from "./crypto";
 import { audit, Db, Q } from "./db";
 import { BeforeTwoStep, email, Me, parse, Public, Session, setCookie } from "./http";
 import { Mail } from "./mail";
@@ -20,10 +20,10 @@ const normal = (code: string) => code.replace(/[\s-]/g, "").toLowerCase();
 
 @Injectable()
 export class Auth {
-  private key: Buffer;
+  private key: MasterKey;
   // Checked when the email is unknown, so both cases take the same time.
   private dummy = hash(token(), ARGON);
-  constructor(private db: Db, private mail: Mail, @Inject(CONFIG) private c: Config) { this.key = Buffer.from(c.MASTER_KEY, "base64"); }
+  constructor(private db: Db, private mail: Mail, @Inject(CONFIG) private c: Config) { this.key = new MasterKey(c.MASTER_KEY, c.MASTER_KEY_PREVIOUS); }
 
   private async startSession(q: Q, userId: string, req: Request, mfa: boolean) {
     const t = token();
@@ -56,7 +56,7 @@ export class Auth {
   async enrol(s: Session) {
     if (s.enrolled) throw new BadRequestException("Two-step sign-in is already set up.");
     const secret = randomBytes(20);
-    await this.db.identity((q) => q("update users set totp_secret = $2 where id = $1 and totp_confirmed_at is null", [s.userId, seal(this.key, secret, `totp:${s.userId}`).toString("base64")]));
+    await this.db.identity((q) => q("update users set totp_secret = $2 where id = $1 and totp_confirmed_at is null", [s.userId, this.key.seal(secret, `totp:${s.userId}`).toString("base64")]));
     const label = encodeURIComponent(`Auxzon Legal:${s.email}`), code = base32(secret);
     return { secret: code, qr: await toDataURL(`otpauth://totp/${label}?secret=${code}&issuer=Auxzon%20Legal`, { margin: 1, width: 220 }) };
   }
@@ -66,7 +66,7 @@ export class Auth {
     const r = await this.db.identity(async (q) => {
       const [u] = await q("select totp_secret, totp_confirmed_at, totp_last_step, coalesce(locked_until > now(), false) as locked from users where id = $1 for update", [s.userId]);
       if (u.locked || !u.totp_secret) return null;
-      const step = matchTotp(open(this.key, Buffer.from(u.totp_secret, "base64"), `totp:${s.userId}`), normal(code));
+      const step = matchTotp(this.key.open(Buffer.from(u.totp_secret, "base64"), `totp:${s.userId}`), normal(code));
       let how = "";
       if (step && step > Number(u.totp_last_step)) { // each code works once
         await q("update users set totp_last_step = $2 where id = $1", [s.userId, step]); how = "app";
