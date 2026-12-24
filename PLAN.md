@@ -137,7 +137,7 @@ No real client paper goes in before this is complete.
 - [x] Hearing calendar and daily list, reminders by email (no case details in the message)
 - [ ] Reminders by WhatsApp (needs a Meta business account and approved message texts)
 - [ ] Next date and directions read from an uploaded order, confirmed by a person before it becomes a reminder
-- [ ] Tasks for juniors and interns, submit, review, return with comments
+- [x] Tasks for juniors and interns, submit, review, return with comments
 - [ ] Firm knowledge base: approved drafts, clauses, research notes
 - [ ] Client update drafted by AI, sent only after approval
 - [ ] Fee notes and time records, if pilot firms ask

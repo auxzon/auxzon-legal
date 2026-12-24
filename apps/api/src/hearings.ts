@@ -89,8 +89,8 @@ export class HearingsController {
 
   @Patch("account/reminders")
   async reminders(@Me() me: Session, @Body() body: unknown) {
-    const { on } = parse(z.object({ on: z.boolean() }), body);
-    await this.db.as(me, (q) => q("select set_reminders($1)", [on])); return {};
+    const b = parse(z.object({ on: z.boolean(), tasks: z.boolean() }).partial(), body);
+    await this.db.as(me, async (q) => { if (b.on !== undefined) await q("select set_reminders($1)", [b.on]); if (b.tasks !== undefined) await q("select set_task_mail($1)", [b.tasks]); }); return {};
   }
 }
 

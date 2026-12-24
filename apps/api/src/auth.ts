@@ -225,7 +225,7 @@ export class AuthController {
 
   @BeforeTwoStep() @Get("me")
   async me(@Me() s: Session) {
-    const [f] = s.mfa ? await this.db.as(s, (q) => q("select f.name, f.delete_after, u.reminders from firms f left join users u on u.id = $1", [s.userId])) : [], firm = f?.name ?? null;
-    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled, staff: s.mfa && s.staff, supportUntil: s.until, closing: f?.delete_after ?? null, reminders: f?.reminders ?? null };
+    const [f] = s.mfa ? await this.db.as(s, (q) => q("select f.name, f.delete_after, u.reminders, u.task_mail from firms f left join users u on u.id = $1", [s.userId])) : [], firm = f?.name ?? null;
+    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled, staff: s.mfa && s.staff, supportUntil: s.until, closing: f?.delete_after ?? null, reminders: f?.reminders ?? null, taskMail: f?.task_mail ?? null };
   }
 }
