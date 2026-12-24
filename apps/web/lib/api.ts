@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 
 export type Role = "partner" | "senior" | "junior" | "intern" | "assistant";
 export const ROLE: Record<Role, string> = { partner: "Partner", senior: "Senior advocate", junior: "Junior advocate", intern: "Intern", assistant: "Legal assistant" };
-export interface User { id: string; name: string; email: string; role: Role; firm: string | null; twoStepDone: boolean; twoStepSetUp: boolean }
+export interface User { id: string; name: string; email: string; role: Role; firm: string | null; twoStepDone: boolean; twoStepSetUp: boolean; staff: boolean; supportUntil: string | null; closing: string | null }
 
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 
@@ -42,4 +42,5 @@ export function reading(d: { pages: number; unread: number; unchecked: number; j
 }
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 export const day = (v: string) => new Date(v).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+export const moment = (v: string) => new Date(v).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export const size = (n: number) => (n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");

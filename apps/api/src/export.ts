@@ -1,0 +1,124 @@
+import { Controller, Get, Injectable, NotFoundException, Param, Res } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
+import type { Response } from "express";
+import { Readable } from "node:stream";
+import { ZipFile } from "yazl";
+import { audit, Db, Q } from "./db";
+import { DraftRow, Findings } from "./findings";
+import { Fresh, id, Me, Roles, Session } from "./http";
+import { LOOK } from "./look";
+import { DraftKind, LABEL } from "./outlines";
+import { Vault } from "./vault";
+import { court, word } from "./word";
+
+type File = { name: string; data: Buffer; packed?: boolean };
+const clean = (s: string, n = 80) => s.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim().slice(0, n).replace(/[. ]+$/, "") || "Unnamed";
+const no = (i: number, of: number) => String(i + 1).padStart(Math.max(2, String(of).length), "0");
+const json = (v: unknown) => Buffer.from(JSON.stringify(v, null, 2));
+/** A cell that a spreadsheet will not run as a formula. */
+const cell = (v: unknown) => { const s = v === null || v === undefined ? "" : v instanceof Date ? v.toISOString() : typeof v === "object" ? JSON.stringify(v) : String(v); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
+
+/** Gives a firm its own work back: the papers as they were added, and everything written about them. */
+@Injectable()
+export class Exporter {
+  constructor(private db: Db, private vault: Vault, private findings: Findings) {}
+
+  /** One case. Rights are checked by the database at each step, so it stops if they are taken away meanwhile. */
+  async *matter(me: Session, m: string, wrong: string[]): AsyncGenerator<File> {
+    const { c, people, docs, items } = await this.db.as(me, async (q) => ({
+      c: (await q("select id, title, case_number, court, side, about, status, restricted, ai_allowed, created_at, closed_at from matters where id = $1", [m]))[0],
+      people: await q("select u.name, u.email, u.role from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
+      docs: await q("select d.id, d.title, d.filename, d.mime, d.size, d.sha256, d.file_key, d.do_not_quote, d.no_ai, d.created_at, u.name as uploaded_by from documents d join users u on u.id = d.uploaded_by where d.matter_id = $1 order by d.created_at, d.id", [m]),
+      items: await this.findings.load(q, me, m),
+    }));
+    if (!c) throw new NotFoundException("Not found.");
+    const names = new Map<string, string>();
+    for (const [i, d] of docs.entries()) {
+      const dot = /\.[a-z0-9]{1,5}$/i.exec(d.filename)?.[0] ?? "", base = `${no(i, docs.length)} ${clean(d.title)}`, place = { firm: me.firmId, matter: m, doc: d.id as string };
+      names.set(d.id, `Papers/${base}${dot}`);
+      try { yield { name: `Papers/${base}${dot}`, data: await this.vault.get(place, d.file_key), packed: true }; }
+      catch (e: any) { console.error("Export: a stored file could not be opened:", d.id, e?.message); wrong.push(`${d.title} (${d.filename}): the stored file could not be opened. Contact support.`); }
+      const pages = await this.db.as(me, (q) => q("select n, how, body from pages where document_id = $1 order by n", [d.id])), how: Record<string, string> = { scan: "not read", font: "not read, old font", ai: "read by AI, not checked", person: "checked by a person" };
+      if (pages.length) yield { name: `Text of the papers/${base}.txt`, data: Buffer.from("\ufeff" + pages.map((p) => `--- Page ${p.n}${how[p.how] ? ` (${how[p.how]})` : ""} ---\r\n${this.vault.openPage(place, d.file_key, p.n, p.body)}`).join("\r\n\r\n")) };
+    }
+    const kept = items.filter((i) => i.state === "accepted"); if (kept.length) yield { name: "Case note, accepted entries.docx", data: Buffer.from(word(c, kept, true)) };
+    const { questions, drafts } = await this.db.as(me, (q) => this.written(q, me, m));
+    if (questions.length) yield { name: "Questions and answers.txt", data: Buffer.from("\ufeff" + questions.map((x) => `Q: ${x.question}\r\n(${x.by}, ${x.at.toISOString().slice(0, 10)})\r\n\r\n${x.answer?.map((l: any) => `- ${l.text}${l.sources.map((s: any) => ` [${s.title}, page ${s.page}]`).join("")}`).join("\r\n") ?? "No answer."}`).join("\r\n\r\n\r\n")) };
+    for (const [i, d] of drafts.entries()) for (const v of d.versions) yield { name: `Drafts/${no(i, drafts.length)} ${d.kind}/Version ${v.n}${v.approvedBy ? ", approved" : ", not approved"}.docx`, data: Buffer.from(court(v.lines, v.approvedBy ? `Version ${v.n}, approved by ${v.approvedBy}` : "", false, d.look)) };
+    // The same again in a form that another program can read, with what has no place in the files above.
+    yield { name: "Case data.json", data: json({ case: c, people, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
+  }
+  private async written(q: Q, me: Session, m: string) {
+    const k = await this.findings.key(q, me, m), rows = await q("select x.id, x.body, x.answer, x.created_at, u.name from questions x join users u on u.id = x.asked_by where x.matter_id = $1 order by x.created_at, x.id", [m]);
+    const src = await this.findings.answerSources(q, me, m, rows.map((r) => r.id));
+    const questions = rows.map((r) => ({ question: k.openText(`q/${r.id}`, r.body), by: r.name as string, at: r.created_at as Date, answer: r.answer ? (JSON.parse(k.openText(`a/${r.id}`, r.answer)) as any[]).map((l, i) => ({ ...l, sources: src.get(`${r.id}/${i}`) ?? [] })) : null }));
+    const drafts = [];
+    for (const d of await q("select d.id, d.kind, d.format_name, d.note, d.look, d.created_at, u.name as by from drafts d join users u on u.id = d.made_by where d.matter_id = $1 order by d.created_at, d.id", [m])) {
+      const from = await this.findings.draftSources(q, me, m, d.id);
+      drafts.push({ kind: LABEL[d.kind as DraftKind], format: d.format_name as string, instructions: k.openText(`n/${d.id}`, d.note), by: d.by as string, at: d.created_at as Date, look: d.look ? LOOK.parse(JSON.parse(k.openText(`l/${d.id}`, d.look))) : null,
+        versions: (await q("select v.id, v.n, v.origin, v.body, v.created_at, v.approved_at, u.name as by, p.name as approved_by from draft_versions v join users u on u.id = v.made_by left join users p on p.id = v.approved_by where v.draft_id = $1 order by v.n", [d.id]))
+          .map((v) => ({ n: v.n as number, origin: v.origin, by: v.by, at: v.created_at, approvedBy: v.approved_by as string | null, approvedAt: v.approved_at, lines: (JSON.parse(k.openText(`d/${v.id}`, v.body)) as DraftRow[]).map(({ src: s, ...l }) => ({ ...l, sources: s.flatMap((x) => from.get(x) ?? []) })) })),
+        comments: (await q("select c.id, c.line, c.body, c.created_at as at, c.resolved_at, u.name as by from draft_comments c join users u on u.id = c.made_by where c.draft_id = $1 order by c.created_at, c.id", [d.id])).map(({ id: x, body, ...c }) => ({ ...c, text: k.openText(`c/${x}`, body) })) });
+    }
+    return { questions, drafts };
+  }
+
+  /** The whole firm, as far as this partner may see it. */
+  async *firm(me: Session, wrong: string[]): AsyncGenerator<File> {
+    const { f, people, cases, hidden, formats } = await this.db.as(me, async (q) => ({
+      f: (await q("select name, keep_years, created_at from firms"))[0], people: await q("select name, email, role, active, created_at from users order by name"),
+      cases: await q("select id, title from matters order by created_at, id"), hidden: (await q("select hidden_matters() as n"))[0].n as number,
+      formats: await q("select id, kind, name, body, approved_at, created_at from formats order by name, id"),
+    }));
+    if (hidden) wrong.push(`${hidden} restricted ${hidden === 1 ? "case is" : "cases are"} not in this copy, because you are not on ${hidden === 1 ? "it" : "them"}. Someone on the case can download it from its page.`);
+    for (const [i, c] of cases.entries()) {
+      const dir = `Cases/${no(i, cases.length)} ${clean(c.title, 60)}`, some: string[] = [];
+      try { for await (const x of this.matter(me, c.id, some)) yield { ...x, name: `${dir}/${x.name}` }; }
+      catch (e) { if (!(e instanceof NotFoundException)) throw e; some.push("deleted, or no longer open to you, while this copy was being made."); }
+      wrong.push(...some.map((s) => `${dir}: ${s}`));
+    }
+    for (const [i, x] of formats.entries()) yield { name: `Formats/${no(i, formats.length)} ${clean(x.name)}.txt`, data: Buffer.from("\ufeff" + this.vault.openFormat(me.firmId, x.id, x.body)) };
+    yield { name: "Firm.json", data: json({ firm: f, people, formats: formats.map(({ id: _, body, ...x }) => x) }) };
+    const rows: string[] = [["Time (UTC)", "Person", "Action", "Case", "Details", "Address"].map(cell).join(",")];
+    for (let before: string | null = null; ;) {
+      const part: any[] = await this.db.as(me, (q) => q("select a.id, a.at, u.name, a.action, m.title, a.detail, a.ip from audit_log a left join users u on u.id = a.user_id left join matters m on m.id = a.matter_id where ($1::bigint is null or a.id < $1) order by a.id desc limit 5000", [before]));
+      if (!part.length) break;
+      rows.push(...part.map((a) => [a.at, a.name ?? a.detail.support, a.action, a.title, a.detail, a.ip].map(cell).join(","))); before = part.at(-1).id;
+    }
+    yield { name: "Activity log.csv", data: Buffer.from("\ufeff" + rows.join("\r\n")) };
+  }
+
+  /** Sends the files as one ZIP while they are being made, holding one of them in memory at a time. */
+  async send(res: Response, name: string, files: AsyncGenerator<File>, wrong: string[]) {
+    const zip = new ZipFile(), list: string[] = [], gone = new Promise<never>((_, stop) => res.once("close", () => stop(new Error("The download was stopped.")))); gone.catch(() => {});
+    const add = (f: File) => Promise.race([gone, new Promise<void>((ok, no) => {
+      const s = Readable.from(f.data.length ? [f.data] : [], { objectMode: false }); s.once("end", ok); s.once("error", no); zip.addReadStream(s, f.name, { size: f.data.length, compress: !f.packed, mtime: new Date() }); list.push(f.name);
+    })]);
+    let first = await files.next(); // a refusal still gets a proper answer
+    res.set({ "Content-Type": "application/zip", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(clean(name) + ".zip").replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16))}`, "Cache-Control": "no-store" });
+    zip.on("error", () => res.destroy()); zip.outputStream.pipe(res);
+    try {
+      for (; !first.done; first = await files.next()) await add(first.value);
+      await add({ name: "Read me first.txt", data: Buffer.from("\ufeff" + [`${name}`, `Made on ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC. ${list.length} files.`, "", "These files are not encrypted. Keep them somewhere safe, and delete copies you no longer need.", "", ...(wrong.length ? ["NOT COMPLETE:", ...wrong.map((w) => "- " + w), ""] : ["Nothing is missing.", ""]), ...list].join("\r\n")) });
+      zip.end();
+    } catch (e: any) { await files.return(undefined).catch(() => {}); if (!res.destroyed) { console.error("Export failed:", e?.stack ?? e); res.destroy(); } } // a broken ZIP, never one that looks complete
+  }
+}
+
+@Controller()
+export class ExportController {
+  constructor(private db: Db, private exporter: Exporter) {}
+  @Throttle({ default: { limit: 5, ttl: 60_000 } }) @Roles("partner", "senior") @Get("matters/:id/export")
+  async matter(@Me() me: Session, @Param("id") m: string, @Res() res: Response) {
+    const title = await this.db.as(me, async (q) => {
+      const [c] = await q("select title from matters where id = $1", [id(m)]); if (!c) throw new NotFoundException("Not found.");
+      await audit(q, me, "case.exported", { matterId: m }); return c.title as string;
+    });
+    const wrong: string[] = []; await this.exporter.send(res, title, this.exporter.matter(me, m, wrong), wrong);
+  }
+  @Throttle({ default: { limit: 3, ttl: 60_000 } }) @Roles("partner") @Fresh() @Get("firm/export")
+  async firm(@Me() me: Session, @Res() res: Response) {
+    const name = await this.db.as(me, async (q) => { await audit(q, me, "firm.exported"); return (await q("select name from firms"))[0].name as string; });
+    const wrong: string[] = []; await this.exporter.send(res, `${name}, all data`, this.exporter.firm(me, wrong), wrong);
+  }
+}

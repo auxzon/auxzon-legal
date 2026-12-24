@@ -21,6 +21,9 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Formats | The firm's own formats from Word files, with letterhead, footer, font and margins. A partner approves each one before it is used |
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
 | Activity log | Who did what, with a check that detects altered entries |
+| Data | Download of a whole case or firm, deletion after a waiting time that a partner can stop, a list of closed cases past the firm's own period |
+| Support access | Off. A partner can let our support team look at one case, for up to 3 days, without changing anything |
+| Alerts | Email when the scanner, storage, a backup or background work fails |
 
 An earlier clickable prototype, on an invented case, is in [`prototype/`](prototype).
 
@@ -93,6 +96,10 @@ apps/api          NestJS API
   src/scan.ts     Malware scan of every upload, through ClamAV
   src/rotate.ts   Moves everything to a new master key
   src/backup.ts   Encrypted backup, restore, and a check that everything opens
+  src/keep.ts     Retention and deletion of cases and firms
+  src/export.ts   Download of a whole case or firm
+  src/support.ts  Support access, given by the firm
+  src/watch.ts    Regular checks and the address for an uptime monitor
   src/look.ts     What is taken from a firm's Word file besides its text
   src/pdf.ts      Drafts as PDF
   src/outlines.ts The standard outlines, for firms with no format of their own yet
@@ -135,7 +142,7 @@ Rules for changes:
 
 ## Deploying
 
-In production the API requires an https `WEB_ORIGIN`, `STORAGE=s3`, `SMTP_URL` and `CLAMAV_HOST`, and stops if one is missing.
+In production the API requires an https `WEB_ORIGIN`, `STORAGE=s3`, `SMTP_URL`, `ALERT_EMAIL` and `CLAMAV_HOST`, and stops if one is missing.
 
 - Set `API_URL` when **building** the web app, since the forwarding address is fixed at build time.
 - Keep the API off the public internet, reachable only from the web app.
@@ -191,8 +198,33 @@ The check opens every file and key and verifies every activity log. After a rest
 
 - Everyone has to sign in again, and open invitations have to be sent again.
 - Changes made after the backup are lost. **Go through people who left and access that was removed since then, because they are back.**
+- Cases and firms deleted for good after the backup are back. **Delete them again.** The API's log names each one on a line that starts with `DELETED`, so keep those logs apart from the database.
 - Documents deleted after the backup are listed again. The check reports their files as missing.
+- Never start the API on a restored copy that uses the live bucket, except to replace the live system. It would carry out deletions that are due in the copy.
 - The backup holds the database only. The uploaded files, already encrypted, are in the bucket and need their own copies.
+
+## Alerts
+
+`ALERT_EMAIL` gets an email when a check fails twice in a row, a backup is late, or something unexpected goes wrong, at most once an hour for each kind of problem. Checks run every five minutes. `npm run backup` and `npm run check-data` also send one if they fail.
+
+If the server or its email is down, no alert can be sent. So have an uptime monitor somewhere else open `/api/health/ready` every minute. It answers 200 when all is well and 503 when not, without saying what is broken.
+
+## Deleting
+
+- A partner can delete a closed case. It takes effect after 7 days, and a whole firm after 30. Until then any partner who can see it can stop it.
+- The database refuses to delete anything earlier. Files are removed from storage right after, and tried again if that fails.
+- The activity log keeps the names of a deleted case and its papers. A deleted firm's log goes too.
+- Encrypted backups still hold deleted data until they expire, and so do old versions in the bucket if versioning is on. Set the two to the same number of days.
+
+## Support access
+
+Support staff have an ordinary account in a firm of their own. Mark that firm once, by hand, in the database:
+
+```sql
+update firms set support = true where id = '…';
+```
+
+They then see "Support access" in the menu, which stays empty until a partner somewhere allows a case. The database itself refuses them any change. This covers the app only. Whoever holds both the database and `MASTER_KEY` can read everything.
 
 ## Before real client data
 
@@ -201,9 +233,9 @@ Not done yet:
 - [ ] `MASTER_KEY` in a managed key service. It can be changed, but it still sits in the server's settings
 - [ ] Backups running every day on the real servers, kept in another place, with one real restore done there
 - [ ] Copies of the stored files, for example with bucket versioning
-- [ ] An alert when a scan, a backup or a check fails
-- [ ] Data retention, export and deletion of a whole case or firm
-- [ ] Monitoring, alerts and an incident process, including CERT-In reporting
+- [ ] An uptime monitor outside our own servers, and server logs kept in India
+- [ ] [INCIDENT.md](INCIDENT.md) checked by a lawyer, filled in and practised
+- [ ] Nobody who runs the servers can reach the database and the master key together without it being recorded
 - [ ] Outside penetration test
 - [ ] Legal review of terms, privacy notice, data-processing agreement and advocate-client confidentiality
 

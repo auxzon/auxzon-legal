@@ -75,6 +75,12 @@ export function Confirm({ ask, onClose }: { ask: Ask; onClose: () => void }) {
     <div className="foot"><button autoFocus onClick={onClose}>Cancel</button><button className={ask.safe ? "primary" : "danger"} disabled={a.busy} onClick={() => a.run(async () => { await ask.run(); onClose(); })}>{a.busy ? "Please wait…" : ask.action}</button></div></Dialog>;
 }
 
+/** For the most sensitive actions: a code first, then the action itself. */
+export function WithCode({ title, label, children, run, onClose, extra }: { title: string; label: string; children: ReactNode; extra?: ReactNode; run: (v: Record<string, string>) => Promise<unknown>; onClose: () => void }) {
+  return <Dialog title={title} onClose={onClose}><Form label={label} onCancel={onClose} submit={async (v) => { await api("/auth/confirm", "POST", { code: v.code }); await run(v); onClose(); }}>
+    <div>{children}</div>{extra}<Field label="Code from your authenticator app" name="code" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={20} autoFocus hint="If you have just used a code, wait for the next one. A recovery code works too." /></Form></Dialog>;
+}
+
 export interface Item { label: string; icon?: ComponentType<{ size?: number }>; run?: () => void; href?: string; checked?: boolean; danger?: boolean }
 /** The three-dot menu at the end of a row, or the account menu. Arrow keys move, Escape closes. */
 export function Menu({ label, items, trigger }: { label: string; items: Item[]; trigger?: ReactNode }) {

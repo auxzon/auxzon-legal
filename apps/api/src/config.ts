@@ -20,6 +20,8 @@ const schema = z.object({
   S3_ACCESS_KEY_ID: z.preprocess(blank, z.string().optional()),
   S3_SECRET_ACCESS_KEY: z.preprocess(blank, z.string().optional()),
   SMTP_URL: z.preprocess(blank, z.string().optional()),
+  ALERT_EMAIL: z.preprocess(blank, z.string().email().optional()),
+  BACKUP_ALERT_HOURS: z.preprocess(blank, z.coerce.number().int().min(0).optional()),
   AI_PROVIDER: z.enum(["none", "claude"]).default("none"),
   ANTHROPIC_API_KEY: z.preprocess(blank, z.string().optional()),
   AI_MODEL: z.preprocess(blank, z.string().optional()),
@@ -33,6 +35,7 @@ const schema = z.object({
     need(c.STORAGE === "s3", "STORAGE must be s3 in production");
     need(c.CLAMAV_HOST, "CLAMAV_HOST is needed in production, so that uploads are scanned for malware");
     need(c.SMTP_URL, "SMTP_URL is needed in production");
+    need(c.ALERT_EMAIL, "ALERT_EMAIL is needed in production, so that someone hears when something breaks");
   }
 });
 

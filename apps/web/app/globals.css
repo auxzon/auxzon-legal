@@ -134,3 +134,4 @@ dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
 }
 @media (prefers-reduced-motion: no-preference) { button, a, .switch input, .switch input::after { transition: background-color .12s, border-color .12s, left .12s; } .spin { animation: spin 1s linear infinite; } }
 @keyframes spin { to { rotate: 1turn; } }
+.note.bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-bottom: 16px; } .note.bar span { flex: 1 1 320px; } .list.set select { flex: none; width: 160px; } .list.set.tight li { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12px; } .list.tight .icon { flex: none; }

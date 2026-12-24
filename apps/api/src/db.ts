@@ -4,7 +4,7 @@ import { CONFIG, Config } from "./config";
 
 export type Role = "partner" | "senior" | "junior" | "intern" | "assistant";
 export const ROLES = ["partner", "senior", "junior", "intern", "assistant"] as const;
-export interface Who { userId: string; firmId: string; role: Role; ip: string }
+export interface Who { userId: string; firmId: string; role: Role; ip: string; support?: string }
 export type Q = <T = any>(text: string, params?: unknown[]) => Promise<T[]>;
 
 @Injectable()
@@ -38,6 +38,8 @@ export class Db implements OnModuleInit, OnApplicationShutdown {
   }
   /** Takes the next background job, from any firm. Returns ids only. The work then goes through `as`. */
   claim<T>(): Promise<T[]> { return this.tx(this.app, (q) => q<T>("select * from claim_job()")); }
+  /** Work for no one in particular. No firm and no person are set, so no rows can be seen, only what the database's own functions give out. */
+  anyone<T>(fn: (q: Q) => Promise<T>): Promise<T> { return this.tx(this.app, fn); }
   /** Sign-in and tokens only. */
   identity<T>(fn: (q: Q) => Promise<T>): Promise<T> { return this.tx(this.auth, fn); }
 
@@ -57,6 +59,6 @@ export class Db implements OnModuleInit, OnApplicationShutdown {
 }
 
 export interface Entry { matterId?: string; entityId?: string; detail?: Record<string, unknown> }
-export const audit = (q: Q, who: { firmId: string; userId: string | null; ip: string }, action: string, e: Entry = {}) =>
+export const audit = (q: Q, who: { firmId: string; userId: string | null; ip: string; support?: string }, action: string, e: Entry = {}) =>
   q("insert into audit_log (firm_id, user_id, action, matter_id, entity_id, detail, ip) values ($1,$2,$3,$4,$5,$6,$7)",
-    [who.firmId, who.userId, action, e.matterId ?? null, e.entityId ?? null, e.detail ?? {}, who.ip]);
+    [who.firmId, who.userId, action, e.matterId ?? null, e.entityId ?? null, { ...e.detail, ...(who.support && { support: who.support }) }, who.ip]);

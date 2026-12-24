@@ -1,5 +1,6 @@
 import { BadRequestException, Inject, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { connect } from "node:net";
+import { Alerts } from "./alerts";
 import { CONFIG, Config } from "./config";
 import { audit, Db } from "./db";
 import type { Session } from "./http";
@@ -23,15 +24,22 @@ export function clamav(host: string, port: number, data: Buffer, limit = 60_000)
   });
 }
 
+/** Whether the scanner answers at all. */
+export const ping = (host: string, port: number) => new Promise<void>((ok, no) => {
+  const s = connect({ host, port }); let said = ""; s.setTimeout(5000, () => s.destroy(new Error("no answer")));
+  s.on("connect", () => s.write("zPING\0")); s.on("data", (d) => { said += d; }); s.on("error", no);
+  s.on("close", () => (said.replace(/\0[^]*$/, "").trim() === "PONG" ? ok() : no(new Error("unexpected answer"))));
+});
+
 /** Every upload passes here before it is opened or stored. If the scanner cannot answer, the file is refused. */
 @Injectable()
 export class Scanner {
-  constructor(@Inject(CONFIG) private c: Config, private db: Db) {}
+  constructor(@Inject(CONFIG) private c: Config, private db: Db, private alerts: Alerts) {}
   async check(me: Session, data: Buffer, filename: string, matterId?: string) {
     if (!this.c.CLAMAV_HOST) return; // allowed outside production only, see config.ts
     let found: string | null;
     try { found = await clamav(this.c.CLAMAV_HOST, this.c.CLAMAV_PORT, data); }
-    catch (e: any) { console.error("Malware scan failed:", e.message); throw new ServiceUnavailableException("Files cannot be checked for malware right now, so none can be added. Please try again in a few minutes."); }
+    catch (e: any) { this.alerts.raise("malware scan", `Files cannot be scanned, so nobody can add any: ${e.message}`); throw new ServiceUnavailableException("Files cannot be checked for malware right now, so none can be added. Please try again in a few minutes."); }
     if (!found) return;
     await this.db.as(me, (q) => audit(q, me, "file.refused", { matterId, detail: { filename, found: found.slice(0, 200) } }));
     throw new BadRequestException("This file was refused because the malware scanner flagged it. Ask the person who sent it for a clean copy.");

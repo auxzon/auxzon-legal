@@ -2,11 +2,12 @@ import { ArgumentsHost, BadRequestException, CanActivate, Catch, createParamDeco
 import { Reflector } from "@nestjs/core";
 import type { Request, Response } from "express";
 import { z } from "zod";
+import { Alerts } from "./alerts";
 import { CONFIG, Config } from "./config";
 import { sha256 } from "./crypto";
 import { Db, Role, Who } from "./db";
 
-export interface Session extends Who { tokenHash: string; mfa: boolean; enrolled: boolean; name: string; email: string }
+export interface Session extends Who { tokenHash: string; mfa: boolean; enrolled: boolean; name: string; email: string; home: string; staff: boolean; until: Date | null }
 type Req = Request & { session?: Session };
 
 /** No sign-in needed. */
@@ -14,6 +15,8 @@ export const Public = () => SetMetadata("open", "public");
 /** Signed in with a password, second step not done yet. */
 export const BeforeTwoStep = () => SetMetadata("open", "pending");
 export const Roles = (...roles: Role[]) => SetMetadata("roles", roles);
+/** Needs a two-step code given in the last ten minutes, so that an unattended computer is not enough. */
+export const Fresh = () => SetMetadata("fresh", true);
 export const Me = createParamDecorator((_: unknown, c: ExecutionContext) => c.switchToHttp().getRequest<Req>().session!);
 
 const COOKIE = "auxzon_session";
@@ -25,6 +28,9 @@ export function setCookie(res: Response, c: Config, value: string | null) {
 function readCookie(req: Request, name: string) {
   for (const p of (req.headers.cookie ?? "").split(";")) { const i = p.indexOf("="); if (p.slice(0, i).trim() === name) return p.slice(i + 1).trim(); }
 }
+
+/** All that a support person can reach inside a firm that let them in. The database allows them no change either, and gives out no formats. */
+const supportMay = (method: string, path: string) => (method === "GET" ? /^\/api\/(matters(\/.*)?|auth\/me|support|formats)$/ : method === "POST" ? /^\/api\/(support\/leave|auth\/logout)$/ : /^$/).test(path);
 
 /** Runs before every request. A route is closed unless it says otherwise. */
 @Injectable()
@@ -42,17 +48,22 @@ export class Gate implements CanActivate {
     if (!raw) throw new UnauthorizedException("Please sign in.");
     const hash = sha256(raw);
     const [s] = await this.db.identity(async (q) => {
-      const rows = await q(`select s.user_id, s.mfa_at, s.last_seen_at < now() - interval '1 minute' as stale, u.firm_id, u.role, u.name, u.email, u.totp_confirmed_at
-        from sessions s join users u on u.id = s.user_id
+      const rows = await q(`select s.user_id, s.mfa_at, s.last_seen_at < now() - interval '1 minute' as stale, u.firm_id, u.role, u.name, u.email, u.totp_confirmed_at,
+          s.confirmed_at > now() - interval '10 minutes' as fresh, h.support as staff, g.firm_id as guest_of, g.expires_at as until
+        from sessions s join users u on u.id = s.user_id join firms h on h.id = u.firm_id
+        left join support_grants g on g.id = s.support_grant and h.support and g.firm_id <> h.id and g.revoked_at is null and g.expires_at > now()
         where s.token_hash = $1 and s.expires_at > now() and s.last_seen_at > now() - interval '2 hours' and u.active`, [hash]);
       if (rows[0]?.stale) await q("update sessions set last_seen_at = now() where token_hash = $1", [hash]);
       return rows;
     });
     if (!s) throw new UnauthorizedException("Please sign in again.");
     if (!s.mfa_at && open !== "pending") throw new UnauthorizedException("Finish two-step sign-in first.");
-    req.session = { tokenHash: hash, userId: s.user_id, firmId: s.firm_id, role: s.role, name: s.name, email: s.email, mfa: !!s.mfa_at, enrolled: !!s.totp_confirmed_at, ip: req.ip ?? "" };
+    const role: Role = s.guest_of ? "assistant" : s.role;
+    req.session = { tokenHash: hash, userId: s.user_id, firmId: s.guest_of ?? s.firm_id, role, home: s.firm_id, staff: s.staff, until: s.until, ...(s.guest_of && { support: s.name }), name: s.name, email: s.email, mfa: !!s.mfa_at, enrolled: !!s.totp_confirmed_at, ip: req.ip ?? "" };
+    if (s.guest_of && !supportMay(req.method, req.path)) throw new ForbiddenException("Support access is for looking only.");
     const roles = meta<Role[]>("roles");
-    if (roles && !roles.includes(s.role)) throw new ForbiddenException("Your role does not allow this.");
+    if (roles && !roles.includes(role)) throw new ForbiddenException("Your role does not allow this.");
+    if (meta<boolean>("fresh") && !s.fresh) throw new ForbiddenException("Confirm with a code from your authenticator app first.");
     return true;
   }
 }
@@ -69,12 +80,14 @@ export const email = z.string().trim().toLowerCase().email().max(254);
 /** Database refusals become plain answers. Anything unexpected is logged here and stays vague to the caller. */
 @Catch()
 export class Errors implements ExceptionFilter {
+  constructor(private alerts: Alerts) {}
   catch(e: any, host: ArgumentsHost) {
     const res = host.switchToHttp().getResponse<Response>();
     if (res.headersSent) { res.end(); return; }
     if (e instanceof HttpException) { const b: any = e.getResponse(); res.status(e.getStatus()).json({ message: typeof b === "string" ? b : b.message }); return; }
     if (e?.code === "42501") { res.status(403).json({ message: "You do not have access to do this." }); return; }
     console.error(e?.stack ?? e);
+    this.alerts.raise("error", `A request ended in an unexpected error (${e?.code ?? e?.name ?? "unknown"}). The details are in the API's own log.`);
     res.status(500).json({ message: "Something went wrong. Please try again." });
   }
 }

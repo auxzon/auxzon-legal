@@ -4,6 +4,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, open as openFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { createTransport } from "nodemailer";
 import { Client } from "pg";
 import { loadConfig } from "./config";
 import { MasterKey, open } from "./crypto";
@@ -45,6 +46,8 @@ export async function backup(url: string, publicKey: string, dir: string, keepDa
     const [a, b, c, d] = await flow; for (const r of [c, d, a, b]) if (r!.status === "rejected") throw r!.reason;
     const h = await openFile(part); await h.sync(); await h.close(); await rename(part, join(dir, name));
   } catch (e) { await rm(part, { force: true }); throw e; }
+  const done = new Client({ connectionString: url }); await done.connect(); // the API sends an alert when this gets too old
+  try { await done.query("insert into last_done (what) values ('backup') on conflict (what) do update set at = now()"); } finally { await done.end(); }
   // Old copies go only after a new one is safely written.
   const gone: string[] = [];
   for (const f of await readdir(dir)) { const m = /^auxzon-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.dump\.age$/.exec(f); if (m && f !== name && now.getTime() - Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`) > keepDays * 86_400_000) { await rm(join(dir, f)); gone.push(f); } }
@@ -97,4 +100,8 @@ if (require.main === module) (async () => {
     const c = loadConfig(), [url] = need("DATABASE_OWNER_URL"), r = await check(url!, new Storage(c), new MasterKey(c.MASTER_KEY, c.MASTER_KEY_PREVIOUS));
     console.log(`${r.files} files, ${r.held} keys and secrets, and ${r.firms} activity logs are whole.`); if (r.wrong.length) throw new Error(`${r.wrong.length} problems:\n  ${r.wrong.slice(0, 50).join("\n  ")}`);
   } else throw new Error("Use make, restore or check.");
-})().catch((e) => { console.error(e.message); process.exitCode = 1; });
+})().catch(async (e) => {
+  console.error(e.message); process.exitCode = 1;
+  const { SMTP_URL, ALERT_EMAIL, MAIL_FROM } = process.env, what = process.argv[2];
+  if (SMTP_URL && ALERT_EMAIL && (what === "make" || what === "check")) await createTransport(SMTP_URL).sendMail({ from: MAIL_FROM || "Auxzon Legal <no-reply@example.com>", to: ALERT_EMAIL, subject: `Auxzon Legal alert: ${what === "make" ? "backup" : "data check"} failed`, text: e.message }).catch((x) => console.error("The alert could not be sent:", x.message));
+});

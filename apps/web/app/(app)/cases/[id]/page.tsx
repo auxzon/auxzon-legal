@@ -1,14 +1,14 @@
 "use client";
-import { Ban, CloudUpload, Download, FileText, FolderOpen, Lock, Pencil, Quote, Sparkles, Trash2, UserMinus, UserPlus } from "lucide-react";
+import { Archive, Ban, CloudUpload, Download, FileText, FolderOpen, LifeBuoy, Lock, Pencil, Quote, Sparkles, Trash2, UserMinus, UserPlus } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { day, plural, reading, ROLE, Role, size, useApi, working } from "@/lib/api";
-import { api, Avatar, Badge, CaseTabs, Dialog, Empty, Field, Form, Head, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
+import { day, moment, plural, reading, ROLE, Role, size, useApi, working } from "@/lib/api";
+import { api, Avatar, Badge, CaseTabs, Dialog, Empty, Field, Form, Head, Loading, Menu, Panel, Problem, Select, Switch, WithCode, useAction, useMe, useTools } from "@/lib/ui";
 
 export default function Case() {
   const { id } = useParams<{ id: string }>(), me = useMe(), router = useRouter(), { toast, confirm } = useTools(), { data: m, error, reload } = useApi(`/matters/${id}`), lead = me.role === "partner" || me.role === "senior", lawyer = lead || me.role === "junior";
-  const { data: team } = useApi(lead ? "/team" : null), [open, setOpen] = useState<"edit" | "person" | null>(null), up = useAction(), act = useAction(), file = useRef<HTMLInputElement>(null), [now, setNow] = useState(""), [over, setOver] = useState(false);
+  const { data: team } = useApi(lead ? "/team" : null), [open, setOpen] = useState<"edit" | "person" | "delete" | "support" | null>(null), up = useAction(), act = useAction(), file = useRef<HTMLInputElement>(null), [now, setNow] = useState(""), [over, setOver] = useState(false);
   const waiting = !!m?.documents.some((d: any) => working(d.job));
   useEffect(() => { if (!waiting) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [waiting, reload]);
   if (error && !m) return <Problem>{error === "Not found." ? "This case does not exist, or you are not assigned to it." : error}</Problem>;
@@ -32,8 +32,9 @@ export default function Case() {
   return <>
     <Head title={m.title} crumbs={[["/cases", "Cases"]]} tags={<>{m.restricted && <Badge><Lock size={12} />Restricted</Badge>}<Badge tone={m.status === "open" ? "good" : "plain"}>{m.status === "open" ? "Open" : "Closed"}</Badge></>} sub={[m.case_number, m.court].filter(Boolean).join(", ")}>
       {lead && <button onClick={() => setOpen("edit")}><Pencil size={16} />Edit details</button>}
-      <button className="primary" disabled={up.busy} onClick={() => file.current?.click()}><CloudUpload size={17} />Add documents</button>
+      {!me.supportUntil && <button className="primary" disabled={up.busy} onClick={() => file.current?.click()}><CloudUpload size={17} />Add documents</button>}
     </Head>
+    {m.delete_after && <div className="note warnish bar"><span><b>This case will be deleted for good on {day(m.delete_after)}.</b> {m.delete_by ?? "A partner"} asked for this.{me.role !== "partner" && " A partner can stop it."}</span>{me.role === "partner" && <button disabled={act.busy} onClick={() => act.run(async () => { await api(`/matters/${id}/delete/cancel`, "POST"); await reload(); toast("The case will be kept"); })}>Keep this case</button>}</div>}
     <input ref={file} type="file" hidden multiple aria-label="Add documents" accept=".pdf,.docx,.txt,image/jpeg,image/png,image/webp" onChange={(e) => e.target.files?.length && send([...e.target.files])} />
     <CaseTabs id={id} />
     {act.note}
@@ -63,6 +64,11 @@ export default function Case() {
         <Panel title="People" flush note={m.restricted ? "Only these people can see this case" : "Partners can also see this case"} action={lead && !!others.length && <button className="icon" aria-label="Add someone to this case" title="Add someone" onClick={() => setOpen("person")}><UserPlus size={18} /></button>}>
           <ul className="list people">{m.people.map((p: any) => <li key={p.id}><Avatar name={p.name} off={!p.active} /><span><b>{p.name}</b><small>{ROLE[p.role as Role]}{!p.active && ", no longer active"}</small></span>
             {lead && <button className="icon" aria-label={`Remove ${p.name} from this case`} title="Remove" onClick={() => confirm({ title: "Remove from this case?", body: `${p.name} will be taken off this case.${p.role === "partner" && !m.restricted ? " As a partner they can still see it." : " They will no longer see it."}`, action: "Remove", run: async () => { await api(`/matters/${id}/people/${p.id}`, "DELETE"); if (p.id === me.id) router.push("/cases"); else { await reload(); toast(`${p.name} was removed`); } } })}><UserMinus size={17} /></button>}</li>)}</ul></Panel>
+        {lead && <Panel title="Data and access" flush><ul className="list set tight">
+          <li><span><b>Download everything</b><small>Papers, drafts, chronology and answers in one ZIP file, not encrypted.</small></span><a className="button icon" aria-label="Download everything in this case" title="Download" href={`/api/matters/${id}/export`}><Download size={17} /></a></li>
+          {me.role === "partner" && <li><span><b>Support access</b><small>{m.support_until ? `Auxzon support can look at this case until ${moment(m.support_until)}.` : "Off. Our support team cannot open this case."}</small></span>{m.support_until ? <button disabled={act.busy} onClick={() => act.run(async () => { await api(`/matters/${id}/support`, "DELETE"); await reload(); toast("Support access ended"); })}>End</button> : <button className="icon" aria-label="Allow support access" title="Allow" onClick={() => setOpen("support")}><LifeBuoy size={17} /></button>}</li>}
+          {me.role === "partner" && !m.delete_after && <li><span><b>Delete this case</b><small>{m.status === "closed" ? "Takes effect after 7 days." : "Close the case first."}</small></span><button className="icon" disabled={m.status !== "closed"} aria-label="Delete this case" title="Delete" onClick={() => setOpen("delete")}><Trash2 size={17} /></button></li>}
+        </ul></Panel>}
       </aside>
     </div>
     {open === "edit" && <Dialog title="Edit case details" onClose={() => setOpen(null)}><Form label="Save changes" onCancel={() => setOpen(null)} onDone={() => { setOpen(null); toast("Case details saved"); }} submit={async (v) => { await api(`/matters/${id}`, "PATCH", { ...v, restricted: v.restricted === "on" }); await reload(); }}>
@@ -71,6 +77,11 @@ export default function Case() {
         <label className="field wide"><span>What the case is about<em> (optional)</em></span><textarea name="about" rows={4} maxLength={5000} defaultValue={m.about} /></label></div>
       <label className="switch"><input type="checkbox" role="switch" name="restricted" defaultChecked={m.restricted} /><span>Restricted<small>Only the people on this case can see it. Other partners cannot.</small></span></label>
     </Form></Dialog>}
+    {open === "delete" && <WithCode title="Delete this case?" label="Delete in 7 days" onClose={() => setOpen(null)} run={async () => { await api(`/matters/${id}/delete`, "POST"); await reload(); toast("The case will be deleted in 7 days"); }}>
+      <p><b>{m.title}</b> and everything in it will be deleted for good after 7 days. Until then any partner who can see it can stop this. People on the case get an email.</p><p className="soft">Download everything first if you may need it. The activity log keeps the names of the case and its papers.</p></WithCode>}
+    {open === "support" && <WithCode title="Let Auxzon support look at this case?" label="Allow access" onClose={() => setOpen(null)} run={async (v) => { await api(`/matters/${id}/support`, "POST", { hours: Number(v.hours) }); await reload(); toast("Support can look at this case now"); }}
+      extra={<Select label="For how long" name="hours" defaultValue="4"><option value="1">1 hour</option><option value="4">4 hours</option><option value="24">1 day</option><option value="72">3 days</option></Select>}>
+      <p>Our support team can open the papers, drafts and answers of <b>this case only</b>. They can change nothing. What they open is in your activity log, and you can end this at any time.</p><p className="soft">Do this only if you contacted us for help and your duty to your client allows it.</p></WithCode>}
     {open === "person" && <Dialog title="Add someone to this case" onClose={() => setOpen(null)}><Form label="Add to case" onCancel={() => setOpen(null)} onDone={() => { setOpen(null); toast("Added to the case"); }} submit={async (v) => { await api(`/matters/${id}/people`, "POST", v); await reload(); }}>
       <Select label="Person" name="userId">{others.map((p: any) => <option key={p.id} value={p.id}>{p.name}, {ROLE[p.role as Role].toLowerCase()}</option>)}</Select></Form></Dialog>}
   </>;
