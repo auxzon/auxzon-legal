@@ -1,8 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
-import type { Body, DraftLine, Found, Kind, Line, Source } from "./analysis";
+import type { Body, DraftLine, Found, Kind, Line, OrderLine, Source } from "./analysis";
 import { Q, Who } from "./db";
-import { dateOn, find, flat } from "./quotes";
+import { dateOn, datesIn, find, flat } from "./quotes";
 import { Vault } from "./vault";
 
 /** found: on the page. ai: on the page, but the page itself was read by AI and not checked. missing: not on the page. */
@@ -57,6 +57,21 @@ export class Findings {
       const [d] = await q("select file_key from documents where id = $1 and matter_id = $2", [s.doc, m]), id = randomUUID();
       await q("insert into answer_sources (id, question_id, document_id, firm_id, line, ord, n, quote) values ($1,$2,$3,$4,$5,$6,$7,$8)", [id, question, s.doc, who.firmId, line, ord, s.page, this.vault.sealQuote({ firm: who.firmId, matter: m, doc: s.doc }, d!.file_key, id, s.quote)]);
     }
+  }
+  /** What was found in the case's orders. `seen` is true if a quote that is on its page gives this very date. */
+  async orders(q: Q, who: Who, m: string) {
+    const rows = await q("select r.id, r.document_id as doc, d.title, r.body, r.state, r.created_at as at, u.name as by from order_readings r join documents d on d.id = r.document_id left join users u on u.id = r.reviewed_by where r.matter_id = $1 order by r.created_at desc, r.id", [m]); if (!rows.length) return [];
+    const k = await this.key(q, who, m), { by } = await this.check(q, who, m, await q("select s.id, s.reading_id || '/' || s.line as owner, s.document_id, s.n, s.quote, d.title, d.file_key, d.do_not_quote from order_sources s join order_readings r on r.id = s.reading_id join documents d on d.id = s.document_id where r.matter_id = $1 order by s.line, s.ord", [m]));
+    return rows.map(({ body, ...r }) => { const b = JSON.parse(k.openText(`o/${r.id}`, body)) as { unread: number; lines: Omit<OrderLine, "sources">[] };
+      return { ...r, unread: b.unread, lines: b.lines.map((l, i) => { const sources = by.get(`${r.id}/${i}`) ?? []; return { ...l, seen: !!l.date && sources.some((s) => s.check !== "missing" && datesIn(s.quote).has(l.date)), sources }; }) }; });
+  }
+  /** Puts a reading in place of the last one of the same paper. */
+  async order(q: Q, who: Who, m: string, doc: string, lines: OrderLine[], unread: number) {
+    const k = await this.key(q, who, m), r = randomUUID(), [d] = await q("select file_key from documents where id = $1 and matter_id = $2", [doc, m]); if (!d) throw new NotFoundException("Not found.");
+    await q("delete from order_readings where document_id = $1", [doc]);
+    await q("insert into order_readings (id, firm_id, matter_id, document_id, body, asked_by) values ($1,$2,$3,$4,$5,$6)", [r, who.firmId, m, doc, k.sealText(`o/${r}`, JSON.stringify({ unread, lines: lines.map(({ sources: _, ...l }) => l) })), who.userId]);
+    for (const [line, l] of lines.entries()) for (const [ord, s] of l.sources.entries()) { const id = randomUUID();
+      await q("insert into order_sources (id, reading_id, document_id, firm_id, line, ord, n, quote) values ($1,$2,$3,$4,$5,$6,$7,$8)", [id, r, doc, who.firmId, line, ord, s.page, this.vault.sealQuote({ firm: who.firmId, matter: m, doc }, d.file_key, id, s.quote)]); }
   }
   /** Checked sources of a draft, by their own id. */
   async draftSources(q: Q, who: Who, m: string, draft: string) {

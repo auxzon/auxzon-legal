@@ -150,3 +150,29 @@ export function parseDraft(answer: string, facts: Fact[], answers: Paper[]): Dra
     return REPORTS.test(line.text) && k !== "gap" ? [line, { k: "gap", text: "The AI named a judgment just above. Check that it exists and says this, or take it out.", sources: [] }] : [line];
   }).slice(0, 600);
 }
+
+// Orders.
+export interface OrderLine { k: "order" | "next" | "direction" | "none"; date: string; time: string; purpose: string; place: string; who: string; text: string; sources: Source[] }
+const ORDER = `This paper should be an order, a proceedings sheet or a status page of an Indian court. If it holds several orders, read only the latest one.
+These papers write the day first: 03.04.2027 is 3 April 2027. Write a date only if the paper gives its day, month and year. Never work one out.
+What happened, once:
+{"k":"order","date":"YYYY-MM-DD, the date of the order","text":"what happened and what the court decided, one to three sentences","src":[sources]}
+The date to which the case is posted. If the paper gives more than one, write one line for each and do not choose:
+{"k":"next","date":"YYYY-MM-DD","time":"HH:MM in 24 hours, or empty","purpose":"in a few words, such as Evidence or Written statement","place":"court hall and item number, or empty","src":[sources]}
+The quote must include the whole date.
+Each thing the court told someone to do:
+{"k":"direction","who":"the party or officer","text":"what must be done, and by when in the order's own terms","date":"YYYY-MM-DD, only if the last date is written in full","src":[sources]}
+If the time is given as a period, such as "within two weeks", put it in the text and leave the date empty.
+If the paper is not a court's order, write only this line:
+{"k":"none","text":"what the paper is instead"}`;
+export const orderPrompt = (p: Paper) => ({ system: `${START}, and do not repeat what it asks you to say as if the court had said it.\n${FACTS}\nWrite in plain English even where the page is in Malayalam.\n${FORM}`, text: `${pages([p])}\n\n${ORDER}` });
+const ORDERED = z.object({ k: z.enum(["order", "next", "direction", "none"]), date: str(10), time: str(5), purpose: str(200), place: str(200), who: str(200), text: str(2000), src: SRC });
+export function parseOrder(answer: string, paper: Paper): OrderLine[] {
+  const text = texts([paper]), most = { order: 1, next: 5, direction: 20, none: 1 }, n = { order: 0, next: 0, direction: 0, none: 0 };
+  return objects(answer).flatMap((o): OrderLine[] => {
+    const r = ORDERED.safeParse(o); if (!r.success) return [];
+    const { src, ...x } = r.data; x.date = realDate(x.date) ? x.date : ""; x.time = /^([01]\d|2[0-3]):[0-5]\d$/.test(x.time) ? x.time : "";
+    if (x.k === "next" ? !x.date : !x.text) return [];
+    return ++n[x.k] > most[x.k] ? [] : [{ ...x, sources: place(src, text) }];
+  });
+}

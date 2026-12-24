@@ -139,6 +139,9 @@ dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
 @keyframes spin { to { rotate: 1turn; } }
 .note.bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-bottom: 16px; } .note.bar span { flex: 1 1 320px; } .list.set select { flex: none; width: 160px; } .list.set.tight li { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12px; } .list.tight .icon { flex: none; }
 
+.reading { display: grid; gap: 16px; margin: 0; } .reading > div { display: grid; grid-template-columns: 140px 1fr; gap: 16px; } .reading > div + div { border-top: 1px solid var(--line); padding-top: 16px; } .reading dt { color: var(--soft); font-size: 14px; } .reading dd { margin: 0; min-width: 0; display: grid; gap: 12px; } .reading p { margin: 0; } .dir { display: grid; justify-items: start; gap: 4px; } .dir + .dir { border-top: 1px solid var(--line); padding-top: 12px; }
+@media (max-width: 640px) { .reading > div { grid-template-columns: 1fr; gap: 4px; } }
+.fields > .note, .reading .note { margin: 0; }
 .notes li { align-items: flex-start !important; justify-content: flex-start !important; padding-block: 12px !important; } .notes li > span:not(.avatar) { display: grid; gap: 4px; min-width: 0; } .notes small { display: inline; margin-left: 6px; } .said { white-space: pre-wrap; overflow-wrap: anywhere; } .notes + .pad { border-top: 1px solid var(--line); } .switch + .switch { margin-top: 16px; }
 @media (max-width: 640px) { .listed td[data-l] { flex-wrap: wrap; } .listed td[data-l] small { display: block; flex: 1 1 100%; margin-left: 116px; } .seg { overflow-x: auto; } .seg button { flex: 1 0 auto; padding: 0 10px; } }
 @page { margin: 14mm; }
