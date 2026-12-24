@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, Server } from "node:net";
 import { tmpdir } from "node:os";
+import { duplexPair } from "node:stream";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { Client } from "pg";
@@ -24,7 +25,8 @@ import { Mail } from "../src/mail";
 import { migrate } from "../src/migrate";
 import { datesIn, dateOn, find } from "../src/quotes";
 import { Jobs } from "../src/jobs";
-import { Reader } from "../src/reader";
+import { Plain, Reader } from "../src/reader";
+import { frame, readOne } from "../src/reader-run";
 import { cited } from "../src/citations";
 import { Plans } from "../src/plans";
 import { PAY, StandInPay } from "../src/billing";
@@ -667,7 +669,7 @@ test("every upload is scanned, and nothing is added while the scanner cannot ans
   for (const say of [null, "", "INSTREAM size limit exceeded. ERROR", "stream: OK and more", "stream: x ERROR"]) { scan = () => say; for (const x of [await upload(senior, caseA, "a.txt", "fine"), await addFormat(senior, "Fine")]) { assert.equal(x.status, 503, String(say)); assert.match(x.json.message, /cannot be checked/); } }
   scan = () => "stream: Bad.Word FOUND"; assert.equal((await addFormat(senior, "Fine")).status, 400); scan = old; assert.equal(count(), before);
   const n = scanned.length; for (const p of [B, other]) assert.equal((await upload(p, caseA, "a.txt", "x")).status, 404); assert.equal(scanned.length, n);
-  const live = { ...settings, PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x", ALERT_EMAIL: "ops@x.test" }; loadConfig(live); assert.throws(() => loadConfig({ ...live, CLAMAV_HOST: "" }), /CLAMAV_HOST is needed/);
+  const live = { ...settings, READER_SOCKET: "/run/r", PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x", ALERT_EMAIL: "ops@x.test" }; loadConfig(live); assert.throws(() => loadConfig({ ...live, CLAMAV_HOST: "" }), /CLAMAV_HOST is needed/);
 });
 
 let caseR: string, docK: string, docL: string;
@@ -818,7 +820,7 @@ test("someone hears when the scanner, storage or backup fails, and an outside mo
     await owner.query("update last_done set at = now() - interval '27 hours'"); assert.equal((await ready())[0], 503); assert.match(box[2]!.subject, /alert: backup/); await owner.query("delete from last_done"); assert.deepEqual(await w.look(), ["backup"]);
     const st = a.get(Storage), get = st.get.bind(st); st.get = async () => { throw new Error("bucket is gone"); }; await w.look(); await w.look(); assert.ok(box.some((m) => /alert: storage/.test(m.subject))); st.get = get;
   } finally { scan = was; await a.close(); }
-  const live = { ...settings, PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x" }; assert.throws(() => loadConfig(live), /ALERT_EMAIL is needed/);
+  const live = { ...settings, READER_SOCKET: "/run/r", PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x" }; assert.throws(() => loadConfig(live), /ALERT_EMAIL is needed/);
 });
 
 /* Running the practice */
@@ -1088,7 +1090,7 @@ test("sign-in keeps nothing it no longer needs, one inbox cannot be flooded, and
   const count = async (t: string) => Number((await owner.query(`select count(*) from ${t}`)).rows[0].count); await owner.query("insert into sessions (token_hash, user_id, expires_at) values ('old', $1, now() - interval '1 minute')", [senior.id]); await owner.query("insert into email_tokens (purpose, email, token_hash, expires_at) values ('reset', $1, 'old', now() - interval '2 hours')", [to]);
   await app.get(Eraser).run(); assert.equal(await count("sessions where token_hash = 'old' or expires_at < now()"), 0); assert.equal(await count("email_tokens where purpose <> 'invite' and expires_at < now() - interval '1 hour'"), 0); assert.equal((await senior.call("GET", "/matters")).status, 200, "a session in use stays"); assert.equal(await count("email_tokens where email = '" + to + "' and expires_at > now()"), 1, "and so does a link that still works");
   assert.equal((await fetch(base + "/health")).headers.get("cache-control"), "no-store");
-  const live = { ...settings, PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://app.example.in", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://m.example.in", ALERT_EMAIL: "a@example.in" }, at = (h: string) => ({ ...live, DATABASE_APP_URL: `postgres://a:b@${h}`, DATABASE_AUTH_URL: `postgres://a:b@${h}` });
+  const live = { ...settings, READER_SOCKET: "/run/r", PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://app.example.in", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://m.example.in", ALERT_EMAIL: "a@example.in" }, at = (h: string) => ({ ...live, DATABASE_APP_URL: `postgres://a:b@${h}`, DATABASE_AUTH_URL: `postgres://a:b@${h}` });
   assert.throws(() => loadConfig(at("db.example.in/x")), /sslmode=verify-full/); assert.throws(() => loadConfig(at("db.example.in/x?sslmode=no-verify")), /sslmode/); assert.ok(loadConfig(at("db.example.in/x?sslmode=verify-full")));
 });
 
@@ -1290,4 +1292,37 @@ test("a plan is paid for once a month, each payment counts once, and nobody can 
 
 test("the stand-in for payments cannot run on a real server, and payments need the seller's details", () => {
   assert.throws(() => loadConfig({ ...settings, SELLER_GSTIN: "" }), /SELLER_/); assert.throws(() => loadConfig({ ...settings, PRICE_FIRM: "" }), /PRICE_/); assert.throws(() => loadConfig({ ...settings, SELLER_GSTIN: "32AAAAA0000A1ZZ" }), /not a correct GSTIN/); assert.throws(() => loadConfig({ ...settings, NODE_ENV: "production" }), /cannot be used in production/);
+});
+
+test("uploaded files are opened by a separate reader, one user for each file, and what it answers is not trusted", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "reader-")), at = join(dir, "s"), root = process.getuid!() === 0, src = join(__dirname, "../src"); chmodSync(dir, 0o755);
+  const start = async () => { const p = spawn(process.execPath, [join(src, "reader-server.js")], { env: { READER_SOCKET: at }, stdio: ["ignore", "pipe", "inherit"] }); await new Promise((r) => p.stdout!.once("data", r)); return p; };
+  const over = (path: string) => new Reader(loadConfig({ ...settings, READER_SOCKET: path }));
+  // Only where the test may change users, as in the container. The other checks run everywhere.
+  if (root) {
+    let p = await start(); const r = over(at);
+    try {
+      assert.equal(statSync(at).mode & 0o777, 0o660, "only this user and its group can use it"); await r.ping();
+      assert.deepEqual(await r.text("text/plain", Buffer.from("one\ftwo")), [{ text: "one", how: "file" }, { text: "two", how: "file" }]);
+      const doc = await pdf([{ text: "A line of real text that is long enough to be read as text." }]); assert.match((await r.text("application/pdf", doc))[0]!.text, /real text/); assert.equal((await r.picture("application/pdf", doc, 1)).readUInt16BE(0), 0xffd8);
+      await assert.rejects(r.text("application/pdf", Buffer.from("%PDF-1.4 broken")), Plain); await assert.rejects(r.picture("image/png", Buffer.from("no picture at all, only words"), 1), Plain);
+      // Several at once: no user is seen twice, and nobody is root.
+      const seen = new Map<number, Set<number>>(), kids = () => { for (const n of readdirSync("/proc")) if (/^\d+$/.test(n)) try { const s = readFileSync(`/proc/${n}/status`, "utf8"); if (new RegExp(`^PPid:\\s+${p.pid}$`, "m").test(s) && readFileSync(`/proc/${n}/cmdline`, "utf8").includes("reader-child")) { const u = Number(/^Uid:\s+(\d+)/m.exec(s)![1]); if (u) (seen.get(u) ?? seen.set(u, new Set()).get(u)!).add(Number(n)); assert.match(s, /^Groups:\s*$/m); assert.match(s, /^CapEff:\s+0+$/m); } } catch (e) { if ((e as any).code === "ERR_ASSERTION") throw e; } };
+      const look = setInterval(kids, 3); await Promise.all(Array.from({ length: 6 }, (_, i) => r.text("text/plain", Buffer.from("file " + i)))); clearInterval(look); assert.ok(seen.size >= 4, `${seen.size} users seen`); for (const [u, pids] of seen) { assert.ok(u >= 100_000); assert.equal(pids.size, 1); }
+      // Something a file started and left behind goes with it, and nothing else does.
+      const [mine, other] = [777_001, 777_002].map((uid) => spawn("/bin/sleep", ["60"], { uid, gid: uid, stdio: "ignore", cwd: "/" })) as [ChildProcess, ChildProcess], [a, b] = duplexPair(); a.resume(); a.end(Buffer.concat([frame("t", Buffer.from('{"op":"text","mime":"text/plain","page":0}')), Buffer.from("x")]));
+      const died = new Promise((ok) => mine.once("exit", (_, sig) => ok(sig))); await readOne(b, b, 777_001); assert.equal(await died, "SIGKILL"); assert.equal(other.exitCode ?? other.signalCode, null); other.kill("SIGKILL");
+      // It is restarted while someone adds a file: the file waits and is read.
+      p.kill("SIGKILL"); await new Promise((ok) => p.once("exit", ok)); const waits = r.text("text/plain", Buffer.from("patience")); await new Promise((ok) => setTimeout(ok, 300)); p = await start(); assert.equal((await waits)[0]!.text, "patience");
+    } finally { p.kill("SIGKILL"); }
+  }
+  // A reader that a hostile file has taken over: whatever it says, the API gets a clean answer or a plain refusal.
+  const F = (k: string, b: string | Buffer, n?: number) => { const x = frame(k, Buffer.from(b)); if (n !== undefined) x.writeUInt32BE(n, 1); return x; }; let say = Buffer.alloc(0);
+  const bad = createServer({ allowHalfOpen: true }, (c) => { c.on("error", () => {}); c.resume(); c.once("end", () => c.end(say)); }); const lie = join(dir, "lie"); await new Promise<void>((ok) => bad.listen(lie, ok)); const r = over(lie);
+  try {
+    for (const x of [F("x", ""), F("j", "[]"), F("j", "{"), F("j", '[{"text":1,"how":"file"}]'), F("j", '[{"text":"a","how":"other"}]'), F("j", JSON.stringify(Array(1501).fill({ text: "", how: "file" }))), F("j", '[{"text":"a","how":"file"}]', 9000), F("j", "", 4e9), F("z", "a"), F("b", "[]"), F("e", "no json"), F("e", JSON.stringify({ error: "x".repeat(301), detail: "" })), Buffer.from("ab")]) { say = x; await assert.rejects(r.text("text/plain", Buffer.from("a")), (e: Error) => e instanceof Plain && e.message.length < 200, x.toString("latin1", 0, 60)); }
+    say = F("b", "<html><script>alert(1)</script>"); await assert.rejects(r.picture("image/png", Buffer.from("a"), 1), Plain); say = F("j", '[{"text":"a","how":"file","more":1}]'); assert.deepEqual(await r.text("text/plain", Buffer.from("a")), [{ text: "a", how: "file" }]);
+  } finally { bad.close(); }
+  await assert.rejects(over(join(dir, "nobody")).ping(), /does not answer: ENOENT/);
+  assert.throws(() => loadConfig({ ...settings, PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x", ALERT_EMAIL: "o@x.test" }), /READER_SOCKET is needed/);
 });

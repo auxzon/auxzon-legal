@@ -127,6 +127,7 @@ No real client paper goes in before this is complete.
 - [ ] Backups running daily on the real servers, stored files copied too, and one real restore done there
 - [x] Case and firm export, deletion after a waiting time, retention periods
 - [x] Alerts by email, and an address for an outside uptime monitor
+- [x] Uploaded files are opened in a container with no network, keys or storage, each as a different user
 - [x] First version of the incident plan, [INCIDENT.md](INCIDENT.md)
 - [ ] Uptime monitor running, server logs kept in India, incident plan checked by the lawyer, filled in and practised
 - [x] Support staff cannot open customer cases in the app without the firm's permission, for one case, time-limited and logged

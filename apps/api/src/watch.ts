@@ -5,6 +5,7 @@ import { Alerts } from "./alerts";
 import { CONFIG, Config } from "./config";
 import { Db } from "./db";
 import { Public } from "./http";
+import { Reader } from "./reader";
 import { ping } from "./scan";
 import { Storage } from "./storage";
 
@@ -14,7 +15,7 @@ const within = <T>(p: Promise<T>, ms = 8000) => { let t: NodeJS.Timeout; return 
 @Injectable()
 export class Watch implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private timer?: NodeJS.Timeout; private at = 0; private bad: string[] = []; private now?: Promise<string[]>; private before = new Set<string>();
-  constructor(@Inject(CONFIG) private c: Config, private db: Db, private store: Storage, private alerts: Alerts) {}
+  constructor(@Inject(CONFIG) private c: Config, private db: Db, private store: Storage, private alerts: Alerts, private reader: Reader) {}
   onApplicationBootstrap() { this.timer = setInterval(() => this.look(), 300_000); this.timer.unref(); }
   beforeApplicationShutdown() { clearInterval(this.timer); }
 
@@ -31,6 +32,7 @@ export class Watch implements OnApplicationBootstrap, BeforeApplicationShutdown 
       ["storage", async () => { await this.store.put(key, body); if ((await this.store.get(key)).length !== 16) throw new Error("the test file came back different"); }],
     ];
     if (this.c.CLAMAV_HOST) checks.push(["malware scanner", () => ping(this.c.CLAMAV_HOST!, this.c.CLAMAV_PORT)]);
+    if (this.c.READER_SOCKET) checks.push(["file reader", () => this.reader.ping()]);
     if (hours) checks.push(["backup", async () => {
       const [r] = await this.db.anyone((q) => q("select at, at < now() - make_interval(hours => $1) as old from last_done where what = 'backup'", [hours]));
       if (!r || r.old) throw new Error(r ? `the last one was made at ${r.at.toISOString()}` : "none has ever been made");

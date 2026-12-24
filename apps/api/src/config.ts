@@ -9,6 +9,8 @@ const schema = z.object({
   DATABASE_AUTH_URL: z.string().min(1),
   MASTER_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes in base64"),
   MASTER_KEY_PREVIOUS: z.preprocess(blank, z.string().refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes in base64").optional()),
+  // The socket of the file reader in its own container. Without it the reader is a process beside the API.
+  READER_SOCKET: z.preprocess(blank, z.string().startsWith("/").optional()),
   CLAMAV_HOST: z.preprocess(blank, z.string().optional()),
   CLAMAV_PORT: z.preprocess(blank, z.coerce.number().int().default(3310)),
   WEB_ORIGIN: z.string().url().transform((u) => new URL(u).origin),
@@ -52,6 +54,7 @@ const schema = z.object({
     need(safe(c.DATABASE_APP_URL) && safe(c.DATABASE_AUTH_URL), "DATABASE_APP_URL and DATABASE_AUTH_URL need sslmode=verify-full in production, so that the connection is encrypted and goes to the right server");
     need(c.WEB_ORIGIN.startsWith("https://"), "WEB_ORIGIN must be https in production");
     need(c.STORAGE === "s3", "STORAGE must be s3 in production");
+    need(c.READER_SOCKET, "READER_SOCKET is needed in production, so that uploaded files are opened away from the API and its keys");
     need(c.CLAMAV_HOST, "CLAMAV_HOST is needed in production, so that uploads are scanned for malware");
     need(c.SMTP_URL, "SMTP_URL is needed in production");
     need(c.ALERT_EMAIL, "ALERT_EMAIL is needed in production, so that someone hears when something breaks");

@@ -44,5 +44,9 @@ if (what === "first") {
   const titles = (await ok("GET", "/matters")), list = JSON.stringify(titles);
   assert.ok(list.includes("Kept case")); assert.equal(list.includes("Case after the backup"), what === "later" || what === "both", "cases after the backup");
   assert.equal((await call("GET", `/matters/${p.id}/documents/${p.doc}/file`)).text, "The notice was sent on 4 March 2025.");
+  if (what === "reads") {
+    const doc = (await ok("POST", `/matters/${p.id}/documents`, paper("Reply.txt", "The reply came on 9 March 2025."))).id;
+    for (let i = 0; ; i++, await wait(500)) { const d = (await ok("GET", `/matters/${p.id}`)).documents.find((x) => x.id === doc); if (d.pages) break; assert.ok(i < 60, "a paper was not read after the file reader came back"); }
+  }
 }
 console.log("ok:", what);
