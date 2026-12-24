@@ -6,7 +6,7 @@ import { useState } from "react";
 import { day, moment, useApi } from "@/lib/api";
 import { long } from "@/lib/hearings";
 import { State, TaskDialog } from "@/lib/tasks";
-import { api, Avatar, CaseTabs, Dialog, Form, Head, Loading, Menu, Panel, Problem, useMe, useTools } from "@/lib/ui";
+import { api, Avatar, Dialog, Form, Head, Loading, Menu, Panel, Problem, useMe, useTools } from "@/lib/ui";
 
 const DID: Record<string, string> = { submitted: "handed in the work", returned: "returned it", approved: "approved it", comment: "commented" };
 export default function TaskPage() {
@@ -19,7 +19,6 @@ export default function TaskPage() {
     <Head title={t.title} crumbs={[["/cases", "Cases"], [`/cases/${id}`, m.title], [`/cases/${id}/tasks`, "Tasks"]]} tags={<State t={t} />}>
       {back && <button onClick={() => setOpen("returned")}><Undo2 size={16} />Return</button>}{approve && <button className="primary" onClick={() => setOpen("approved")}><Check size={17} />{t.mine ? "Mark as done" : "Approve"}</button>}{hand && <button className="primary" onClick={() => setOpen("submitted")}><Upload size={16} />Hand in</button>}
       {owns && <Menu label="Actions for this task" items={[...(live && t.status !== "approved" ? [{ label: "Change", icon: Pencil, run: () => setOpen("edit") }] : []), { label: "Delete", icon: Trash2, danger: true, run: () => confirm({ title: "Delete this task?", body: "The task and everything written on it will be deleted for good. Papers and drafts handed in stay on the case.", action: "Delete task", run: async () => { await api(base, "DELETE"); toast("Task deleted"); router.push(`/cases/${id}/tasks`); } }) }]} />}</Head>
-    <CaseTabs id={id} />
     <div className="cols"><div>
       <Panel title="What to do">{t.body ? <p className="text">{t.body}</p> : <p className="soft">Nothing more was written.</p>}</Panel>
       <Panel title="History" flush>{!!t.notes.length && <ul className="list notes">{t.notes.map((x: any) => <li key={x.id}><Avatar name={x.by} /><span><span><b>{x.by}</b> {DID[x.kind]} <small>{moment(x.at)}</small></span>{x.text && <span className="said">{x.text}</span>}{x.work && <Link href={x.document ? `/cases/${id}/documents/${x.document}` : `/cases/${id}/drafts/${x.draft}`}>{x.work}</Link>}</span></li>)}</ul>}

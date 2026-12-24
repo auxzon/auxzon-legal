@@ -9,6 +9,9 @@ export const plus = (d: string, n: number) => { const x = local(d); x.setDate(x.
 export const long = (d: string) => local(d).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 export const short = (d: string) => local(d).toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
 
+/** A date as a small calendar leaf, for lists of what is coming. */
+export const DateBox = ({ date, today }: { date: string; today?: string }) => { const d = local(date), f = (o: Intl.DateTimeFormatOptions) => d.toLocaleDateString("en-GB", o); return <span className={date === today ? "leaf today" : "leaf"} aria-hidden="true"><i>{f({ month: "short" })}</i><b>{d.getDate()}</b><i>{f({ weekday: "short" })}</i></span>; };
+
 const PURPOSES = ["First appearance", "Written statement", "Framing of issues", "Interim application", "Evidence", "Cross-examination", "Arguments", "Orders", "Judgment", "Steps"];
 const When = ({ v, min, p = "" }: { v?: Partial<Hearing>; min?: string; p?: string }) => <><Field label="Date" type="date" name={p + "date"} defaultValue={v?.date} min={min} /><Field label="Time" type="time" name={p + "time"} optional defaultValue={v?.time ?? ""} />
   <Field label="For" name={p + "purpose"} optional list="purposes" maxLength={200} defaultValue={v?.purpose} placeholder="Evidence" /><Field label="Court hall and item" name={p + "place"} optional maxLength={200} defaultValue={v?.place} placeholder="Hall 4, item 23" /><datalist id="purposes">{PURPOSES.map((x) => <option key={x} value={x} />)}</datalist></>;

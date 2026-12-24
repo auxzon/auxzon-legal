@@ -12,6 +12,9 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Sign-in | Password plus compulsory two-step codes, recovery codes, password reset, lockout after five wrong tries |
 | Team | Invitations, five roles, role changes, ending access at once |
 | Cases | Create, edit, close, assign people, restrict to assigned people only |
+| Dashboard | This week's hearings, your tasks, past dates with no result, papers that need reading or checking, and the first steps for a new firm |
+| Case overview | Where the papers, chronology and drafts stand and what is left to do, with the next hearing, open tasks, parties and people |
+| Quick search | Ctrl K or the box at the top finds a case, client, paper or task by name, and opens any page |
 | Documents | PDF, Word, text and images up to 25 MB, encrypted before storage, "do not quote" flag |
 | Reading | Text page by page from PDF, Word and text files. Scans and old Malayalam fonts are spotted and can be read by AI, then checked beside the page picture |
 | Chronology | Events, points to check, parties, disputes and a summary, made by AI or by hand. Every quote is checked against its page. People accept, edit or reject each entry. Export to Word |
@@ -403,4 +406,4 @@ Not done yet:
 
 ## Next
 
-Advocates need to rate drafts from test bundles before step 4 counts as done. After that, step 5. The full product plan, step by step, is in [PLAN.md](PLAN.md).
+The first draft counts as proven only after advocates have rated drafts from test bundles. That, the real AI test, a test server and the lawyer's review come before real papers. The full product plan, step by step, is in [PLAN.md](PLAN.md).

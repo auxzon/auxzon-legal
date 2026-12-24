@@ -6,7 +6,7 @@ import { Mail } from "./mail";
 export const ENDED = "Your firm's plan has ended. You can still open, download and delete everything, and keep hearing dates up to date. A partner can contact Auxzon to go on.";
 const U = "[0-9a-f-]{36}";
 /** What still works when a plan is over, besides looking and deleting. Anything not named here is new work. */
-const STILL = new RegExp(`^/api/(auth/.*|support/.*|firm(/.*)?|account/.*|matters/${U}|matters/${U}/(delete|delete/cancel|support|remove-sample|search|hearings(/.*)?)|knowledge/search|team/${U}(/reset-two-step)?)$`, "i");
+const STILL = new RegExp(`^/api/(auth/.*|support/.*|firm(/.*)?|account/.*|matters/${U}|matters/${U}/(delete|delete/cancel|support|remove-sample|search|hearings(/.*)?)|knowledge/search|find|team/${U}(/reset-two-step)?)$`, "i");
 export const stillAllowed = (method: string, path: string) => ["GET", "HEAD", "DELETE"].includes(method) || (STILL.test(path) && !(method === "POST" && path === "/api/matters"));
 
 const day = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });

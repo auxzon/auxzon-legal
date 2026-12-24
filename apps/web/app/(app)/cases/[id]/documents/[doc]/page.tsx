@@ -1,9 +1,9 @@
 "use client";
-import { CalendarSearch, ChevronLeft, ChevronRight, Download, RotateCcw, Sparkles } from "lucide-react";
+import { CalendarSearch, ChevronLeft, ChevronRight, Download, RotateCcw, Sparkles, LoaderCircle } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { day, plural, reading, Tone, useApi, working } from "@/lib/api";
-import { api, Badge, Head, Loading, Problem, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Head, Loading, Problem, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 
 const HOW: Record<string, [Tone, string, string]> = {
   file: ["good", "From the file", "This text was stored in the file itself."], ai: ["info", "Read by AI", "Compare it with the page before relying on it."],
@@ -15,7 +15,7 @@ const blank = (how: string) => how === "scan" || how === "font";
 export default function Page() { return <Suspense><Paper /></Suspense>; }
 function Paper() {
   const { id, doc } = useParams<{ id: string; doc: string }>(), me = useMe(), router = useRouter(), base = `/matters/${id}/documents/${doc}`;
-  const { data: d, error, reload } = useApi(base), a = useAction(), lawyer = ["partner", "senior", "junior"].includes(me.role), busy = working(d?.job);
+  const { data: d, error, reload } = useApi(base), a = useAction(), [editing, setEditing] = useState(false), lawyer = ["partner", "senior", "junior"].includes(me.role), busy = working(d?.job);
   const n = Math.min(Math.max(1, Math.trunc(Number(useSearchParams().get("page"))) || 1), d?.pages.length || 1), here = d?.pages[n - 1], source = useSearchParams().get("source");
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
   if (error && !d) return <Problem>{error === "Not found." ? "This document does not exist, or you are not assigned to its case." : error}</Problem>;
@@ -33,17 +33,24 @@ function Paper() {
     {a.note}
     {!d.pages.length && (busy ? <Loading rows={3} /> : <button onClick={() => a.run(() => api(base + "/retry", "POST").then(reload))}><RotateCcw size={16} />Try reading it again</button>)}
     {here && <div className={picture ? "viewer" : "viewer one"}>
-      <div className="tools"><nav className="pager" aria-label="Pages"><button className="icon" aria-label="Previous page" disabled={n <= 1} onClick={() => go(n - 1)}><ChevronLeft size={18} /></button>
-        <label>Page <select aria-label="Page" value={n} onChange={(e) => go(Number(e.target.value))}>{d.pages.map((p: any) => <option key={p.n} value={p.n}>{p.n}{blank(p.how) ? ", not read" : p.how === "ai" ? ", to check" : ""}</option>)}</select> of {d.pages.length}</label>
-        <button className="icon" aria-label="Next page" disabled={n >= d.pages.length} onClick={() => go(n + 1)}><ChevronRight size={18} /></button></nav></div>
-      {picture && <div className="desk"><img key={n} src={`/api${base}/pages/${n}/picture`} alt={`Page ${n} as it looks in the file`} /></div>}
-      <Text key={`${n}-${here.how}-${source}`} source={source} base={base} n={n} edit={lawyer} again={ai && !busy && !blank(here.how) ? () => read([n]) : undefined} done={reload} />
+      <div className="tools"><nav className="pager" aria-label="Pages"><button className="icon" aria-label="Previous page" disabled={editing || n <= 1} onClick={() => go(n - 1)}><ChevronLeft size={18} /></button>
+        <label>Page <select aria-label="Page" disabled={editing} value={n} onChange={(e) => go(Number(e.target.value))}>{d.pages.map((p: any) => <option key={p.n} value={p.n}>{p.n}{blank(p.how) ? ", not read" : p.how === "ai" ? ", to check" : ""}</option>)}</select> of {d.pages.length}</label>
+        <button className="icon" aria-label="Next page" disabled={editing || n >= d.pages.length} onClick={() => go(n + 1)}><ChevronRight size={18} /></button></nav></div>
+      {picture && <Picture key={n} src={`/api${base}/pages/${n}/picture`} n={n} />}
+      <Text key={`${n}-${here.how}-${source}`} source={source} base={base} n={n} edit={lawyer} again={ai && !busy && !blank(here.how) ? () => read([n]) : undefined} done={reload} onEdit={setEditing} />
     </div>}
   </>;
 }
 
-function Text({ base, n, source, edit, again, done }: { base: string; n: number; source: string | null; edit: boolean; again?: () => Promise<unknown>; done: () => Promise<unknown> }) {
-  const { data: p, error, reload } = useApi(`${base}/pages/${n}${source ? `?source=${encodeURIComponent(source)}` : ""}`), { toast, confirm } = useTools(), [draft, setDraft] = useState<string | null>(null), [old, setOld] = useState(false), a = useAction(), spot = useRef<HTMLElement>(null), at: [number, number] | null | undefined = p?.mark;
+function Picture({ src, n }: { src: string; n: number }) {
+  const [state, setState] = useState<"wait" | "here" | "gone">("wait"), [again, setAgain] = useState(0), img = useRef<HTMLImageElement>(null);
+  useEffect(() => { if (img.current?.complete && img.current.naturalWidth) setState("here"); }, []); // it can arrive before the page is ready to notice
+  return <div className={`desk ${state}`}>{state === "gone" ? <p>The picture of this page could not be shown.<button onClick={() => { setState("wait"); setAgain(again + 1); }}>Try again</button></p>
+    : <img ref={img} src={again ? `${src}?again=${again}` : src} alt={`Page ${n} as it looks in the file`} onLoad={() => setState("here")} onError={() => setState("gone")} />}{state === "wait" && <p role="status"><LoaderCircle size={16} className="spin" aria-hidden="true" />Loading the page</p>}</div>;
+}
+function Text({ base, n, source, edit, again, done, onEdit }: { onEdit: (on: boolean) => void; base: string; n: number; source: string | null; edit: boolean; again?: () => Promise<unknown>; done: () => Promise<unknown> }) {
+  const { data: p, error, reload } = useApi(`${base}/pages/${n}${source ? `?source=${encodeURIComponent(source)}` : ""}`), { toast, confirm } = useTools(), [draft, setDraft] = useState<string | null>(null), [old, setOld] = useState(false), a = useAction(), spot = useRef<HTMLElement>(null), changed = draft !== null && draft !== p?.text, at: [number, number] | null | undefined = p?.mark;
+  useUnsaved(changed); useEffect(() => { onEdit(draft !== null); return () => onEdit(false); }, [draft !== null]);
   useEffect(() => { spot.current?.scrollIntoView({ block: "center" }); }, [at?.[0]]);
   if (error && !p) return <Problem>{error}</Problem>;
   if (!p) return <section className="words"><Loading rows={4} /></section>;

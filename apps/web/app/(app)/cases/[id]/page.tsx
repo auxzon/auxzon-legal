@@ -1,67 +1,50 @@
 "use client";
-import { Archive, Ban, Camera, CloudUpload, Download, FileText, FolderOpen, LifeBuoy, Lock, Pencil, Quote, Sparkles, Trash2, UserMinus, UserPlus, X } from "lucide-react";
+import { ArrowRight, Camera, ChevronRight, CloudUpload, Download, FilePen, FolderOpen, LifeBuoy, ListOrdered, Pencil, Scale, Trash2, UserMinus, UserPlus, X } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { day, moment, plural, reading, ROLE, Role, size, useApi, working } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { day, moment, plural, reading, ROLE, Role, useApi, working } from "@/lib/api";
+import { CaseHead, noCase, useCase, useUpload } from "@/lib/case";
 import { ClientFields, NameDialog } from "@/lib/conflict";
-import { api, Avatar, Badge, CaseTabs, Dialog, Empty, Field, Form, Head, Loading, Menu, Panel, Problem, Select, Switch, WithCode, useAction, useMe, useTools } from "@/lib/ui";
+import { DateBox, long } from "@/lib/hearings";
+import { Task, TaskList } from "@/lib/tasks";
+import { api, Avatar, Badge, Dialog, Empty, Field, Form, Loading, Menu, Panel, Problem, Select, Switch, WithCode, useAction, useMe, useTools } from "@/lib/ui";
 
 export default function Case() {
-  const { id } = useParams<{ id: string }>(), me = useMe(), router = useRouter(), { toast, confirm } = useTools(), { data: m, error, reload } = useApi(`/matters/${id}`), lead = me.role === "partner" || me.role === "senior", lawyer = lead || me.role === "junior";
-  const { data: team } = useApi(lead ? "/team" : null), { data: clients, reload: listed } = useApi<any[]>(lawyer && !me.supportUntil ? "/clients" : null), [open, setOpen] = useState<"edit" | "client" | "known" | "opponent" | "person" | "delete" | "support" | null>(null), up = useAction(), act = useAction(), file = useRef<HTMLInputElement>(null), [now, setNow] = useState(""), [over, setOver] = useState(false);
+  const { id } = useParams<{ id: string }>(), me = useMe(), router = useRouter(), { toast, confirm } = useTools(), { data: m, error, reload } = useCase(id), lead = me.role === "partner" || me.role === "senior", lawyer = lead || me.role === "junior";
+  const { data: team } = useApi(lead ? "/team" : null), { data: clients, reload: listed } = useApi<any[]>(lawyer && !me.supportUntil ? "/clients" : null), [open, setOpen] = useState<"edit" | "client" | "known" | "opponent" | "person" | "delete" | "support" | null>(null), up = useUpload(id, reload), act = useAction(), { data: tasks } = useApi<Task[]>(me.supportUntil ? null : `/matters/${id}/tasks`);
   const waiting = !!m?.documents.some((d: any) => working(d.job));
   useEffect(() => { if (!waiting) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [waiting, reload]);
-  if (error && !m) return <Problem>{error === "Not found." ? "This case does not exist, or you are not assigned to it." : error}</Problem>;
-  if (!m) return <Loading />;
-  const send = (files: File[]) => up.run(async () => {
-    const failed: string[] = [];
-    for (const [i, f] of files.entries()) {
-      if (f.size > 25 * 1024 * 1024) { failed.push(`${f.name}: larger than 25 MB.`); continue; }
-      setNow(`Adding ${i + 1} of ${files.length}: ${f.name}`);
-      const b = new FormData(); b.set("file", f);
-      try { await api(`/matters/${id}/documents`, "POST", b); } catch (e: any) { failed.push(`${f.name}: ${e.message}`); }
-    }
-    setNow(""); if (file.current) file.current.value = "";
-    await reload(); if (failed.length < files.length) toast(`${plural(files.length - failed.length, "document")} added`);
-    if (failed.length) throw new Error(failed.join(" "));
-  });
-  const patch = (d: any, b: object, said: string) => act.run(async () => { await api(`/matters/${id}/documents/${d.id}`, "PATCH", b); await reload(); toast(said); });
+  if (!m) return error ? <Problem>{noCase(error)}</Problem> : <><CaseHead id={id} tab="Overview" /><Loading /></>;
   const others = team?.people.filter((p: any) => p.active && !m.people.some((x: any) => x.id === p.id)) ?? [];
-  const unread = m.documents.filter((d: any) => !d.no_ai).reduce((n: number, d: any) => n + d.unread, 0), pages = m.documents.reduce((n: number, d: any) => n + d.pages, 0);
   const known = clients?.filter((c) => !m.parties.some((p: any) => p.client_id === c.id)) ?? [], added = async (ok?: string) => { setOpen(null); if (ok) { await Promise.all([reload(), listed()]); toast("Added to the case"); } };
   const facts = [["Case number", m.case_number], ["Court", m.court], ["We act for", m.side], ["Opened here", day(m.created_at)]];
+  const unread = m.documents.reduce((n: number, d: any) => n + d.unread, 0), check = m.documents.reduce((n: number, d: any) => n + d.unchecked, 0), failed = m.documents.filter((d: any) => !d.pages && d.job?.status === "failed").length, todo = tasks?.filter((t) => t.status !== "approved") ?? [];
+  // Papers, then what happened, then the first draft. Each step says what is left to do in it.
+  const steps: [string, typeof Scale, string, number, string, string, "warn" | "good" | "", string][] = [
+    ["documents", FolderOpen, "Documents", m.documents.length, m.documents.length === 1 ? "paper" : "papers", ...(!m.documents.length ? ["Nothing added yet", "", "Add papers"] : failed ? [`${plural(failed, "file")} could not be read`, "warn", "Look"] : unread ? [`${plural(unread, "page")} not read yet`, "warn", "Read them"] : check ? [`${plural(check, "AI reading")} to check`, "warn", "Check"] : ["Every page read", "good", "Open"]) as [string, "warn", string]],
+    ["chronology", ListOrdered, "Chronology", m.events, m.events === 1 ? "event accepted" : "events accepted", ...(m.fresh ? [`${m.fresh} to review`, "warn", "Review"] : m.events ? ["Nothing left to review", "good", "Open"] : ["Not started", "", "Start"]) as [string, "warn", string]],
+    ["drafts", FilePen, "Drafts", m.drafts, m.drafts === 1 ? "draft" : "drafts", ...(!m.drafts ? [m.events ? "Ready to draft" : "Needs accepted events first", "", "Open"] : m.approved < m.drafts ? [`${m.drafts - m.approved} not approved`, "warn", "Open"] : ["All approved", "good", "Open"]) as [string, "warn", string]]];
   return <>
-    <Head title={m.title} crumbs={[["/cases", "Cases"]]} tags={<>{m.sample && <Badge tone="info">Sample</Badge>}{m.restricted && <Badge><Lock size={12} />Restricted</Badge>}<Badge tone={m.status === "open" ? "good" : "plain"}>{m.status === "open" ? "Open" : "Closed"}</Badge></>} sub={[m.case_number, m.court].filter(Boolean).join(", ")}>
-      {lead && !m.sample && <button onClick={() => setOpen("edit")}><Pencil size={16} />Edit details</button>}
-      {!me.supportUntil && !m.sample && <Link className="button" href={`/cases/${id}/scan`}><Camera size={17} />Scan pages</Link>}
-      {!me.supportUntil && !m.sample && <button className="primary" disabled={up.busy} onClick={() => file.current?.click()}><CloudUpload size={17} />Add documents</button>}
-    </Head>
+    <CaseHead id={id} tab="Overview">
+      {up.may && !m.sample && <Link className="button" href={`/cases/${id}/scan`}><Camera size={17} />Scan pages</Link>}
+      {up.may && !m.sample && <button className="primary" disabled={up.busy} onClick={up.choose}><CloudUpload size={17} />Add documents</button>}
+    </CaseHead>{up.input}{up.strip && <section className="panel saying">{up.strip}</section>}
     {m.delete_after && <div className="note warnish bar"><span><b>This case will be deleted for good on {day(m.delete_after)}.</b> {m.delete_by ?? "A partner"} asked for this.{me.role !== "partner" && " A partner can stop it."}</span>{me.role === "partner" && <button disabled={act.busy} onClick={() => act.run(async () => { await api(`/matters/${id}/delete/cancel`, "POST"); await reload(); toast("The case will be kept"); })}>Keep this case</button>}</div>}
-    {m.sample && <div className="note info bar"><span><b>Everything in this case is invented.</b> The chronology, answer and draft were written by hand in advance, not by AI. Try the pages above, and create your own case for real work.</span>{lead && !me.supportUntil && <button onClick={() => confirm({ title: "Delete the sample case?", body: "It is deleted at once, with anything your team added to it. You can add a fresh one later.", action: "Delete sample case", run: async () => { await api(`/matters/${id}/remove-sample`, "POST"); toast("Sample case deleted"); router.push("/cases"); } })}>Delete sample case</button>}</div>}
-    <input ref={file} type="file" hidden multiple aria-label="Add documents" accept=".pdf,.docx,.txt,image/jpeg,image/png,image/webp" onChange={(e) => e.target.files?.length && send([...e.target.files])} />
-    <CaseTabs id={id} />
+    {m.sample && <div className="note info bar"><span><b>Everything in this case is invented.</b> The chronology, answer and draft were written by hand in advance, not by AI. Look through the pages above, and create your own case for real work.</span>{lead && !me.supportUntil && <button onClick={() => confirm({ title: "Delete the sample case?", body: "It is deleted at once, with anything your team added to it. You can add a fresh one later.", action: "Delete sample case", run: async () => { await api(`/matters/${id}/remove-sample`, "POST"); toast("Sample case deleted"); router.push("/cases"); } })}>Delete sample case</button>}</div>}
     {act.note}
     <div className="cols">
       <div>
-        <section className={over ? "panel flush drop" : "panel flush"} onDragOver={(e) => { e.preventDefault(); if (!m.sample) setOver(true); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); }} onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files.length && !m.sample) send([...e.dataTransfer.files]); }}>
-          <header><div><h2>Documents</h2><p className="soft">{m.documents.length ? `${plural(m.documents.length, "document")}, ${plural(pages, "page")}` : "PDF, Word, text or photos, up to 25 MB each"}</p></div>
-            {m.ai && m.ai_allowed && lawyer && !!unread && <button className="ai" disabled={act.busy || waiting} onClick={() => act.run(async () => { await api(`/matters/${id}/read-scans`, "POST"); await reload(); })}><Sparkles size={16} />Read {plural(unread, "page")} with AI</button>}</header>
-          {(now || up.note) && <div className="strip">{now && <p role="status">{now}</p>}{up.note}</div>}
-          {m.documents.length ? <div className="grid"><table><thead><tr><th>Name</th><th className="num">Pages</th><th>Reading</th><th>Added</th><th><span className="hide">Actions</span></th></tr></thead><tbody>{m.documents.map((d: any) => { const r = reading(d), base = `/matters/${id}/documents/${d.id}`; return <tr key={d.id}>
-            <td className="main"><FileText size={18} className="file" aria-hidden="true" /><Link href={`/cases/${id}/documents/${d.id}`}>{d.title}</Link>{d.do_not_quote && <Badge>Do not quote</Badge>}{d.no_ai && <Badge>Kept from AI</Badge>}<small>{d.filename.split(".").at(-1)!.toUpperCase()}, {size(d.size)}</small></td>
-            <td data-l="Pages" className="num">{d.pages || <span className="soft">None</span>}</td>
-            <td data-l="Reading"><Badge tone={r.tone} busy={working(d.job)}>{r.label}</Badge>{d.job?.kind === "transcribe" && working(d.job) && d.job.total > 0 && <progress aria-label={`AI reading ${d.title}`} max={d.job.total} value={d.job.done} />}{r.note && <small>{r.note}</small>}</td>
-            <td data-l="Added" className="when">{day(d.created_at)}<small>{d.uploaded_by}</small></td>
-            <td className="end"><Menu label={`Actions for ${d.title}`} items={[{ label: "Download", icon: Download, href: `/api${base}/file` },
-              ...(lawyer ? [{ label: "Do not quote in court papers", icon: Quote, checked: d.do_not_quote, run: () => patch(d, { doNotQuote: !d.do_not_quote }, d.do_not_quote ? "This paper may be quoted" : "Marked “Do not quote”") }, { label: "Keep from AI", icon: Ban, checked: d.no_ai, run: () => patch(d, { noAi: !d.no_ai }, d.no_ai ? "AI may read this paper if the case allows it" : "This paper is kept from AI") }] : []),
-              ...(lead ? [{ label: "Delete", icon: Trash2, danger: true, run: () => confirm({ title: "Delete this document?", body: <><b>{d.title}</b> and the text read from it will be deleted for good. Drafts that rest on it stay, and are marked.</>, action: "Delete document", run: async () => { await api(base, "DELETE"); await reload(); toast("Document deleted"); } }) }] : [])]} /></td>
-          </tr>; })}</tbody></table></div>
-            : <Empty icon={FolderOpen} title="No documents yet"><p>Drop files here, or choose them from your computer.</p><button disabled={up.busy} onClick={() => file.current?.click()}><CloudUpload size={16} />Choose files</button></Empty>}
-        </section>
+        <section className="panel steps" aria-label="Where the work stands"><ol>{steps.map(([href, Icon, name, n, unit, say, tone, go]) => <li key={href}><Link href={`/cases/${id}/${href}`}><span className="kind"><Icon size={17} aria-hidden="true" />{name}</span><b>{n}<small>{unit}</small></b><span className={"how-far " + tone}>{say}</span><span className="go">{go}<ArrowRight size={15} aria-hidden="true" /></span></Link></li>)}</ol></section>
+        <Panel title="Next hearing" action={<Link className="more" href={`/cases/${id}/hearings`}>All hearings<ChevronRight size={16} /></Link>} flush>
+          {m.next ? <ul className="list agenda"><li><Link href={`/cases/${id}/hearings`}><DateBox date={m.next.date} today={m.today} /><span><b>{m.next.purpose || "Hearing"}</b><small>{[long(m.next.date), m.next.time, m.next.place].filter(Boolean).join(", ")}</small></span></Link></li></ul> : <p className="soft pad">{m.status === "open" ? "No date ahead. Add the next date so that it is on the calendar and in the reminders." : "This case is closed."}</p>}
+          {m.owed > 0 && !me.supportUntil && <p className="strip"><Link href={`/cases/${id}/hearings`}>{plural(m.owed, "past date")} with no result entered</Link></p>}</Panel>
+        {!me.supportUntil && <Panel title="Open tasks" action={<Link className="more" href={`/cases/${id}/tasks`}>All tasks<ChevronRight size={16} /></Link>} flush>{!tasks ? <Loading rows={2} /> : todo.length ? <TaskList list={todo.slice(0, 5)} inCase /> : <p className="soft pad">No open tasks on this case.</p>}</Panel>}
+        <Panel title="Latest documents" action={<Link className="more" href={`/cases/${id}/documents`}>All documents<ChevronRight size={16} /></Link>} flush>{m.documents.length ? <ul className="list">{m.documents.slice(-5).reverse().map((d: any) => { const r = reading(d); return <li key={d.id}><Link href={`/cases/${id}/documents/${d.id}`}><span><b>{d.title}</b><small>{d.pages ? plural(d.pages, "page") + ", " : ""}added {day(d.created_at)} by {d.uploaded_by}</small></span><Badge tone={r.tone} busy={working(d.job)}>{r.label}</Badge></Link></li>; })}</ul>
+          : <Empty icon={FolderOpen} title="No documents yet"><p>Add the case papers to begin. PDF, Word, text or photos.</p>{up.may && <button disabled={up.busy} onClick={up.choose}><CloudUpload size={16} />Choose files</button>}</Empty>}</Panel>
       </div>
       <aside>
-        <Panel title="Details"><dl className="facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || <span className="soft">Not entered</span>}</dd></div>)}</dl>{m.about && <p className="about">{m.about}</p>}</Panel>
+        <Panel title="Details" action={lead && !m.sample && <button className="slim" onClick={() => setOpen("edit")}><Pencil size={14} />Edit details</button>}><dl className="facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || <span className="soft">Not entered</span>}</dd></div>)}</dl>{m.about && <p className="about">{m.about}</p>}</Panel>
         {!me.supportUntil && <Panel title="Parties" flush action={lawyer && !m.sample && <Menu label="Add a party" items={[{ label: "New client", icon: UserPlus, run: () => setOpen("client") }, ...(known.length ? [{ label: "Existing client", icon: UserPlus, run: () => setOpen("known") }] : []), { label: "Opponent", icon: UserPlus, run: () => setOpen("opponent") }]} />}>
           {m.parties.length ? <ul className="list people">{m.parties.map((p: any) => <li key={p.id}><span>{p.client_id ? <Link href={`/clients/${p.client_id}`}><b>{p.name}</b></Link> : <b>{p.name}</b>}<small>{p.client_id ? "Our client" : "Opponent"}{p.phone && `, ${p.phone}`}</small></span>
             {lawyer && !m.sample && <button className="icon" aria-label={`Remove ${p.name}`} title="Remove" onClick={() => confirm({ title: "Remove from this case?", body: <><b>{p.name}</b> will be taken off this case.{p.client_id && (m.restricted ? " If they are on no other case, their contact details are deleted, so that the name is not shown outside this restricted case." : " Their contact details are kept under Clients.")}</>, action: "Remove", run: async () => { await api(`/matters/${id}/parties/${p.id}`, "DELETE"); await Promise.all([reload(), listed()]); toast(`${p.name} was removed`); } })}><X size={17} /></button>}</li>)}</ul>

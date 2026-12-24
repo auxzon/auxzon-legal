@@ -5,14 +5,14 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { moment, useApi, working } from "@/lib/api";
 import { long } from "@/lib/hearings";
-import { api, CaseTabs, Head, Loading, Menu, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Head, Loading, Menu, Panel, Problem, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 import { LANG, State } from "@/lib/updates";
 
 export default function Update() {
   const { id, update } = useParams<{ id: string; update: string }>(), base = `/matters/${id}/updates/${update}`, me = useMe(), router = useRouter(), { toast, confirm } = useTools(), a = useAction(), { data: d, error, reload } = useApi(base), [edit, setEdit] = useState<{ subject: string; text: string } | null>(null);
   const busy = working({ status: d?.job } as any) || (d?.status === "sending" && !d.stuck);
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  useEffect(() => { if (!edit) return; const f = (e: BeforeUnloadEvent) => e.preventDefault(); addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f); }, [edit]);
+  useUnsaved(!!edit && (edit.subject !== d?.subject || edit.text !== d?.text));
   if (error && !d) return <Problem>{error === "Not found." ? "This update does not exist, or you are not assigned to its case." : error}</Problem>;
   if (!d) return <Loading />;
   const lawyer = !me.supportUntil && ["partner", "senior", "junior"].includes(me.role), lead = me.role === "partner" || me.role === "senior", open = d.status === "draft" || d.status === "failed", written = d.text !== undefined, ready = written && !edit && (open || d.stuck) && !d.todo && d.client;
@@ -25,7 +25,7 @@ export default function Update() {
     <Head title={d.client ? `Update for ${d.client}` : "Update"} crumbs={[["/cases", "Cases"], [`/cases/${id}`, d.matter], [`/cases/${id}/updates`, "Updates"]]} tags={<State u={{ ...d, written }} />}>
       {ready && lead && <><button onClick={() => send("other")}><Check size={16} />Told another way</button><button className="primary" disabled={!d.email} title={d.email ? undefined : "This client has no email address"} onClick={() => send("email")}><Send size={16} />Approve and send</button></>}
       {lawyer && open && !edit && <Menu label="Actions for this update" items={[{ label: "Delete", icon: Trash2, danger: true, run: () => confirm({ title: "Delete this update?", body: "It has not been sent. The text will be deleted for good.", action: "Delete update", run: async () => { await api(base, "DELETE"); toast("Update deleted"); router.push(`/cases/${id}/updates`); } }) }]} />}</Head>
-    <CaseTabs id={id} />{a.note}
+    {a.note}
     {d.status === "failed" && <p className="note bad">The email could not be sent. Check the address and try again.</p>}{d.stuck && <p className="note bad">Sending stopped half way, so the client may or may not have received it. Ask them before you send it again.</p>}
     {written && (open || d.stuck) && <>{!!d.strange.length && <p className="note bad">This text names {d.strange.length === 1 ? "a date" : "dates"} that nobody entered for this case: {d.strange.map(long).join(", ")}. Check before you send it.</p>}{d.silent && <p className="note warnish">The next date, {long(d.silent)}, is not in this text.</p>}</>}
     <div className="cols"><div><Panel title={d.status === "sent" ? "What the client was told" : "Message"} action={written && !edit ? <span className="tags">{lawyer && open && <button onClick={() => setEdit({ subject: d.subject, text: d.text })}>Edit</button>}<button onClick={() => a.run(async () => { await navigator.clipboard.writeText(d.text); toast("Copied"); })}><Copy size={15} />Copy</button></span> : undefined}>

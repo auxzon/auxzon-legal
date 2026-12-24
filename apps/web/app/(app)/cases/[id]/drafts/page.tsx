@@ -4,19 +4,19 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { day, plural, useApi, working } from "@/lib/api";
-import { api, Badge, CaseTabs, Dialog, Empty, Form, Head, Loading, Panel, Problem, Select, useMe } from "@/lib/ui";
+import { CaseHead, noCase } from "@/lib/case";
+import { api, Badge, Dialog, Empty, Form, Loading, Panel, Problem, Select, useMe } from "@/lib/ui";
 
 export default function Drafts() {
   const { id } = useParams<{ id: string }>(), me = useMe(), { data: c, error, reload } = useApi(`/matters/${id}/drafts`), { data: f } = useApi("/formats"), [open, setOpen] = useState(false);
   const lawyer = ["partner", "senior", "junior"].includes(me.role), busy = c?.drafts.some((d: any) => working(d));
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  if (error && !c) return <Problem>{error === "Not found." ? "This case does not exist, or you are not assigned to it." : error}</Problem>;
-  if (!c || !f) return <Loading />;
+  if (error && !c) return <Problem>{noCase(error)}</Problem>;
+  if (!c || !f) return <><CaseHead id={id} tab="Drafts" /><Loading /></>;
   const label = (k: string) => f.kinds.find((x: any) => x.kind === k)?.label, can = lawyer && c.ai && c.ai_allowed;
   return <>
-    <Head title={c.title} crumbs={[["/cases", "Cases"]]} sub={[c.case_number, c.court].filter(Boolean).join(", ")}>{can && c.accepted > 0 && <button className="primary" onClick={() => setOpen(true)}><Plus size={16} />New draft</button>}</Head>
-    <CaseTabs id={id} />
-    {!c.ai ? <p className="note plain">AI is not set up on this server.</p> : !c.ai_allowed && <p className="note plain">AI is off for this case. A partner or senior advocate can allow it on the Documents page.</p>}
+    <CaseHead id={id} tab="Drafts">{can && c.accepted > 0 && <button className="primary" onClick={() => setOpen(true)}><Plus size={16} />New draft</button>}</CaseHead>
+    {!c.ai ? <p className="note plain">AI is not set up on this server.</p> : !c.ai_allowed && <p className="note plain">AI is off for this case. A partner or senior advocate can allow it on the Overview page.</p>}
     {can && !c.accepted && <p className="note plain">A draft uses only what your team has accepted. <Link href={`/cases/${id}/chronology`}>Accept events on the Chronology page</Link> first.</p>}
     <Panel flush>{!c.drafts.length ? <Empty icon={FilePen} title="No drafts yet"><p>A first draft in your format, with a source for each fact and gaps marked for you to fill.</p></Empty>
       : <ul className="list">{c.drafts.map((d: any) => <li key={d.id}><Link href={`/cases/${id}/drafts/${d.id}`}><span><b>{label(d.kind)}</b><small>{d.n ? `Version ${d.n}, ${d.origin === "ai" ? "by AI" : `saved by ${d.saved_by}`}, ${day(d.saved_at)}` : `Started by ${d.by}, ${day(d.created_at)}`}. Format: {d.format_name}</small></span>

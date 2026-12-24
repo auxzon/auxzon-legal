@@ -3,8 +3,9 @@ import { CalendarDays, Check, ChevronDown, CircleSlash, Download, FileText, List
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { day, plural, Tone, useApi, working } from "@/lib/api";
+import { CaseHead, noCase } from "@/lib/case";
 import { Source, Sources } from "@/lib/sources";
-import { api, Badge, CaseTabs, Dialog, Empty, Field, Form, Head, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Dialog, Empty, Field, Form, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
 
 type Kind = "event" | "point" | "party" | "dispute" | "summary";
 interface Entry { id: string; kind: Kind; body: Record<string, string>; first: Record<string, string> | null; origin: "ai" | "person"; state: "new" | "accepted" | "rejected"; by: string | null; at: string | null; dateSeen: boolean; sources: Source[] }
@@ -18,8 +19,8 @@ export default function Chronology() {
   const { id } = useParams<{ id: string }>(), me = useMe(), { toast, confirm } = useTools(), { data: c, error, reload } = useApi(`/matters/${id}/chronology`), a = useAction(), lawyer = ["partner", "senior", "junior"].includes(me.role);
   const [tab, setTab] = useState(0), [only, setOnly] = useState("all"), [open, setOpen] = useState<{ kind: Kind; entry?: Entry } | "word" | null>(null), busy = working(c?.job);
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  if (error && !c) return <Problem>{error === "Not found." ? "This case does not exist, or you are not assigned to it." : error}</Problem>;
-  if (!c) return <Loading />;
+  if (error && !c) return <Problem>{noCase(error)}</Problem>;
+  if (!c) return <><CaseHead id={id} tab="Chronology" /><Loading /></>;
   const base = `/matters/${id}/chronology`, items: Entry[] = c.items, count = (k: Kind[]) => items.filter((i) => k.includes(i.kind) && i.state !== "rejected").length, fresh = items.filter((i) => i.state === "new").length;
   const list = (k: Kind) => items.filter((i) => i.kind === k && (only === "all" ? i.state !== "rejected" : i.state === only));
   const run = () => confirm({ title: items.length ? "Run the AI again?" : "Make a chronology with AI?", safe: true, action: "Send to AI", run: async () => { await api(base + "/run", "POST"); await reload(); },
@@ -33,11 +34,10 @@ export default function Chronology() {
   const block = (e: Entry, tags: React.ReactNode, title: string, more?: React.ReactNode) => <li key={e.id} className="entry"><div><p className="line">{tags}<State e={e} /></p><h3>{title}</h3>{more}<Sources id={id} list={e.sources} none={cited(e)} /></div>{act(e)}</li>;
   const adding = TABS[tab]![1][0]!;
   return <>
-    <Head title={c.title} crumbs={[["/cases", "Cases"]]} sub={[c.case_number, c.court].filter(Boolean).join(", ")}>
+    <CaseHead id={id} tab="Chronology">
       {items.length > 0 && <button onClick={() => setOpen("word")}><Download size={16} />Export to Word</button>}
       {lawyer && c.ai && c.ai_allowed && <button className={items.length ? "ai" : "primary"} disabled={busy || a.busy || !c.ready} onClick={run}><Sparkles size={16} />{items.length ? "Run AI again" : "Make with AI"}</button>}
-    </Head>
-    <CaseTabs id={id} />
+    </CaseHead>
     {a.note}
     {busy && <p className="note info" role="status"><Badge tone="info" busy>{c.job.total > 1 ? `Part ${c.job.done + 1} of ${c.job.total}` : "Working"}</Badge>The AI is reading the case. This can take several minutes. You can leave this page.</p>}
     {!busy && c.job?.status === "failed" && <p className="note bad" role="status">The last run did not finish. {c.job.message}</p>}

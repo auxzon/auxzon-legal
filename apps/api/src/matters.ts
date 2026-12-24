@@ -1,4 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Optional, Param, Patch, Post, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
 import { randomUUID } from "node:crypto";
@@ -55,6 +56,16 @@ export class MattersController {
       return {
         ...(await q("select id, title, case_number, court, side, about, status, restricted, sample, ai_allowed, created_at, closed_at, delete_after, (select name from users where id = delete_by) as delete_by, (select max(expires_at) from support_grants g where g.matter_id = matters.id and g.revoked_at is null and g.expires_at > now()) as support_until from matters where id = $1", [m]))[0],
         ai: !!this.ai,
+        // Where the work stands. The database's own rules decide what is counted, so a person sees only their own tasks here.
+        ...(await q(`select today_india()::text as today,
+          (select jsonb_build_object('id', h.id, 'date', h.on_date, 'time', to_char(h.at, 'HH24:MI'), 'purpose', h.purpose, 'place', h.place) from hearings h where h.matter_id = $1 and h.on_date >= today_india() and h.result = '' order by h.on_date, h.at nulls last, h.id limit 1) as next,
+          (select count(*)::int from hearings h where h.matter_id = $1 and h.on_date < today_india() and h.result = '') as owed,
+          (select count(*)::int from tasks t where t.matter_id = $1 and t.status <> 'approved') as tasks,
+          (select count(*)::int from tasks t where t.matter_id = $1 and t.status in ('open', 'returned') and t.due < today_india()) as late,
+          (select count(*)::int from findings f where f.matter_id = $1 and f.kind = 'event' and f.state = 'accepted') as events,
+          (select count(*)::int from findings f where f.matter_id = $1 and f.state = 'new') as fresh,
+          (select count(*)::int from drafts d where d.matter_id = $1) as drafts,
+          (select count(*)::int from drafts d where d.matter_id = $1 and (select v.approved_by is not null from draft_versions v where v.draft_id = d.id order by v.n desc limit 1)) as approved`, [m]))[0],
         people: await q("select u.id, u.name, u.role, u.active from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
         parties: await q("select p.id, p.client_id, coalesce(c.name, p.name) as name, c.phone from parties p left join clients c on c.id = p.client_id where p.matter_id = $1 order by p.client_id is null, p.created_at, p.id", [m]),
         documents: await q(`select d.id, d.title, d.filename, d.mime, d.size, d.do_not_quote, d.no_ai, d.created_at, u.name as uploaded_by,
@@ -185,5 +196,23 @@ export class DocumentsController {
     });
     await this.vault.remove({ firm: me.firmId, matter: m, doc: d }).catch((e) => console.error("Encrypted file left behind:", e.message));
     return {};
+  }
+}
+
+/** Finds a case, client, paper or task by its name, from anywhere in the app. Words inside papers are searched in the case itself. */
+@Controller("find")
+export class FindController {
+  constructor(private db: Db) {}
+  // Sent as a body, so that a client's name is never part of an address that gets logged.
+  @Throttle({ default: { limit: 120, ttl: 60_000 } }) @Post() @HttpCode(200)
+  find(@Me() me: Session, @Body() body: unknown) {
+    const { words } = parse(z.object({ words: z.string().trim().min(2, "Type at least two letters.").max(100) }), body), w = words.toLowerCase().split(/\s+/).slice(0, 8);
+    const has = (x: string) => `(select bool_and(position(w in lower(${x})) > 0) from unnest($1::text[]) w)`;
+    return this.db.as(me, async (q) => ({
+      cases: await q(`select m.id, m.title, m.case_number, m.court, m.status from matters m where ${has("concat_ws(' ', m.title, m.case_number, m.court)")} order by m.status desc, m.updated_at desc, m.id limit 6`, [w]),
+      clients: await q(`select c.id, c.name, c.phone from clients c where ${has("concat_ws(' ', c.name, c.phone)")} order by lower(c.name), c.id limit 5`, [w]),
+      papers: await q(`select d.id, d.matter_id, d.title, m.title as matter from documents d join matters m on m.id = d.matter_id where ${has("d.title")} order by m.status desc, d.created_at desc, d.id limit 6`, [w]),
+      tasks: await q(`select t.id, t.matter_id, t.title, m.title as matter from tasks t join matters m on m.id = t.matter_id where t.status <> 'approved' and m.status = 'open' and ${has("t.title")} order by t.due nulls last, t.id limit 5`, [w]),
+    }));
   }
 }
