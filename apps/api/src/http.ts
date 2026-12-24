@@ -6,6 +6,7 @@ import { Alerts } from "./alerts";
 import { CONFIG, Config } from "./config";
 import { sha256 } from "./crypto";
 import { Db, Role, Who } from "./db";
+import { ENDED, stillAllowed } from "./plans";
 
 export interface Session extends Who { tokenHash: string; mfa: boolean; enrolled: boolean; name: string; email: string; home: string; staff: boolean; until: Date | null }
 type Req = Request & { session?: Session };
@@ -49,7 +50,7 @@ export class Gate implements CanActivate {
     const hash = sha256(raw);
     const [s] = await this.db.identity(async (q) => {
       const rows = await q(`select s.user_id, s.mfa_at, s.last_seen_at < now() - interval '1 minute' as stale, u.firm_id, u.role, u.name, u.email, u.totp_confirmed_at,
-          s.confirmed_at > now() - interval '10 minutes' as fresh, h.support as staff, g.firm_id as guest_of, g.expires_at as until
+          s.confirmed_at > now() - interval '10 minutes' as fresh, h.support as staff, not h.support and h.plan_until < today_india() as ended, g.firm_id as guest_of, g.expires_at as until
         from sessions s join users u on u.id = s.user_id join firms h on h.id = u.firm_id
         left join support_grants g on g.id = s.support_grant and h.support and g.firm_id <> h.id and g.revoked_at is null and g.expires_at > now()
         where s.token_hash = $1 and s.expires_at > now() and s.last_seen_at > now() - interval '2 hours' and u.active`, [hash]);
@@ -63,6 +64,7 @@ export class Gate implements CanActivate {
     if (s.guest_of && !supportMay(req.method, req.path)) throw new ForbiddenException("Support access is for looking only.");
     const roles = meta<Role[]>("roles");
     if (roles && !roles.includes(role)) throw new ForbiddenException("Your role does not allow this.");
+    if (s.ended && s.mfa_at && !stillAllowed(req.method, req.path)) throw new ForbiddenException(ENDED);
     if (meta<boolean>("fresh") && !s.fresh) throw new ForbiddenException("Confirm with a code from your authenticator app first.");
     return true;
   }

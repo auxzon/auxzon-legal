@@ -29,7 +29,7 @@ Auxzon Legal should **know the case**. The advocate uploads the bundle once. Aft
 | Chronology, questions, drafting | Built. Tested only with a stand-in AI |
 | Clients, hearings, orders, tasks, knowledge base, client updates | Built and tested. The AI parts only with a stand-in |
 | Export, deletion, backups, alerts | Built and tested on test data. Not running on real servers |
-| Sample case, AI usage and allowance | Built and tested |
+| Sample case, AI usage and allowance, plans and trial | Built and tested |
 | Real AI test, advocates' ratings | Not done |
 | Hosting, lawyer's review, outside security test | Not done |
 | Legal research, payments, real users | Not started |
@@ -164,7 +164,7 @@ No real client paper goes in before this is complete.
 ### Step 8. Sell it
 
 - [x] Monthly AI allowance for each firm, with a warning before the limit
-- [ ] Plans, trial, seats
+- [x] Plans, trial and seats, set by our support team
 - [ ] Payments through an Indian gateway: UPI Autopay, cards, bank transfer for firms
 - [ ] GST invoices, renewals, failed payments, cancellation with full export
 - [x] For us: each firm's AI use and cost, without case content
