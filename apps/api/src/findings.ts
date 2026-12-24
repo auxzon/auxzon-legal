@@ -63,6 +63,15 @@ export class Findings {
     const { by } = await this.check(q, who, m, await q("select s.id, s.id as owner, s.document_id, s.n, s.quote, d.title, d.file_key, d.do_not_quote from draft_sources s join drafts x on x.id = s.draft_id join documents d on d.id = s.document_id where x.matter_id = $1 and x.id = $2", [m, draft]));
     return new Map([...by].map(([k, v]) => [k, v[0]!]));
   }
+  /** A source a person adds to a draft. Its words must be on the page. */
+  async sourceByHand(q: Q, who: Who, m: string, draft: string, s: Source) {
+    const [d] = await q("select title, file_key, do_not_quote from documents where id = $1 and matter_id = $2", [s.doc, m]), id = randomUUID();
+    if (!d) throw new NotFoundException("Not found.");
+    if (d.do_not_quote) throw new BadRequestException(`${d.title} is marked “Do not quote”.`);
+    await this.mustBeThere(q, who, m, [s]);
+    await q("insert into draft_sources (id, draft_id, document_id, firm_id, n, quote, by_person) values ($1,$2,$3,$4,$5,$6,true)", [id, draft, s.doc, who.firmId, s.page, this.vault.sealQuote({ firm: who.firmId, matter: m, doc: s.doc }, d.file_key, id, s.quote)]);
+    return (await this.draftSources(q, who, m, draft)).get(id)!;
+  }
   /** Saves what the AI drafted as version 1. The database refuses it if there is one already. */
   async firstDraft(q: Q, who: Who, m: string, draft: string, lines: DraftLine[]) {
     const k = await this.key(q, who, m), v = randomUUID(), seen = new Map<string, string>(), body: DraftRow[] = [];

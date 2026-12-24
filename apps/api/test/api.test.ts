@@ -18,6 +18,7 @@ import { Mail } from "../src/mail";
 import { migrate } from "../src/migrate";
 import { dateOn, find } from "../src/quotes";
 import { rank, search } from "../src/search";
+import { court } from "../src/word";
 
 const ORIGIN = "http://web.test", PW = "correct horse battery";
 const ownerUrl = process.env.TEST_DATABASE_URL!;
@@ -577,4 +578,53 @@ test("the drafting check passes the hand-made draft and catches bad ones", () =>
   const good = S.draft.map((l: any) => ({ k: l.t === "gap" || l.t === "head" || l.t === "title" ? l.t : /^\d+\./.test(l.text) ? "para" : "plain", text: l.text, sources: (l.src ?? []).map((s: any) => ({ doc: s.d, page: s.p, quote: s.q })) }));
   assert.deepEqual(draftFaults(good, papers), []);
   const bad = draftFaults([...good, { k: "para", text: "Receipt of Rs. 15,00,000/- is admitted. She signed a blank paper.", sources: [{ doc: "D12", page: 1, quote: "never said this at all" }] }], papers); assert.equal(bad.length, 4, bad.join("; "));
+});
+
+const letter = () => readFileSync(join(process.cwd(), "test/files/letterhead.docx"));
+const pdfText = async (b: Buffer) => { const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs"); const d = await getDocument({ data: new Uint8Array(b), verbosity: 0 }).promise, out: string[] = []; for (let i = 1; i <= d.numPages; i++) out.push((await (await d.getPage(i)).getTextContent()).items.map((x: any) => x.str).join(" ").replace(/\s+/g, " ")); return out; };
+test("a letterhead is read from a Word file as plain values, and used in Word and PDF", async () => {
+  const f = (await addFormat(jr, "Letter", "written_statement", letter())).json.id, get = (p: Person) => p.call("GET", `/formats/${f}/look`), { look } = (await get(A)).json;
+  assert.deepEqual([look.font, look.size, look.line, look.margin.l], ["Bookman Old Style", 13, 1.4, 85]); assert.deepEqual(look.first.lines[0], { text: "PERIYAR LAW CHAMBERS", align: "center", bold: true, size: 16 }); assert.deepEqual([look.first.logo.w, look.first.logo.h, look.first.logo.align], [75, 30, "center"]);
+  assert.equal(look.footer.lines[0].text, "Office copy\t\tPage \ue000 of \ue001"); assert.equal((await get(B)).status, 404); assert.ok(!(await owner.query("select look from formats where id = $1", [f])).rows[0].look.includes("PERIYAR"));
+  const shown = (await A.call("GET", "/formats")).json.formats.find((x: any) => x.id === f); assert.equal(shown.own, true); assert.ok(!/PERIYAR|Office copy/i.test(shown.text), "the letterhead is not in the text for AI"); await A.call("POST", `/formats/${f}/approve`, { rev: 1 });
+  answers = () => [line({ k: "title", text: "WRITTEN STATEMENT" }), ...Array.from({ length: 30 }, (_, i) => line({ k: "para", text: `Ground ${i + 1} is that the plaintiff was never ready and willing to perform the agreement within the time fixed, and the suit must fail for that reason alone.`, src: ["F2"] }))].join("\n");
+  const at = `/matters/${caseD}/drafts`, n = asked.length, d = (await jr.call("POST", at, { kind: "written_statement", format: f, answers: plaintD.d, note: "" })).json.id, x = await drafted(jr, caseD, d); assert.equal(x.own, true); assert.ok(asked.length === n + 1 && !/PERIYAR|Office copy/i.test(asked.at(-1)!));
+  await A.call("DELETE", `/formats/${f}`); // the draft keeps its own copy
+  let r = await intern.call("GET", `${at}/${d}/pdf?v=1`); assert.equal(r.headers.get("content-type"), "application/pdf"); assert.match(decodeURIComponent(r.headers.get("content-disposition")!), /DRAFT\.pdf/);
+  let t = await pdfText(r.buf); assert.ok(t.length > 1); assert.match(t[0]!, /DRAFT\. Not approved.*PERIYAR LAW CHAMBERS.*WRITTEN STATEMENT.*1\. Ground 1 is/); assert.ok(!t[1]!.includes("Banerji") && t[1]!.includes("DRAFT") && t[1]!.includes(`Page 2 of ${t.length}`)); assert.match(t.join(" "), /30\. Ground 30 is/); assert.ok(!t.join(" ").includes("5,00,000"));
+  assert.match((await pdfText((await intern.call("GET", `${at}/${d}/pdf?v=1&notes=1`)).buf)).join(" "), /5,00,000/);
+  const z = unzipSync((await intern.call("GET", `${at}/${d}/word?v=1`)).buf), part = (k: string) => Buffer.from(z[k]!).toString(); assert.match(part("word/header2.xml"), /DRAFT.*r:embed="logo".*PERIYAR/s); assert.ok(z["word/media/header2.png"]!.length > 100); assert.match(part("word/footer1.xml"), /w:instr=" NUMPAGES "/); assert.match(part("word/document.xml"), /<w:titlePg\/>/); assert.match(part("word/styles.xml"), /Bookman Old Style/);
+  await senior.call("POST", `${at}/${d}/versions/1/approve`); t = await pdfText((await intern.call("GET", `${at}/${d}/pdf?v=1`)).buf); assert.ok(!t.join(" ").includes("DRAFT")); for (const p of [B, other]) assert.equal((await p.call("GET", `${at}/${d}/pdf?v=1`)).status, 404);
+  draftD = d;
+});
+
+test("a hostile Word file gives no letterhead that could reach outside", async () => {
+  const z = unzipSync(letter()), rel = Buffer.from(z["word/_rels/header1.xml.rels"]!).toString();
+  z["word/_rels/header1.xml.rels"] = strToU8(rel.replace("media/logo.png", "file:///etc/passwd")); z["word/header1.xml"] = strToU8(Buffer.from(z["word/header1.xml"]!).toString().replace("PERIYAR LAW CHAMBERS", "&lt;w:instrText&gt;INCLUDETEXT&lt;/w:instrText&gt;&#x110000;")); z["word/document.xml"] = strToU8(Buffer.from(z["word/document.xml"]!).toString().replaceAll("Bookman Old Style", "x&quot;/&gt;&lt;evil"));
+  const f = (await addFormat(jr, "Hostile", "written_statement", Buffer.from(zipSync(z)))).json.id, { look } = (await jr.call("GET", `/formats/${f}/look`)).json; assert.equal(look.first.logo, null); assert.equal(look.font, null);
+  const out = Buffer.from(unzipSync(court([], "", false, look))["word/header2.xml"]!).toString(); assert.ok(out.includes("&lt;w:instrText&gt;") && !out.includes("<w:instrText"));
+});
+
+test("comments are for people on the case, stay with their paragraph, and are never sent to AI", async () => {
+  const at = `/matters/${caseD}/drafts/${draftD}`, x = (await senior.call("GET", at)).json, l = x.lines[1].id, say = (p: Person, b: object = {}) => p.call("POST", at + "/comments", { line: l, text: "Check the date first.", ...b });
+  for (const p of [B, other]) assert.equal((await say(p)).status, 404); assert.equal((await say(jr, { line: "nope" })).status, 400); assert.equal((await say(jr, { text: " " })).status, 400);
+  const c = (await say(intern)).json.id, c2 = (await say(senior, { text: "Second" })).json.id; let y = (await jr.call("GET", at)).json; assert.deepEqual(y.comments.map((k: any) => [k.text, k.by, k.line, k.mine]), [["Check the date first.", "intern person", l, false], ["Second", "senior person", l, false]]);
+  assert.ok(!(await owner.query("select body from draft_comments where id = $1", [c])).rows[0].body.includes("Check")); for (const [p, f] of [[B, firmB], [other, firmA], [null, null]] as const) assert.equal((await raw(p, f, "select * from draft_comments")).length, 0);
+  for (const p of [B, other]) { assert.equal((await p.call("DELETE", `${at}/comments/${c}`)).status, 404); assert.equal((await p.call("POST", `${at}/comments/${c}/resolve`)).status, 404); }
+  assert.equal((await intern.call("POST", `${at}/comments/${c}/resolve`)).status, 403); assert.equal((await jr.call("DELETE", `${at}/comments/${c}`)).status, 403, "someone else's");
+  await assert.rejects(raw(jr, firmA, "update draft_comments set body = '' where id = $1", [c]), /permission denied/); await assert.rejects(raw(jr, firmA, "update draft_comments set resolved_by = $2, resolved_at = now() where id = $1", [c, senior.id]), /row-level security/);
+  assert.equal((await jr.call("POST", `${at}/comments/${c}/resolve`)).status, 200); assert.equal((await jr.call("POST", `${at}/comments/${c}/resolve`)).status, 404); assert.equal((await senior.call("DELETE", `${at}/comments/${c2}`)).status, 200);
+  y = (await jr.call("GET", at)).json; assert.deepEqual(y.comments.map((k: any) => k.resolved_by), ["junior person"]); assert.ok(!(await pdfText((await jr.call("GET", at + "/pdf?v=1&notes=1")).buf)).join(" ").includes("Check the date"));
+  assert.ok(!asked.some((t) => t.includes("Check the date first")));
+});
+
+test("a source added by hand must be on its page, and never from a do-not-quote paper", async () => {
+  const at = `/matters/${caseD}/drafts/${draftD}`, own = await add(senior, caseD, "kept.txt", "The balance of Rs. 47,00,000 was never tendered."), no = await add(senior, caseD, "noquote.txt", "Privileged words for the advocate only."), put = (p: Person, doc: string, quote: string, page = 1) => p.call("POST", at + "/sources", { doc, page, quote });
+  await senior.call("PATCH", `/matters/${caseD}/documents/${own.d}`, { noAi: true }); await senior.call("PATCH", `/matters/${caseD}/documents/${no.d}`, { doNotQuote: true });
+  assert.equal((await put(intern, own.d, "Rs. 47,00,000 was never tendered")).status, 403); for (const p of [B, other]) assert.equal((await put(p, own.d, "Rs. 47,00,000 was never tendered")).status, 404);
+  assert.equal((await put(jr, own.d, "words that are not there")).status, 400); assert.equal((await put(jr, own.d, "Rs. 47,00,000 was never tendered", 9)).status, 400); assert.match((await put(jr, no.d, "Privileged words for the advocate")).json.message, /Do not quote/); assert.equal((await put(jr, docA, "x".repeat(20))).status, 404, "a paper of another case");
+  await assert.rejects(raw(jr, firmA, "insert into draft_sources (id,draft_id,document_id,firm_id,n,quote,by_person) values (gen_random_uuid(),$1,$2,$3,1,'',true)", [draftD, no.d, firmA]), /row-level security/); await assert.rejects(raw(jr, firmA, "insert into draft_sources (id,draft_id,document_id,firm_id,n,quote) values (gen_random_uuid(),$1,$2,$3,1,'')", [draftD, own.d, firmA]), /row-level security/);
+  const s = (await put(jr, own.d, "Rs. 47,00,000 was never tendered")).json; assert.deepEqual([s.title, s.page, s.check], ["kept", 1, "found"]);
+  const x = (await jr.call("GET", at)).json, rows = x.lines.map((l: any, i: number) => ({ id: l.id, k: l.k, text: l.text, src: [...l.sources.map((y: any) => y.id), ...(i === 2 ? [s.id] : [])] })); assert.equal((await jr.call("POST", at + "/versions", { base: 1, lines: rows })).status, 201);
+  assert.deepEqual((await jr.call("GET", at)).json.lines[2].sources.map((y: any) => y.title), ["plaint", "kept"]);
 });

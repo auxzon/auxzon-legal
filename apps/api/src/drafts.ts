@@ -10,8 +10,10 @@ import { audit, Db, Q } from "./db";
 import { DraftRow, Findings, Item } from "./findings";
 import { id, Me, parse, Roles, Session } from "./http";
 import { Jobs } from "./jobs";
+import { LOOK } from "./look";
 import { sniff } from "./matters";
 import { ANSWERS, DraftKind, KINDS, LABEL, OUTLINE } from "./outlines";
+import { pdf } from "./pdf";
 import { Reader } from "./reader";
 import { Vault } from "./vault";
 import { court } from "./word";
@@ -27,7 +29,7 @@ export class FormatsController {
   list(@Me() me: Session) {
     return this.db.as(me, async (q) => ({
       kinds: KINDS.map((k) => ({ kind: k, label: LABEL[k], answers: ANSWERS[k] ?? null, outline: OUTLINE[k] })),
-      formats: (await q("select f.id, f.kind, f.name, f.body, f.rev, f.made_by, f.approved_at, f.created_at, u.name as by, p.name as approved_by from formats f join users u on u.id = f.made_by left join users p on p.id = f.approved_by order by f.name, f.id"))
+      formats: (await q("select f.id, f.kind, f.name, f.body, f.rev, f.made_by, f.approved_at, f.created_at, f.look is not null as own, u.name as by, p.name as approved_by from formats f join users u on u.id = f.made_by left join users p on p.id = f.approved_by order by f.name, f.id"))
         .map(({ made_by, body, ...f }) => ({ ...f, mine: made_by === me.userId, text: this.vault.openFormat(me.firmId, f.id, body) })),
     }));
   }
@@ -36,16 +38,24 @@ export class FormatsController {
   async add(@Me() me: Session, @Body() body: unknown, @UploadedFile() f?: Express.Multer.File) {
     const { kind, name } = parse(z.object({ kind: z.enum(KINDS), name: NAME }), body);
     if (!f) throw new BadRequestException("Choose a file.");
-    const mime = sniff(f.buffer);
-    if (!mime?.includes("wordprocessingml") && mime !== "text/plain") throw new BadRequestException("Use a Word file (.docx).");
-    let pages; try { pages = await this.reader.text(mime, f.buffer); } catch (e: any) { throw new BadRequestException(e.message); }
+    const mime = sniff(f.buffer), word = !!mime?.includes("wordprocessingml"); let look = null;
+    if (!mime || (!word && mime !== "text/plain")) throw new BadRequestException("Use a Word file (.docx).");
+    let pages; try { pages = await this.reader.text(mime, f.buffer); if (word) look = await this.reader.look(f.buffer); } catch (e: any) { throw new BadRequestException(e.message); }
     if (pages.some((p) => p.how !== "file")) throw new BadRequestException("This file uses an old font that cannot be read as text. Save it in Unicode first.");
     const text = parse(TEXT, pages.map((p) => p.text).join("\n").replace(/\n{3,}/g, "\n\n")), x = randomUUID();
     await this.db.as(me, async (q) => {
-      await q("insert into formats (id, firm_id, kind, name, body, made_by) values ($1,$2,$3,$4,$5,$6)", [x, me.firmId, kind, name, this.vault.sealFormat(me.firmId, x, text), me.userId]);
+      await q("insert into formats (id, firm_id, kind, name, body, made_by, look) values ($1,$2,$3,$4,$5,$6,$7)", [x, me.firmId, kind, name, this.vault.sealFormat(me.firmId, x, text), me.userId, look && this.vault.sealLook(me.firmId, x, JSON.stringify(look))]);
       await audit(q, me, "format.added", { entityId: x, detail: { name } });
     });
     return { id: x };
+  }
+  /** Letterhead, font and margins, for a person to look at before approving. */
+  @Get(":f/look")
+  look(@Me() me: Session, @Param("f") x: string) {
+    return this.db.as(me, async (q) => {
+      const [f] = await q("select look from formats where id = $1", [id(x)]); if (!f) throw new NotFoundException("Not found.");
+      return { look: f.look ? JSON.parse(this.vault.openLook(me.firmId, x, f.look)) : null };
+    });
   }
   private async one(q: Q, x: string, rev: number) {
     const [f] = await q("select name, rev from formats where id = $1 for update", [id(x)]);
@@ -95,7 +105,7 @@ function stops(lines: Shown[]) {
 
 @Controller("matters/:id/drafts")
 export class DraftsController {
-  constructor(private db: Db, private findings: Findings, private jobs: Jobs, @Optional() @Inject(AI) private ai: Ai | null) {}
+  constructor(private db: Db, private findings: Findings, private jobs: Jobs, private vault: Vault, @Optional() @Inject(AI) private ai: Ai | null) {}
   private seen = new Map<string, number>();
   private async matter(q: Q, m: string) {
     const [r] = await q("select id, title, case_number, court, side, ai_allowed from matters where id = $1", [id(m)]);
@@ -103,7 +113,7 @@ export class DraftsController {
     return r;
   }
   private async draft(q: Q, m: string, d: string) {
-    const [r] = await q("select d.id, d.kind, d.format_name, d.note, d.made_by, d.created_at, u.name as by, a.title as answers, a.id as answers_id from drafts d join users u on u.id = d.made_by left join documents a on a.id = d.answers_id where d.id = $1 and d.matter_id = $2", [id(d), id(m)]);
+    const [r] = await q("select d.id, d.kind, d.format_name, d.note, d.look, d.made_by, d.created_at, u.name as by, a.title as answers, a.id as answers_id from drafts d join users u on u.id = d.made_by left join documents a on a.id = d.answers_id where d.id = $1 and d.matter_id = $2", [id(d), id(m)]);
     if (!r) throw new NotFoundException("Not found.");
     return r;
   }
@@ -135,12 +145,12 @@ export class DraftsController {
     const b = parse(z.object({ kind: z.enum(KINDS), format: z.union([z.literal("standard"), z.string().uuid()]), answers: z.string().uuid().optional(), note: z.string().trim().max(4000).default("") }), body), d = randomUUID();
     await this.db.as(me, async (q) => {
       await this.usable(q, m);
-      let name = "Standard outline";
+      let name = "Standard outline", look: Buffer | null = null;
       if (b.format !== "standard") {
-        const [f] = await q("select name, kind, approved_by from formats where id = $1", [b.format]);
+        const [f] = await q("select name, kind, approved_by, look from formats where id = $1", [b.format]);
         if (!f || f.kind !== b.kind) throw new BadRequestException("Choose a format of the same kind.");
         if (!f.approved_by) throw new BadRequestException("A partner has not approved this format yet.");
-        name = f.name;
+        name = f.name; look = f.look;
       }
       const need = ANSWERS[b.kind as DraftKind];
       if (need) {
@@ -151,7 +161,7 @@ export class DraftsController {
       }
       if (!(await q("select 1 from findings where matter_id = $1 and kind = 'event' and state = 'accepted' limit 1", [m])).length) throw new BadRequestException("Accept at least one event on the Chronology page first. A draft uses only what your team has accepted.");
       const k = await this.findings.key(q, me, m);
-      await q("insert into drafts (id, firm_id, matter_id, kind, format_id, standard, format_name, answers_id, note, made_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", [d, me.firmId, m, b.kind, b.format === "standard" ? null : b.format, b.format === "standard", name, need ? b.answers : null, k.sealText(`n/${d}`, b.note), me.userId]);
+      await q("insert into drafts (id, firm_id, matter_id, kind, format_id, standard, format_name, answers_id, note, made_by, look) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [d, me.firmId, m, b.kind, b.format === "standard" ? null : b.format, b.format === "standard", name, need ? b.answers : null, k.sealText(`n/${d}`, b.note), me.userId, look && k.sealText(`l/${d}`, this.vault.openLook(me.firmId, b.format, look))]);
       await q("insert into jobs (firm_id, matter_id, draft_id, kind, requested_by) values ($1,$2,$3,'draft',$4)", [me.firmId, m, d, me.userId]);
       await audit(q, me, "draft.started", { matterId: m, entityId: d, detail: { name: LABEL[b.kind] } });
     });
@@ -173,7 +183,7 @@ export class DraftsController {
   @Get(":d")
   one(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Query("v") want?: string) {
     return this.db.as(me, async (q) => {
-      const c = await this.matter(q, m), { note, made_by, ...x } = await this.draft(q, m, d);
+      const c = await this.matter(q, m), { note, made_by, look, ...x } = await this.draft(q, m, d);
       const [job] = await q("select status, message from jobs where draft_id = $1 order by created_at desc, id limit 1", [d]); // before the versions, as in the chronology
       const all = await q("select v.id, v.n, v.origin, v.as_role, v.created_at, v.approved_at, u.name as by, p.name as approved_by from draft_versions v join users u on u.id = v.made_by left join users p on p.id = v.approved_by where v.draft_id = $1 order by v.n desc", [d]);
       const at = want ? all.find((v) => String(v.n) === want) : all[0];
@@ -181,7 +191,9 @@ export class DraftsController {
       const [v] = at ? await q("select id, body from draft_versions where id = $1", [at.id]) : [], lines = v ? await this.lines(q, me, m, d, v as any) : [];
       const s = `${me.userId}/${d}`, now = Date.now();
       if (at && now - (this.seen.get(s) ?? 0) > 600_000) { if (this.seen.size > 10_000) this.seen.clear(); this.seen.set(s, now); await audit(q, me, "draft.viewed", { matterId: m, entityId: d, detail: { name: LABEL[x.kind as DraftKind] } }); }
-      return { matter: c, ...x, label: LABEL[x.kind as DraftKind], mine: made_by === me.userId, note: (await this.findings.key(q, me, m)).openText(`n/${d}`, note), ai: !!this.ai, job: job ?? null, versions: all.map(({ id, ...v }) => v), n: at?.n ?? 0, lines, stops: stops(lines) };
+      const k = await this.findings.key(q, me, m), comments = (await q("select c.id, c.line, c.body, c.created_at as at, c.made_by, c.resolved_at, u.name as by, r.name as resolved_by from draft_comments c join users u on u.id = c.made_by left join users r on r.id = c.resolved_by where c.draft_id = $1 order by c.created_at, c.id", [d]))
+        .map(({ body, made_by, ...c }) => ({ ...c, mine: made_by === me.userId, text: k.openText(`c/${c.id}`, body) }));
+      return { matter: c, ...x, own: !!look, comments, label: LABEL[x.kind as DraftKind], mine: made_by === me.userId, note: k.openText(`n/${d}`, note), ai: !!this.ai, job: job ?? null, versions: all.map(({ id, ...v }) => v), n: at?.n ?? 0, lines, stops: stops(lines) };
     });
   }
 
@@ -224,16 +236,59 @@ export class DraftsController {
     });
   }
 
-  @Get(":d/word")
-  async word(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Query("v") want: string, @Query("notes") notes: string, @Res() res: Response) {
-    const { file, name } = await this.db.as(me, async (q) => {
+  /** Checked now, and kept with the draft. It shows on a paragraph once a version that names it is saved. */
+  @Throttle({ default: { limit: 60, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Post(":d/sources")
+  source(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Body() body: unknown) {
+    const s = parse(z.object({ doc: z.string().uuid(), page: z.number().int().positive(), quote: z.string().trim().min(1, "Copy the words from the page.").max(1000) }), body);
+    return this.db.as(me, async (q) => { await this.draft(q, m, d); return this.findings.sourceByHand(q, me, m, d, s); });
+  }
+
+  /** Everyone on the case may comment, interns too. */
+  @Throttle({ default: { limit: 60, ttl: 60_000 } }) @Post(":d/comments")
+  comment(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Body() body: unknown) {
+    const b = parse(z.object({ line: z.string(), text: z.string().trim().min(1, "Write a comment first.").max(4000) }), body), x = randomUUID();
+    return this.db.as(me, async (q) => {
+      await this.draft(q, m, d);
+      const [v] = await q("select id, body from draft_versions where draft_id = $1 order by n desc limit 1", [d]), k = await this.findings.key(q, me, m);
+      if (!v || !(JSON.parse(k.openText(`d/${v.id}`, v.body)) as DraftRow[]).some((l) => l.id === b.line)) throw new BadRequestException("That paragraph is not in the newest version.");
+      await q("insert into draft_comments (id, draft_id, firm_id, line, body, made_by) values ($1,$2,$3,$4,$5,$6)", [x, d, me.firmId, b.line, k.sealText(`c/${x}`, b.text), me.userId]);
+      await audit(q, me, "draft.commented", { matterId: m, entityId: d });
+      return { id: x };
+    });
+  }
+  @Roles("partner", "senior", "junior") @Post(":d/comments/:c/resolve") @HttpCode(200)
+  resolve(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Param("c") c: string) {
+    return this.db.as(me, async (q) => {
+      await this.draft(q, m, d);
+      if (!(await q("update draft_comments set resolved_by = $3, resolved_at = now() where id = $1 and draft_id = $2 and resolved_by is null returning id", [id(c), d, me.userId])).length) throw new NotFoundException("This comment was already resolved or deleted.");
+      await audit(q, me, "draft.comment_resolved", { matterId: m, entityId: d });
+      return {};
+    });
+  }
+  @Delete(":d/comments/:c")
+  uncomment(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Param("c") c: string) {
+    return this.db.as(me, async (q) => {
+      await this.draft(q, m, d);
+      if (!(await q("delete from draft_comments where id = $1 and draft_id = $2 returning id", [id(c), d])).length) throw new ForbiddenException("You can delete only your own comments.");
+      await audit(q, me, "draft.comment_deleted", { matterId: m, entityId: d });
+      return {};
+    });
+  }
+
+  @Get(":d/word") word(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Query("v") v: string, @Query("notes") notes: string, @Res() res: Response) { return this.file("docx", me, m, d, v, notes, res); }
+  @Throttle({ default: { limit: 20, ttl: 60_000 } }) @Get(":d/pdf") pdf(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Query("v") v: string, @Query("notes") notes: string, @Res() res: Response) { return this.file("pdf", me, m, d, v, notes, res); }
+  private async file(type: "docx" | "pdf", me: Session, m: string, d: string, want: string, notes: string, res: Response) {
+    const { lines, by, look, name } = await this.db.as(me, async (q) => {
       const c = await this.matter(q, m), x = await this.draft(q, m, d);
       const [v] = await q("select v.id, v.n, v.body, v.approved_at, p.name as approved_by from draft_versions v left join users p on p.id = v.approved_by where v.draft_id = $1 and v.n::text = $2", [d, String(want)]);
       if (!v) throw new NotFoundException("Not found.");
-      await audit(q, me, "draft.exported", { matterId: m, entityId: d, detail: { version: v.n, sources: notes === "1" } });
-      return { file: court(await this.lines(q, me, m, d, v as any), v.approved_by ? `Version ${v.n}, approved by ${v.approved_by}` : "", notes === "1"), name: `${LABEL[x.kind as DraftKind]} - ${c.title} - version ${v.n}${v.approved_by ? "" : " DRAFT"}.docx`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ") };
+      await audit(q, me, "draft.exported", { matterId: m, entityId: d, detail: { version: v.n, type, sources: notes === "1" } });
+      const look = x.look ? LOOK.parse(JSON.parse((await this.findings.key(q, me, m)).openText(`l/${d}`, x.look))) : null, lines = await this.lines(q, me, m, d, v as any);
+      if (type === "pdf" && lines.reduce((n, l) => n + l.text.length, 0) > 500_000) throw new BadRequestException("This draft is too long for a PDF from here. Download it in Word and save it as PDF there.");
+      return { lines, look, by: v.approved_by ? `Version ${v.n}, approved by ${v.approved_by}` : "", name: `${LABEL[x.kind as DraftKind]} - ${c.title} - version ${v.n}${v.approved_by ? "" : " DRAFT"}.${type}`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ") };
     });
-    res.set({ "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16))}`, "Cache-Control": "no-store" }).end(file);
+    const file = type === "pdf" ? await pdf(lines, by, notes === "1", name.replace(/\.pdf$/, ""), look) : court(lines, by, notes === "1", look);
+    res.set({ "Content-Type": type === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16))}`, "Cache-Control": "no-store" }).end(file);
   }
 
   @Roles("partner", "senior", "junior") @Delete(":d")

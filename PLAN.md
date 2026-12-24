@@ -98,7 +98,8 @@ The building is done, and tested only with a stand-in AI. `npm run eval` asks th
 - [x] "Do not quote" papers never cited
 - [x] Editor, versions (AI, junior, senior, final), comparison, approval by a named advocate
 - [x] Word export in Indian court layout. Original files never changed
-- [ ] Comments, PDF export, adding a source by hand, and the firm's own letterhead and fonts
+- [x] Comments, PDF export, adding a source by hand, and the firm's own letterhead and fonts
+- [ ] Advocates rate drafts from the test bundles, and the time is measured
 
 Tested only with a stand-in AI so far.
 

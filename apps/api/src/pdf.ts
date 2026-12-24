@@ -1,0 +1,89 @@
+import { GlobalFonts, loadImage, PDFDocument } from "@napi-rs/canvas";
+import { dirname, join } from "node:path";
+import type { Item } from "./findings";
+import { Block, COURT, Look, PAGE, PAGES } from "./look";
+import { mark, sourceText } from "./word";
+
+type Line = { k: string; text: string; sources: Item["sources"] };
+type Ctx = Omit<CanvasRenderingContext2D, "drawImage"> & { drawImage(i: unknown, x: number, y: number, w: number, h: number): void };
+type Put = (c: Ctx, page: number, of: number) => void;
+let ready = false;
+/** The fonts ship with the product, so a PDF looks the same wherever it is made. */
+function fonts() {
+  if (ready) return; ready = true;
+  for (const [pkg, file, name] of [["tinos", "400Regular/Tinos_400Regular", "AxSerif"], ["tinos", "700Bold/Tinos_700Bold", "AxSerifBold"], ["noto-serif-malayalam", "400Regular/NotoSerifMalayalam_400Regular", "AxMal"], ["noto-serif-malayalam", "700Bold/NotoSerifMalayalam_700Bold", "AxMalBold"]] as const)
+    if (!GlobalFonts.registerFromPath(join(dirname(require.resolve(`@expo-google-fonts/${pkg}/package.json`)), file + ".ttf"), name)) throw new Error("Font missing: " + file);
+}
+const font = (size: number, bold = false) => `${size}px ${bold ? "AxSerifBold, AxMalBold" : "AxSerif, AxMal"}`;
+const letters = new Intl.Segmenter("ml");
+
+/** The same draft and layout as the Word file, as a PDF with real text in it. */
+export async function pdf(lines: Line[], approved: string, notes: boolean, title: string, look: Look | null) {
+  fonts();
+  const L = look ?? COURT, size = L.size ?? 13, step = size * 1.15 * (L.line ?? 1.5), left = L.margin.l, wide = L.page.w - left - L.margin.r, doc = new PDFDocument({ title, creator: "Auxzon Legal" });
+  // Measuring needs a page. This one is thrown away with its document.
+  const ruler = new PDFDocument().beginPage(10, 10), widths = new Map<string, number>();
+  const measure = (s: string, f: string) => { const k = f + s; let w = widths.get(k); if (w === undefined) { ruler.font = f; w = ruler.measureText(s).width; widths.set(k, w); } return w; };
+  const wrap = (text: string, f: string, room: number) => text.split("\n").flatMap((part) => {
+    const out: { words: string[]; w: number; last: boolean }[] = [], gap = measure(" ", f); let words: string[] = [], w = 0;
+    const end = (last: boolean) => { out.push({ words, w, last }); words = []; w = 0; };
+    const put = (s: string) => { const n = measure(s, f); if (words.length && w + gap + n > room) end(false); w += (words.length ? gap : 0) + n; words.push(s); };
+    for (const word of part.split(/\s+/).filter(Boolean)) {
+      if (measure(word, f) <= room) { put(word); continue; }
+      let bit = ""; for (const { segment } of letters.segment(word)) { if (bit && measure(bit + segment, f) > room) { put(bit); bit = ""; } bit += segment; } put(bit);
+    }
+    end(true); return out;
+  });
+
+  const logos = new Map<Block, Awaited<ReturnType<typeof loadImage>>>();
+  for (const b of [L.first, L.header, L.footer]) if (b?.logo) logos.set(b, await loadImage(Buffer.from(b.logo.png, "base64")));
+  const tall = (b: Block | null) => (b ? (b.logo ? b.logo.h + 4 : 0) + b.lines.reduce((n, l) => n + (l.size ?? 11) * 1.25, 0) : 0);
+  const block = (b: Block | null, top: number): Put => (c, page, of) => {
+    if (!b) return; let y = top;
+    const at = (align: string, w: number) => (align === "center" ? left + (wide - w) / 2 : align === "right" ? left + wide - w : left);
+    if (b.logo) { const w = Math.min(b.logo.w, wide); c.drawImage(logos.get(b)!, at(b.logo.align, w), y, w, (b.logo.h * w) / b.logo.w); y += b.logo.h + 4; }
+    for (const l of b.lines) {
+      const s = l.size ?? 11; y += s * 1.25; c.font = font(s, l.bold); c.fillStyle = "#000";
+      // Tabs in a header mean left, middle, right.
+      const cells = l.text.replaceAll(PAGE, String(page)).replaceAll(PAGES, String(of)).split("\t");
+      cells.slice(0, 3).forEach((t, i) => { if (t) c.fillText(t, at(cells.length === 1 ? l.align : ["left", "center", "right"][i]!, c.measureText(t).width), y - s * 0.25); });
+    }
+  };
+  const top = mark(approved, notes), above = 31, room = (n: number) => { const h = tall(n === 1 && L.first ? L.first : L.header) + (top ? 12 : 0); return Math.max(L.margin.t, h ? above + h + 10 : 0); };
+  const floor = L.page.h - Math.max(L.margin.b, tall(L.footer) + 40), pages: Put[][] = [[]]; let y = room(1);
+  const fresh = () => { pages.push([]); y = room(pages.length); };
+  const write = (text: string, o: { bold?: boolean; align?: "left" | "center" | "right" | "both"; indent?: number; n?: string; back?: string; color?: string; size?: number; under?: boolean; keep?: boolean; after?: number }) => {
+    const s = o.size ?? size, h = o.size ? s * 1.3 : step, f = font(s, o.bold), x = left + (o.indent ?? 0), w = wide - (o.indent ?? 0);
+    if (o.keep && y + h * 3 > floor && pages.at(-1)!.length) fresh(); // a heading does not stay behind alone
+    wrap(text, f, w).forEach((l, i) => {
+      if (y + h > floor && pages.at(-1)!.length) fresh();
+      const base = y + h * 0.75, start = y, at = o.align === "center" ? x + (w - l.w) / 2 : o.align === "right" ? x + w - l.w : x, spread = o.align === "both" && !l.last && l.words.length > 1 ? (w - l.w) / (l.words.length - 1) : 0;
+      pages.at(-1)!.push((c) => {
+        if (o.back) { c.fillStyle = o.back; c.fillRect(at - 2, start, l.w + 4, h); }
+        c.font = f; c.fillStyle = o.color ?? "#000"; if (o.n && !i) c.fillText(o.n, left, base);
+        c.wordSpacing = `${spread}px`; c.fillText(l.words.join(" "), at, base); c.wordSpacing = "0px";
+        if (o.under) c.fillRect(at, base + 2, l.w, 0.7);
+      });
+      y += h;
+    });
+    y += o.after ?? 8;
+  };
+  let n = 0;
+  for (const l of lines) {
+    if (l.k === "title") write(l.text, { bold: true, align: "center", keep: true });
+    else if (l.k === "head") write(l.text, { bold: true, align: "center", under: true, keep: true });
+    else if (l.k === "right") write(l.text, { align: "right" });
+    else if (l.k === "gap") write(`[TO COMPLETE: ${l.text}]`, { bold: true, back: "#ffff00" });
+    else if (l.k === "para") { write(l.text, { align: "both", indent: 36, n: `${++n}.`, after: notes ? 2 : 8 }); if (notes) write(sourceText(l.sources), { indent: 36, size: 9, color: "#566070" }); }
+    else write(l.text, { align: "both" });
+  }
+  pages.forEach((ops, i) => {
+    const c = doc.beginPage(L.page.w, L.page.h) as unknown as Ctx, p = i + 1;
+    if (top) { c.font = font(9, true); c.fillStyle = "#b3261e"; c.fillText(top, left + wide - c.measureText(top).width, above); }
+    block(p === 1 && L.first ? L.first : L.header, above + (top ? 6 : -6))(c, p, pages.length);
+    for (const op of ops) op(c, p, pages.length);
+    block(L.footer, L.page.h - 31 - tall(L.footer))(c, p, pages.length);
+    doc.endPage();
+  });
+  return doc.close();
+}
