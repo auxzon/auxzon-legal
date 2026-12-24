@@ -49,5 +49,7 @@ export function datesIn(text: string) {
   for (const [, y, m, d] of t.matchAll(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g)) put(y!, Number(m), d!);
   for (const [, d, w, y] of t.matchAll(/(?<!\d)(\d{1,2})(?:st|nd|rd|th)?(?: day)?(?: of)?[ ,.-]*([\p{L}\p{M}]{3,})[ ,.'-]*(\d{4}|\d{2})(?!\d)/gu)) if (month(w!)) put(y!, month(w!), d!);
   for (const [, w, d, y] of t.matchAll(/(?<![\p{L}\p{M}])([\p{L}\p{M}]{3,})\.? ?(\d{1,2})(?:st|nd|rd|th)?,? (\d{4})(?!\d)/gu)) if (month(w!)) put(y!, month(w!), d!);
+  // As written in Malayalam: the year, the month, then the day.
+  for (const [, y, w, d] of t.matchAll(/(?<!\d)(\d{4}),? ?([\p{L}\p{M}]{3,}) ?(\d{1,2})(?!\d|[.:]\d)/gu)) if (month(w!)) put(y!, month(w!), d!);
   return out;
 }

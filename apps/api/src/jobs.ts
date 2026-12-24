@@ -1,14 +1,15 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDown } from "./ai";
-import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseOrder, parseTerms, partPrompt, parts, pick, termsPrompt, wholePrompt } from "./analysis";
+import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseOrder, parseTerms, parseUpdate, partPrompt, parts, pick, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
 import { Alerts } from "./alerts";
 import { audit, Db, Q, Who } from "./db";
 import { Findings } from "./findings";
 import { ANSWERS, DraftKind, LABEL, OUTLINE } from "./outlines";
 import { Plain, Reader } from "./reader";
+import { hearingFacts, Lang, letter } from "./letters";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
@@ -44,7 +45,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const mark = (status: string, m: Mark = {}) => this.db.as(who, (q) => q("select mark_job($1,$2,$3,$4,$5,$6,$7,$8)", [j.id, status, m.done ?? null, m.total ?? null, m.message ?? null, m.model ?? null, m.tokensIn ?? 0, m.tokensOut ?? 0]));
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : this.draft(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -137,6 +138,29 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
     if (!lines.length || r.cut) throw new Plain("The AI gave no usable answer. Please try again.");
     await this.db.as(who, async (q) => { await allowed(q); await this.findings.order(q, who, j.matter_id, j.document_id, lines.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: j.document_id })) })), unread); });
+    return "";
+  }
+
+  /** Drafts a message to the client from what people have entered about the hearing. No paper is sent, and nothing goes to the client from here. */
+  private async update(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const load = async (q: Q) => {
+      const [matter] = await q("select title, case_number, court, side, about, ai_on_matter(id) as ok from matters where id = $1", [j.matter_id]); if (!matter) throw new Plain("The person who asked for this no longer has access.");
+      if (!matter.ok) throw new Stopped("Stopped: AI is not allowed for this case.");
+      const [x] = await q("select x.id, x.lang, x.note, x.hearing_id, x.body is not null as written, c.name, f.name as firm from client_updates x join jobs j on j.update_id = x.id join firms f on f.id = x.firm_id left join clients c on c.id = x.client_id where j.id = $1 and x.matter_id = $2", [j.id, j.matter_id]);
+      if (!x) throw new Plain("This update was deleted."); if (x.written) throw new Plain("This update has already been written."); if (!x.name) throw new Plain("This client was deleted.");
+      return { x, matter: matter as Matter, k: await this.findings.key(q, who, j.matter_id) };
+    };
+    const ask = await this.db.as(who, async (q) => {
+      const { x, matter, k } = await load(q), f = await hearingFacts(q, j.matter_id, x.hearing_id), note = k.openText(`un/${x.id}`, x.note); if (!f.hearing?.result && !note) throw new Plain("The hearing this was about has no result any more. Start again.");
+      await audit(q, who, "ai.update_sent", { matterId: j.matter_id, entityId: x.id, detail: { model: ai.model } });
+      return updatePrompt({ matter, ...f, note, lang: x.lang });
+    });
+    this.stop.signal.throwIfAborted();
+    const r = await ai.write(ask, this.stop.signal), text = parseUpdate(r.text);
+    await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
+    if (!text || r.cut) throw new Plain("The AI gave no usable message. Please try again.");
+    await this.db.as(who, async (q) => { const { x, k } = await load(q); if (!(await q("update client_updates set body = $2 where id = $1 and body is null returning id", [x.id, k.sealText(`u/${x.id}`, JSON.stringify(letter(x.lang as Lang, x.name, text, x.firm)))])).length) throw new Plain("This update was changed meanwhile."); });
     return "";
   }
 
