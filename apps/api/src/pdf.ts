@@ -17,6 +17,22 @@ function fonts() {
 const font = (size: number, bold = false) => `${size}px ${bold ? "AxSerifBold, AxMalBold" : "AxSerif, AxMal"}`;
 const letters = new Intl.Segmenter("ml");
 
+/** Plain pages of an invented paper, one PDF page for each. Columns set out with spaces stay in line. */
+export async function paperPdf(title: string, texts: string[]) {
+  fonts(); const doc = new PDFDocument({ title, creator: "Auxzon Legal" }), left = 64, wide = 595 - 2 * left;
+  for (const text of texts) {
+    const c = doc.beginPage(595, 842) as unknown as Ctx; c.fillStyle = "#000"; let y = 72;
+    const table = /\S {3,}\S.*\n.*\S {3,}\S/.test(text), long = Math.max(...text.split("\n").map((l) => l.length)); c.font = font(table ? 9.5 : 12);
+    for (const line of text.split("\n")) {
+      if (/\S {3,}\S/.test(line) && table) { for (const m of line.matchAll(/\S+(?: \S+)*/g)) c.fillText(m[0], left + (m.index * wide) / long, y); y += 16; continue; }
+      let now = ""; for (const w of line.split(" ")) { const next = now ? now + " " + w : w; if (now && c.measureText(next).width > wide) { c.fillText(now, left, y); y += 18; now = w; } else now = next; }
+      if (now) c.fillText(now, left, y); y += now ? 18 : 10;
+    }
+    doc.endPage();
+  }
+  return doc.close();
+}
+
 /** The same draft and layout as the Word file, as a PDF with real text in it. */
 export async function pdf(lines: Line[], approved: string, notes: boolean, title: string, look: Look | null) {
   fonts();
