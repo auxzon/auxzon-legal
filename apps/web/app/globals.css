@@ -152,3 +152,7 @@ dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
 .gauge p { margin: 0 0 8px; } .gauge p:first-child { display: flex; justify-content: space-between; gap: 12px; } .gauge p:last-child { margin: 0; }
 .meter { height: 10px; background: var(--plain); border-radius: 3px; overflow: hidden; margin-bottom: 14px; } .meter i { display: block; height: 100%; background: var(--fill); } .meter.near i { background: var(--warn-ink); } .meter.full i { background: var(--red); }
 @media (min-width: 761px) and (max-width: 1180px) { .tight td, .tight th { padding-inline: 8px; } .tight td:first-child, .tight th:first-child { padding-left: 16px; } .tight .main { min-width: 130px; } }
+.helper { margin-left: auto; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px; color: var(--soft); text-decoration: none; } .helper:hover { color: var(--blue); } .helper + .account, .helper + * .account { margin-left: 0; }
+.guide .body { display: grid; gap: 10px; line-height: 1.6; } .guide ol, .guide .body ul { margin: 0; padding-left: 22px; display: grid; gap: 6px; } .guide .body ul { list-style: disc; } .guide li::marker { color: var(--soft); }
+@media (max-width: 640px) { .helper span { display: none; } .helper { min-width: 44px; justify-content: center; } }
+.guide .next { margin-top: 16px; }

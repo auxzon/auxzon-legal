@@ -33,6 +33,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Activity log | Who did what, with a check that detects altered entries |
 | Data | Download of a whole case or firm, deletion after a waiting time that a partner can stop, a list of closed cases past the firm's own period |
 | Support access | Off. A partner can let our support team look at one case, for up to 3 days, without changing anything |
+| Help | Short guides inside the app, opened from any page at the part that fits it |
 | Alerts | Email when the scanner, storage, a backup or background work fails |
 
 An earlier clickable prototype, on an invented case, is in [`prototype/`](prototype).
@@ -311,6 +312,11 @@ The check opens every file and key and verifies every activity log. After a rest
 - The person who gave a task, a partner or a senior approves or returns it. Nobody approves their own work, except a task they set themselves. The database enforces this.
 - Approving a task does not approve a draft for court. That is done on the draft.
 - What is written in a task is encrypted like the notes of a case. Its title is not, so keep titles plain. Emails name neither the case nor the task.
+
+## Help guides
+
+- The text is in `apps/web/lib/help.ts`. A name in double square brackets is a name on the screen. The build stops if that name, a linked page or a guide no longer exists, so change the guide together with the screen.
+- The guides are in English and open to everyone who is signed in. Nobody outside the team has read them yet. A lawyer should check **Privacy: who sees what**.
 
 ## Alerts
 
