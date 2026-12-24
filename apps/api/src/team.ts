@@ -22,6 +22,8 @@ export class TeamController {
     const b = parse(z.object({ email, role: z.enum(ROLES) }), body), t = token();
     const firm = await this.db.as(me, async (q) => {
       if ((await q("select 1 from users where email = $1", [b.email])).length) throw new ConflictException("This person is already in your team.");
+      const [n] = await q("select seats, (select count(*)::int from users where active) as people, (select count(*)::int from email_tokens where used_at is null and expires_at > now() and email <> $1) as invited from firms", [b.email]);
+      if (n.people + n.invited >= n.seats) throw new BadRequestException(`Your plan is for ${n.seats === 1 ? "1 person" : `${n.seats} people`}, counting open invitations. End someone's access, cancel an invitation, or contact Auxzon for more.`);
       await q("delete from email_tokens where email = $1 and used_at is null", [b.email]); // a new invitation replaces the old one
       await audit(q, me, "team.invited", { detail: b });
       return (await q("select name from firms"))[0].name;
@@ -54,7 +56,7 @@ export class TeamController {
         const [{ n }] = await q("select restricted_only_with($1) as n", [u]) as [{ n: number }];
         if (n) throw new BadRequestException(`${p.name} is the only person on ${n} restricted case${n > 1 ? "s" : ""}. They must add someone else first.`);
       }
-      await q("update users set role = $2, active = $3 where id = $1", [u, next.role, next.active]);
+      await q("update users set role = $2, active = $3 where id = $1", [u, next.role, next.active]).catch((e) => { throw e.code === "AX001" ? new BadRequestException("Your plan has no free place for another person. End someone else's access first, or contact Auxzon.") : e; });
       await audit(q, me, "team.changed", { entityId: u, detail: { from: { role: p.role, active: p.active }, to: next } });
       return {};
     });

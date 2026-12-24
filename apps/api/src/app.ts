@@ -29,6 +29,7 @@ import { SupportController, SupportGrantController } from "./support";
 import { TasksController } from "./tasks";
 import { OrdersController } from "./orders";
 import { KnowledgeController } from "./knowledge";
+import { Plans } from "./plans";
 import { SampleController } from "./sample";
 import { FirmsController, UsageController } from "./usage";
 import { ActivityController, TeamController } from "./team";
@@ -40,7 +41,7 @@ export async function createApp(config: Config, ai: Ai | null = config.AI_PROVID
   @Module({
     imports: [ThrottlerModule.forRoot([{ limit: 300, ttl: 60_000 }])],
     controllers: [HealthController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, HearingsController, TasksController, OrdersController, UpdatesController, KnowledgeController, SampleController, UsageController, FirmsController, MattersController],
-    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Reminders, Exporter, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, { provide: AI, useValue: ai },
+    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Reminders, Plans, Exporter, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, { provide: AI, useValue: ai },
       { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })
   class AppModule {}

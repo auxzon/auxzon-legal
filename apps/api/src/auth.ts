@@ -139,7 +139,8 @@ export class Auth {
     return r;
   }
   private async addUser(q: Q, firmId: string, mail: string, name: string, role: string, pwHash: string) {
-    const [u] = await q("insert into users (firm_id, email, name, role, password_hash) values ($1,$2,$3,$4,$5) on conflict (email) do nothing returning id", [firmId, mail, name, role, pwHash]);
+    const [u] = await q("insert into users (firm_id, email, name, role, password_hash) values ($1,$2,$3,$4,$5) on conflict (email) do nothing returning id", [firmId, mail, name, role, pwHash])
+      .catch((e) => { throw e.code === "AX001" ? new BadRequestException("This firm has no free place left. Ask a partner of the firm to make room.") : e; });
     if (!u) throw new BadRequestException("This email already has an account. Each email can belong to one firm.");
     return u.id as string;
   }
@@ -228,7 +229,7 @@ export class AuthController {
 
   @BeforeTwoStep() @Get("me")
   async me(@Me() s: Session) {
-    const [f] = s.mfa ? await this.db.as(s, (q) => q("select f.name, f.delete_after, ai_percent() as ai, u.reminders, u.task_mail from firms f left join users u on u.id = $1", [s.userId])) : [], firm = f?.name ?? null;
-    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled, staff: s.mfa && s.staff, supportUntil: s.until, closing: f?.delete_after ?? null, reminders: f?.reminders ?? null, taskMail: f?.task_mail ?? null, aiPercent: f?.ai ?? null };
+    const [f] = s.mfa ? await this.db.as(s, (q) => q("select f.name, f.delete_after, ai_percent() as ai, f.plan, f.plan_until::text as plan_until, case when not f.support then f.plan_until - today_india() end as plan_left, u.reminders, u.task_mail from firms f left join users u on u.id = $1", [s.userId])) : [], firm = f?.name ?? null;
+    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled, staff: s.mfa && s.staff, supportUntil: s.until, closing: f?.delete_after ?? null, reminders: f?.reminders ?? null, taskMail: f?.task_mail ?? null, aiPercent: f?.ai ?? null, plan: s.until ? null : f?.plan ?? null, planUntil: f?.plan_until ?? null, planLeft: s.until ? null : f?.plan_left ?? null };
   }
 }

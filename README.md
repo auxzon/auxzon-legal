@@ -23,6 +23,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
 | Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
 | Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
+| Plans | A new firm gets a 30-day trial for 5 people. Our support team sets the plan, last day, places and AI allowance. When a plan ends, the firm keeps everything it has and only new work stops |
 | AI usage | Partners see what the firm used each month. A monthly allowance stops new AI work when it is used up, with a warning at 80%. Our support team sees the cost for each firm and can change its allowance |
 | Sample case | An invented case with papers, chronology, answer, draft, dates and a task, to look around without real papers or AI. Added in one click and deleted at once |
 | Knowledge base | Standard paragraphs, checklists, research, judgments and sample drafts for the whole firm. A partner approves each entry before others see it |
@@ -107,6 +108,7 @@ apps/api          NestJS API
   src/clients.ts  Clients, parties and the conflict check
   src/hearings.ts Hearings, the calendar and email reminders
   src/orders.ts   Next dates and directions read from orders
+  src/plans.ts    What still works when a plan is over, and the reminders
   src/usage.ts    AI usage and the monthly allowance
   src/sample.ts   The sample case. Its text is in src/sample-case.ts
   src/knowledge.ts  Knowledge base, approval and search
@@ -254,6 +256,14 @@ The check opens every file and key and verifies every activity log. After a rest
 - Once sent, it cannot be changed, and it goes only with the case. A firm can send 200 of these emails in a day.
 - "Told another way" keeps the text as a record without sending anything.
 - The app cannot tell whether an email arrived. It has only been tested with a stand-in AI and a stand-in mail server.
+
+## Plans, trial and places
+
+- A new firm starts on a trial of 30 days with 5 places. **Firms that already exist when `016_plans.sql` runs start the same trial that day**, with enough places for everyone they have.
+- Partners see the plan under Plan and usage. Our support team changes it under All firms, with a code. Payments are not connected.
+- Partners get an email a week before the end, the day before, and once it is over, between 9 am and 6 pm Indian time.
+- When a plan is over, people can still sign in, open, search, download and delete everything, and keep hearing dates up to date. New cases, papers, drafts, tasks and AI work stop, in the app and in the database. Nothing is deleted.
+- An open invitation takes a place. The database refuses one person too many, also when two accept at the same moment. Lowering the number of places removes nobody.
 
 ## AI usage and allowance
 
