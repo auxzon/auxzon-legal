@@ -127,6 +127,7 @@ apps/api          NestJS API
   src/outlines.ts The standard outlines, for firms with no format of their own yet
   src/chronology.ts, word.ts  Running, reviewing and exporting
 apps/web          Next.js web app. It passes /api to the API, so the browser sees one site.
+deploy            One server: images, settings, the auxzon command and its test. See DEPLOY.md
 prototype         The clickable prototype. Not part of the product build.
 ```
 
@@ -163,6 +164,8 @@ Rules for changes:
 4. Every new route needs a test that another firm, and an unassigned person in the same firm, get nothing.
 
 ## Deploying
+
+**[DEPLOY.md](DEPLOY.md) sets up one server for testing, step by step.** What follows is what any other setup has to do too.
 
 In production the API requires an https `WEB_ORIGIN`, `STORAGE=s3`, `SMTP_URL`, `ALERT_EMAIL` and `CLAMAV_HOST`, and stops if one is missing.
 
@@ -225,6 +228,7 @@ The check opens every file and key and verifies every activity log. After a rest
 - Cases and firms deleted for good after the backup are back. **Delete them again.** The API's log names each one on a line that starts with `DELETED`, so keep those logs apart from the database.
 - Documents deleted after the backup are listed again. The check reports their files as missing.
 - Never start the API on a restored copy that uses the live bucket, except to replace the live system. It would carry out deletions that are due in the copy.
+- With `STORAGE=s3` each backup is also copied to the bucket, under `backups/`, and only then counts as made.
 - The backup holds the database only. The uploaded files, already encrypted, are in the bucket and need their own copies.
 
 ## Clients and the conflict check

@@ -1,0 +1,11 @@
+{
+	admin off
+}
+# Gets and renews the certificate by itself, and sends http to https.
+# It writes the visitor's real address over any that the visitor sends.
+{$DOMAIN} {
+	request_body {
+		max_size 40MB
+	}
+	reverse_proxy web:3000
+}

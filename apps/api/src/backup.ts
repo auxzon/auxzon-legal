@@ -10,12 +10,12 @@ import { loadConfig } from "./config";
 import { MasterKey, open } from "./crypto";
 import { roles } from "./migrate";
 import { HELD } from "./rotate";
-import { Storage } from "./storage";
+import { BackupCopies, Storage } from "./storage";
 
 /** These programs get no keys or passwords they do not need. */
 const bare = () => ({ PATH: process.env.PATH, HOME: process.env.HOME });
 /** Settings for PostgreSQL's own tools. A password on the command line would be visible to every user of the machine. */
-const pg = (url: string) => { const u = new URL(url), ssl = u.searchParams.get("sslmode"); return { ...bare(), PGHOST: u.searchParams.get("host") ?? decodeURIComponent(u.hostname), PGPORT: u.port || "5432", PGUSER: decodeURIComponent(u.username), PGPASSWORD: decodeURIComponent(u.password), PGDATABASE: decodeURIComponent(u.pathname.slice(1)), ...(ssl && { PGSSLMODE: ssl }) }; };
+const pg = (url: string) => { const u = new URL(url), ssl = u.searchParams.get("sslmode"), ca = u.searchParams.get("sslrootcert"); return { ...bare(), PGHOST: u.searchParams.get("host") ?? decodeURIComponent(u.hostname), PGPORT: u.port || "5432", PGUSER: decodeURIComponent(u.username), PGPASSWORD: decodeURIComponent(u.password), PGDATABASE: decodeURIComponent(u.pathname.slice(1)), ...(ssl && { PGSSLMODE: ssl }), ...(ca && { PGSSLROOTCERT: ca }) }; };
 function tool(cmd: string, args: string[], env: NodeJS.ProcessEnv = bare()) {
   const p = spawn(cmd, args, { env, stdio: ["pipe", "pipe", "pipe"] }); let err = "";
   p.stderr.on("data", (d) => { err = (err + d).slice(-3000); });
@@ -32,8 +32,9 @@ async function sameVersion(cmd: string, c: Client) {
   if (mine !== server) throw new Error(`${cmd} is version ${mine || "unknown"}, but the database server is version ${server}. Install the PostgreSQL ${server} client tools.`);
 }
 
+const NAME = /^auxzon-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.dump\.age$/;
 /** Copies the database into one file that only the holder of the private key can open. The server never has that key. */
-export async function backup(url: string, publicKey: string, dir: string, keepDays: number, now = new Date()) {
+export async function backup(url: string, publicKey: string, dir: string, keepDays: number, now = new Date(), copies?: Pick<BackupCopies, "add" | "remove" | "list">) {
   if (!/^age1[a-z0-9]{50,}$/.test(publicKey)) throw new Error("BACKUP_PUBLIC_KEY must be an age public key, which starts with age1.");
   const c = new Client({ connectionString: url }); await c.connect(); try { await sameVersion("pg_dump", c); } finally { await c.end(); }
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -46,11 +47,14 @@ export async function backup(url: string, publicKey: string, dir: string, keepDa
     const [a, b, c, d] = await flow; for (const r of [c, d, a, b]) if (r!.status === "rejected") throw r!.reason;
     const h = await openFile(part); await h.sync(); await h.close(); await rename(part, join(dir, name));
   } catch (e) { await rm(part, { force: true }); throw e; }
+  if (copies) await copies.add(join(dir, name), name); // before it counts as made: a copy on this server alone is lost with it
   const done = new Client({ connectionString: url }); await done.connect(); // the API sends an alert when this gets too old
   try { await done.query("insert into last_done (what) values ('backup') on conflict (what) do update set at = now()"); } finally { await done.end(); }
   // Old copies go only after a new one is safely written.
   const gone: string[] = [];
-  for (const f of await readdir(dir)) { const m = /^auxzon-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.dump\.age$/.exec(f); if (m && f !== name && now.getTime() - Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`) > keepDays * 86_400_000) { await rm(join(dir, f)); gone.push(f); } }
+  const old = (f: string) => { const m = NAME.exec(f); return !!m && f !== name && now.getTime() - Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`) > keepDays * 86_400_000; };
+  for (const f of await readdir(dir)) if (old(f)) { await rm(join(dir, f)); gone.push(f); }
+  if (copies) for (const c of await copies.list()) if (old(c.name)) await copies.remove(c.name);
   return { file: join(dir, name), size: (await stat(join(dir, name))).size, gone };
 }
 
@@ -92,14 +96,19 @@ if (require.main === module) (async () => {
   if (what === "make") {
     const [url, key, dir] = need("DATABASE_OWNER_URL", "BACKUP_PUBLIC_KEY", "BACKUP_DIR"), days = Number(e.BACKUP_KEEP_DAYS || 30);
     if (!Number.isInteger(days) || days < 1) throw new Error("BACKUP_KEEP_DAYS must be a whole number of days.");
-    const r = await backup(url!, key!, dir!, days); console.log(`Backup written: ${r.file} (${Math.ceil(r.size / 1024)} KB)${r.gone.length ? `. ${r.gone.length} older than ${days} days removed` : ""}`);
+    const r = await backup(url!, key!, dir!, days, new Date(), e.STORAGE === "s3" ? new BackupCopies(e) : undefined); console.log(`Backup written: ${r.file} (${Math.ceil(r.size / 1024)} KB)${r.gone.length ? `. ${r.gone.length} older than ${days} days removed` : ""}`);
   } else if (what === "restore") {
     const [file, identity] = process.argv.slice(3); if (!file || !identity) throw new Error("Give the backup file and the private key file.");
     const [url, app, auth] = need("DATABASE_OWNER_URL", "DATABASE_APP_URL", "DATABASE_AUTH_URL"); await restore(file, identity, url!, app!, auth!); console.log("Restored. Now run: npm run check-data");
+  } else if (what === "list") {
+    for (const c of await new BackupCopies(e).list()) console.log(`${c.name}  ${Math.ceil(c.size / 1024)} KB`);
+  } else if (what === "fetch") {
+    const [name, to] = process.argv.slice(3); if (!name || !NAME.test(name) || !to) throw new Error("Give the name of a backup, as shown by list, and where to put it.");
+    await new BackupCopies(e).fetch(name, to); console.log(`Fetched ${name}`);
   } else if (what === "check") {
     const c = loadConfig(), [url] = need("DATABASE_OWNER_URL"), r = await check(url!, new Storage(c), new MasterKey(c.MASTER_KEY, c.MASTER_KEY_PREVIOUS));
     console.log(`${r.files} files, ${r.held} keys and secrets, and ${r.firms} activity logs are whole.`); if (r.wrong.length) throw new Error(`${r.wrong.length} problems:\n  ${r.wrong.slice(0, 50).join("\n  ")}`);
-  } else throw new Error("Use make, restore or check.");
+  } else throw new Error("Use make, list, fetch, restore or check.");
 })().catch(async (e) => {
   console.error(e.message); process.exitCode = 1;
   const { SMTP_URL, ALERT_EMAIL, MAIL_FROM } = process.env, what = process.argv[2];

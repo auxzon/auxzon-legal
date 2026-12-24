@@ -1,0 +1,16 @@
+# Stand-ins for what a real server gets from outside: a bucket and a mail service.
+services:
+  s3:
+    image: versity/versitygw:latest
+    environment: { ROOT_ACCESS_KEY: test-access, ROOT_SECRET_KEY: test-secret-key, VGW_REGION: ap-south-1 }
+    entrypoint: ["sh", "-c", "mkdir -p /data/papers && exec versitygw --port :7070 posix /data"]
+    networks: [out]
+  mail:
+    image: axllent/mailpit:latest
+    environment: { MP_SMTP_TLS_CERT: /tls/mail.crt, MP_SMTP_TLS_KEY: /tls/mail.key, MP_SMTP_REQUIRE_STARTTLS: "true" }
+    volumes: ["./test/run/tls:/tls:ro"]
+    ports: ["127.0.0.1:8025:8025"]
+    networks: [out]
+  api: &trust { environment: { NODE_EXTRA_CA_CERTS: /tls/mail.crt }, volumes: ["./test/run/tls:/tls:ro"] }
+  backup: *trust
+  tool: *trust

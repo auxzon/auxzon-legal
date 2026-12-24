@@ -6,3 +6,9 @@ dist/
 .data/
 *.tsbuildinfo
 next-env.d.ts
+
+deploy/server.env
+deploy/server.env.*
+!deploy/server.env.example
+deploy/state/
+deploy/test/run/
