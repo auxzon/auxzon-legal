@@ -27,6 +27,9 @@ import { Jobs } from "../src/jobs";
 import { Reader } from "../src/reader";
 import { cited } from "../src/citations";
 import { Plans } from "../src/plans";
+import { PAY, StandInPay } from "../src/billing";
+import { gstin } from "../src/gst";
+import { Alerts } from "../src/alerts";
 import { SAMPLE } from "../src/sample-case";
 import { Vault } from "../src/vault";
 import { HELD, rotate } from "../src/rotate";
@@ -36,6 +39,7 @@ import { Watch } from "../src/watch";
 import { court } from "../src/word";
 
 const ORIGIN = "http://web.test", PW = "correct horse battery";
+const id15 = (head: string) => [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((c) => head + c).find(gstin)!, KERALA = id15("32AAAAA0000A1Z");
 const ownerUrl = process.env.TEST_DATABASE_URL!;
 if (!ownerUrl || !/test/.test(new URL(ownerUrl).pathname)) throw new Error("Set TEST_DATABASE_URL to a database with 'test' in its name. It will be wiped.");
 const as = (user: string) => { const u = new URL(ownerUrl); u.username = user; u.password = "test-" + user; return u.toString(); };
@@ -122,7 +126,7 @@ before(async () => {
   owner = new Client({ connectionString: ownerUrl }); await owner.connect();
   await owner.query("drop schema public cascade; create schema public");
   await migrate(ownerUrl, as("auxzon_app"), as("auxzon_auth"));
-  settings = { NODE_ENV: "test", DATABASE_APP_URL: as("auxzon_app"), DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: MASTER, WEB_ORIGIN: ORIGIN, LOCAL_STORAGE_DIR: files, TRUST_PROXY: "1", CLAMAV_HOST: "127.0.0.1", CLAMAV_PORT: String(await clamd()), AI_PRICE_IN: "2", AI_PRICE_OUT: "10" };
+  settings = { NODE_ENV: "test", DATABASE_APP_URL: as("auxzon_app"), DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: MASTER, PAYMENTS: "test", PRICE_SOLO: "1000", PRICE_PROFESSIONAL: "2500", PRICE_FIRM: "7000", SELLER_NAME: "Seller Test", SELLER_ADDRESS: "1 Test Road, Kochi", SELLER_GSTIN: KERALA, SELLER_SAC: "997331", WEB_ORIGIN: ORIGIN, LOCAL_STORAGE_DIR: files, TRUST_PROXY: "1", CLAMAV_HOST: "127.0.0.1", CLAMAV_PORT: String(await clamd()), AI_PRICE_IN: "2", AI_PRICE_OUT: "10" };
   app = await createApp(loadConfig(settings), fakeAi);
   // The per-minute limits would stop the tests themselves. They have their own test below.
   const { ThrottlerStorage } = await import("@nestjs/throttler"); const st: any = app.get(ThrottlerStorage), inc = st.increment.bind(st);
@@ -663,7 +667,7 @@ test("every upload is scanned, and nothing is added while the scanner cannot ans
   for (const say of [null, "", "INSTREAM size limit exceeded. ERROR", "stream: OK and more", "stream: x ERROR"]) { scan = () => say; for (const x of [await upload(senior, caseA, "a.txt", "fine"), await addFormat(senior, "Fine")]) { assert.equal(x.status, 503, String(say)); assert.match(x.json.message, /cannot be checked/); } }
   scan = () => "stream: Bad.Word FOUND"; assert.equal((await addFormat(senior, "Fine")).status, 400); scan = old; assert.equal(count(), before);
   const n = scanned.length; for (const p of [B, other]) assert.equal((await upload(p, caseA, "a.txt", "x")).status, 404); assert.equal(scanned.length, n);
-  const live = { ...settings, NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x", ALERT_EMAIL: "ops@x.test" }; loadConfig(live); assert.throws(() => loadConfig({ ...live, CLAMAV_HOST: "" }), /CLAMAV_HOST is needed/);
+  const live = { ...settings, PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x", ALERT_EMAIL: "ops@x.test" }; loadConfig(live); assert.throws(() => loadConfig({ ...live, CLAMAV_HOST: "" }), /CLAMAV_HOST is needed/);
 });
 
 let caseR: string, docK: string, docL: string;
@@ -814,7 +818,7 @@ test("someone hears when the scanner, storage or backup fails, and an outside mo
     await owner.query("update last_done set at = now() - interval '27 hours'"); assert.equal((await ready())[0], 503); assert.match(box[2]!.subject, /alert: backup/); await owner.query("delete from last_done"); assert.deepEqual(await w.look(), ["backup"]);
     const st = a.get(Storage), get = st.get.bind(st); st.get = async () => { throw new Error("bucket is gone"); }; await w.look(); await w.look(); assert.ok(box.some((m) => /alert: storage/.test(m.subject))); st.get = get;
   } finally { scan = was; await a.close(); }
-  const live = { ...settings, NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x" }; assert.throws(() => loadConfig(live), /ALERT_EMAIL is needed/);
+  const live = { ...settings, PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://x.test", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://x" }; assert.throws(() => loadConfig(live), /ALERT_EMAIL is needed/);
 });
 
 /* Running the practice */
@@ -1084,7 +1088,7 @@ test("sign-in keeps nothing it no longer needs, one inbox cannot be flooded, and
   const count = async (t: string) => Number((await owner.query(`select count(*) from ${t}`)).rows[0].count); await owner.query("insert into sessions (token_hash, user_id, expires_at) values ('old', $1, now() - interval '1 minute')", [senior.id]); await owner.query("insert into email_tokens (purpose, email, token_hash, expires_at) values ('reset', $1, 'old', now() - interval '2 hours')", [to]);
   await app.get(Eraser).run(); assert.equal(await count("sessions where token_hash = 'old' or expires_at < now()"), 0); assert.equal(await count("email_tokens where purpose <> 'invite' and expires_at < now() - interval '1 hour'"), 0); assert.equal((await senior.call("GET", "/matters")).status, 200, "a session in use stays"); assert.equal(await count("email_tokens where email = '" + to + "' and expires_at > now()"), 1, "and so does a link that still works");
   assert.equal((await fetch(base + "/health")).headers.get("cache-control"), "no-store");
-  const live = { ...settings, NODE_ENV: "production", WEB_ORIGIN: "https://app.example.in", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://m.example.in", ALERT_EMAIL: "a@example.in" }, at = (h: string) => ({ ...live, DATABASE_APP_URL: `postgres://a:b@${h}`, DATABASE_AUTH_URL: `postgres://a:b@${h}` });
+  const live = { ...settings, PAYMENTS: "none", NODE_ENV: "production", WEB_ORIGIN: "https://app.example.in", STORAGE: "s3", S3_BUCKET: "b", SMTP_URL: "smtp://m.example.in", ALERT_EMAIL: "a@example.in" }, at = (h: string) => ({ ...live, DATABASE_APP_URL: `postgres://a:b@${h}`, DATABASE_AUTH_URL: `postgres://a:b@${h}` });
   assert.throws(() => loadConfig(at("db.example.in/x")), /sslmode=verify-full/); assert.throws(() => loadConfig(at("db.example.in/x?sslmode=no-verify")), /sslmode/); assert.ok(loadConfig(at("db.example.in/x?sslmode=verify-full")));
 });
 
@@ -1236,4 +1240,54 @@ test("a judgment that AI names is marked, a declined request is paid for, and a 
   await senior.call("POST", `${at}/chronology/entries`, { kind: "point", type: "Weakness", title: "Law", text: "See AIR 1973 SC 1461." }); assert.deepEqual((await senior.call("GET", `${at}/chronology`)).json.items[0].judgments, ["AIR 1973 SC 1461"]);
   const spent = async () => Number((await owner.query("select coalesce(sum(cost), 0) as c from ai_usage where firm_id = $1", [firmA])).rows[0].c), was = await spent(); answers = () => { throw new AiDeclined("The AI service declined to read this case.", { model: "fake", tokensIn: 1000, tokensOut: 10 }); };
   await senior.call("POST", `${at}/questions`, { question: "And now?" }); const q = (await asks(senior, m)).questions.find((x: any) => x.question === "And now?"); assert.equal(q.status, "failed"); assert.match(q.message, /declined/); assert.equal((await spent()) - was, 2100);
+});
+
+test("a plan is paid for once a month, each payment counts once, and nobody can make up a payment", async () => {
+  assert.ok(gstin("27AAPFU0939F1ZV"), "a known correct number"); assert.ok(!gstin("27AAPFU0939F1ZX")); assert.ok(!gstin("99AAPFU0939F1ZV"));
+  const P = await firm("Pay & Co", "pay@example.test"), f = (await owner.query("select firm_id from users where id = $1", [P.id])).rows[0].firm_id, pay = app.get<StandInPay>(PAY), jr2 = await join_(P, "payjr@example.test", "junior"), see = async () => (await P.call("GET", "/billing")).json, me = async () => (await P.call("GET", "/auth/me")).json, row = async () => (await owner.query("select plan, plan_until::text as until, seats, ai_allowance::int as ai, renews from firms where id = $1", [f])).rows[0];
+  const hook = async (e: any, change?: (raw: Buffer, h: any) => [Buffer, any]) => { let { raw, headers } = pay.make(e) as { raw: Buffer; headers: any }; if (change) [raw, headers] = change(raw, headers); return (await fetch(base + "/billing/events", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: new Uint8Array(raw) })).status; };
+  // Only partners, and only their own.
+  for (const p of [jr2, senior]) for (const [w, x, y] of [["GET", "/billing"], ["PUT", "/billing/details", {}], ["POST", "/billing/start", { plan: "solo" }], ["POST", "/billing/cancel"], ["POST", "/billing/test", {}]] as const) assert.equal((await p.call(w, x, y)).status, 403, `${w} ${x}`);
+  let b = await see(); assert.deepEqual([b.on, b.test, b.now, b.details, b.invoices], [true, true, null, null, []]); assert.deepEqual(b.plans.map((p: any) => [p.id, p.base, p.total]), [["solo", 100000, 118000], ["professional", 250000, 295000], ["firm", 700000, 826000]]);
+  const start = (plan: string) => P.call("POST", "/billing/start", { plan }); assert.match((await start("professional")).json.message, /details for your invoice/); const det = { name: "Pay & Co Advocates", address: "MG Road\nKochi 682011", state: "32", gstin: "" };
+  for (const x of [{ gstin: "32AAAAA0000A1ZZ" }, { gstin: "27AAPFU0939F1ZV" }, { state: "99" }, { name: "" }, { address: "<b>12345" }]) assert.equal((await P.call("PUT", "/billing/details", { ...det, ...x })).status, 400, JSON.stringify(x)); assert.equal((await P.call("PUT", "/billing/details", det)).status, 200);
+  assert.match((await start("solo")).json.message, /for 1 person, and 2 have access/); assert.equal((await start("gold")).status, 400);
+  // Begun twice: the first is closed. Until it is paid, nothing changes.
+  const was = await row(); assert.equal((await start("firm")).status, 200); const s0 = (await see()).now; const r = await start("professional"); assert.equal(r.status, 200); const s1 = (await see()).now; assert.match(r.json.url, new RegExp(`/usage/pay#${s1.id}$`)); assert.ok(pay.stopped.includes(`test_${s0.id}`)); assert.deepEqual(await row(), was); const ref = `test_${s1.id}`, paid = { ref, kind: "charged", amount: 295000, payment: "p1", id: "e1" };
+  // Made up, changed on the way, for the wrong amount, or for something we do not know.
+  assert.equal(await hook(paid, (raw) => [raw, {}]), 400); assert.equal(await hook(paid, (raw, h) => [Buffer.from(raw.toString().replace("p1", "p2")), h]), 400); assert.equal(await hook(paid, (raw, h) => [raw, { "x-signature": h["x-signature"].slice(2) }]), 400); assert.equal((await B.call("POST", "/billing/test", { id: s1.id, kind: "charged" })).status, 404, "another firm");
+  const al = app.get(Alerts), said: string[] = [], real = al.raise.bind(al); (al as any).raise = (_: string, t: string) => { said.push(t); };
+  try {
+    assert.equal(await hook({ ...paid, amount: 100, id: "e0" }), 200); assert.equal(await hook({ ...paid, ref: "nobody", id: "e00" }), 200); assert.equal(said.length, 2); assert.equal(await hook({ ref, kind: "failed" }), 200, "a first payment that fails"); assert.deepEqual(await row(), was);
+    // Paid: the same report five times at once, and the same payment under another name.
+    mail.outbox.length = 0; assert.deepEqual(await Promise.all(Array.from({ length: 5 }, () => hook(paid))), [200, 200, 200, 200, 200]); await hook({ ...paid, id: "e2" }); const months = async (n: number, d = 0) => (await owner.query("select ((today_india() + make_interval(months => $1))::date + $2::int)::text as d", [n, d])).rows[0].d as string;
+    b = await see(); assert.equal(b.invoices.length, 1); assert.deepEqual([b.now.status, b.now.until], ["active", await months(1, -1)]); assert.deepEqual(await row(), { plan: "professional", until: await months(1, 2), seats: 3, ai: 25_000_000, renews: true }); assert.equal((await me()).planLeft, null, "nobody is warned about a last day");
+    assert.equal(mail.outbox.filter((x) => x.to === P.email && /Payment received/.test(x.subject)).length, 1); assert.match((await start("firm")).json.message, /already pays/);
+    // The invoice: same state, so the tax is in two halves. Only this firm can open it.
+    const inv = (await owner.query("select * from invoices where firm_id = $1", [f])).rows[0]; assert.deepEqual([inv.base, inv.cgst, inv.sgst, inv.igst, inv.total], [250000, 22500, 22500, 0, 295000]); assert.match(inv.number, /^AX\/\d\d-\d\d\/00001$/); const at = `/billing/invoices/${inv.id}/pdf`, doc = await P.call("GET", at); assert.equal(doc.status, 200); const words = (await app.get(Reader).text("application/pdf", doc.buf)).map((x: any) => x.text ?? x).join(" "); for (const w of ["TAX INVOICE", inv.number, "Pay & Co Advocates", "2,950.00", "CGST 9%", KERALA, "997331", "Kerala (32)"]) assert.ok(words.includes(w), w);
+    assert.equal((await B.call("GET", at)).status, 404); assert.equal((await jr2.call("GET", at)).status, 403); for (const [p, firm_] of [[B, firmB], [jr2, f], [B, f], [null, null]] as const) for (const t of ["invoices", "subscriptions", "billing_details"]) assert.equal((await raw(p, firm_, `select 1 from ${t}`)).length, 0, t);
+    for (const sql of ["update subscriptions set status = 'active'", "insert into invoices (firm_id) values (gen_random_uuid())", "delete from invoices", "update firms set renews = true", "select bill_event('x','y','charged',1,'z','{}')", "select 1 from bill_events", "select 1 from invoice_counter"]) await assert.rejects(raw(P, f, sql), /permission denied/, sql); await assert.rejects(raw(P, f, "insert into subscriptions (id, firm_id, ref, plan, seats, allowance, base, total, status, created_by) values (gen_random_uuid(),$1,'x','firm',9,9,1,1,'active',$2)", [f, P.id]), /row-level security/); await assert.rejects(raw(jr2, f, "select cancel_subscription($1)", [s1.id]), /not allowed/); await assert.rejects(raw(B, firmB, "select cancel_subscription($1)", [s1.id]), /not allowed/);
+    // The firm's own copy of everything holds the invoice too.
+    await fresh(P); const zip = unzipSync((await P.call("GET", "/firm/export")).buf); assert.ok(Object.keys(zip).some((x) => /^Invoices\/AX-\d\d-\d\d-00001\.pdf$/.test(x)));
+    // A month later: the buyer has moved to another state and has a GSTIN, and our team gave more places meanwhile.
+    await owner.query("update firms set seats = 7 where id = $1", [f]); await owner.query("update subscriptions set started_on = (today_india() - interval '1 month')::date, paid_to = today_india() - 1 where id = $1", [s1.id]); await P.call("PUT", "/billing/details", { ...det, state: "27", gstin: "27AAPFU0939F1ZV" }); const until0 = (await owner.query("select ((today_india() - interval '1 month')::date + interval '2 months')::date - 1 as d, (((today_india() - interval '1 month')::date + interval '2 months')::date - 1)::text as t")).rows[0].t;
+    await hook({ ref, kind: "failed", id: "f1" }); let u = await row(); assert.deepEqual([u.renews, u.until], [false, inDays(6)], "a week to put it right"); assert.equal((await see()).now.status, "failing"); await hook({ ref, kind: "failed", id: "f2" }); assert.equal(mail.outbox.filter((x) => x.to === P.email && /did not go through/.test(x.subject)).length, 1, "told once"); assert.equal((await me()).planLeft, 6);
+    await hook({ ...paid, payment: "p2", id: "e3" }); b = await see(); assert.deepEqual([b.now.status, b.now.until, b.invoices.length], ["active", until0, 2]); assert.equal((await row()).seats, 7); const second = (await owner.query("select * from invoices where payment = 'p2'")).rows[0]; assert.deepEqual([second.cgst, second.sgst, second.igst, second.number.slice(-5), second.buyer.gstin], [0, 0, 45000, "00002", "27AAPFU0939F1ZV"]); assert.equal((await owner.query("select buyer->>'state' as s from invoices where payment = 'p1'")).rows[0].s, "32", "an old invoice stays as it was"); await hook({ ref, kind: "failed", id: "f0" }); assert.equal((await see()).now.status, "active", "an old report does not undo it");
+    // Leaving. The firm cannot be deleted while it pays; it keeps what it paid for; a payment after that is looked at by a person.
+    await fresh(P); assert.match((await P.call("POST", "/firm/delete")).json.message, /Cancel your plan first/); const stop = pay.stop.bind(pay); pay.stop = async () => { throw new Error("down"); }; assert.equal((await P.call("POST", "/billing/cancel")).status, 400); assert.equal((await see()).now.status, "active", "not cancelled if the payment company did not answer"); pay.stop = stop;
+    const gone = await P.call("POST", "/billing/cancel"); assert.equal(gone.json.until, until0); assert.ok(pay.stopped.includes(ref)); u = await row(); assert.deepEqual([u.renews, u.until, u.plan], [false, until0, "professional"]); assert.equal((await P.call("POST", "/billing/cancel")).status, 400); const n = said.length; await hook({ ref, kind: "stopped" }); assert.equal(said.length, n); await hook({ ...paid, payment: "p3", id: "e4" }); assert.equal(said.length, n + 1); assert.match(said.at(-1)!, /already stopped/); assert.equal((await see()).invoices.length, 3);
+    // Two begun and both paid, as two partners could: the older is stopped, and our team is told.
+    const add_ = async (k: string) => { await owner.query("insert into subscriptions (id, firm_id, ref, plan, seats, allowance, base, total, created_by) values (gen_random_uuid(),$1,$2,'solo',1,1,100,118,$3)", [f, k, P.id]); return hook({ ref: k, kind: "charged", amount: 118, payment: "x" + k }); };
+    await add_("d1"); const k = said.length; await add_("d2"); assert.ok(pay.stopped.includes("d1")); assert.equal(said.length, k + 1); assert.match(said.at(-1)!, /second plan/); assert.deepEqual((await owner.query("select ref from subscriptions where firm_id = $1 and status = 'active'", [f])).rows, [{ ref: "d2" }]);
+    // A payment tried a day early that fails is a warning. One about a month long paid is not.
+    await hook({ ref: "d2", kind: "failed" }); assert.equal((await see()).now.status, "active"); await owner.query("update subscriptions set paid_to = today_india() + 1 where ref = 'd2'"); await hook({ ref: "d2", kind: "failed" }); assert.equal((await see()).now.status, "failing"); await P.call("POST", "/billing/cancel");
+    // Ended: a partner can still pay. The payment company gives up later: a clear last day.
+    await owner.query("update firms set plan_until = today_india() - 1 where id = $1", [f]); await owner.query("update subscriptions set paid_to = today_india() - 1 where firm_id = $1", [f]); assert.equal((await P.call("POST", "/matters", { title: "x" })).status, 403); assert.equal((await start("firm")).status, 200); const s2 = (await see()).now; assert.equal((await P.call("POST", "/billing/test", { id: s2.id, kind: "charged" })).status, 200); assert.equal((await P.call("POST", "/matters", { title: "x" })).status, 201); await hook({ ref: `test_${s2.id}`, kind: "stopped" }); u = await row(); assert.deepEqual([u.plan, u.until], ["firm", await months(1, -1)]); assert.equal((await see()).now, null);
+    // Invoices outlive the firm. The log names each step, without amounts.
+    const log = (await P.call("GET", "/activity")).json; assert.ok(JSON.stringify(log).includes("billing.paid")); assert.equal((await P.call("POST", "/firm/delete")).status, 200); assert.match((await start("firm")).json.message, /going to be deleted/); await owner.query("update firms set delete_after = now() - interval '1 minute' where id = $1", [f]); await app.get(Eraser).run(); assert.equal((await owner.query("select 1 from firms where id = $1", [f])).rowCount, 0); assert.equal((await owner.query("select 1 from subscriptions where firm_id = $1", [f])).rowCount, 0); assert.equal((await owner.query("select 1 from invoices where firm_id = $1", [f])).rowCount, 6);
+  } finally { (al as any).raise = real; }
+});
+
+test("the stand-in for payments cannot run on a real server, and payments need the seller's details", () => {
+  assert.throws(() => loadConfig({ ...settings, SELLER_GSTIN: "" }), /SELLER_/); assert.throws(() => loadConfig({ ...settings, PRICE_FIRM: "" }), /PRICE_/); assert.throws(() => loadConfig({ ...settings, SELLER_GSTIN: "32AAAAA0000A1ZZ" }), /not a correct GSTIN/); assert.throws(() => loadConfig({ ...settings, NODE_ENV: "production" }), /cannot be used in production/);
 });

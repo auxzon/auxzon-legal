@@ -13,6 +13,8 @@ type Req = Request & { session?: Session };
 
 /** No sign-in needed. */
 export const Public = () => SetMetadata("open", "public");
+/** A report from another company's server, which proves itself with a signature that the route checks. */
+export const Hook = () => SetMetadata("open", "hook");
 /** Signed in with a password, second step not done yet. */
 export const BeforeTwoStep = () => SetMetadata("open", "pending");
 export const Roles = (...roles: Role[]) => SetMetadata("roles", roles);
@@ -42,9 +44,9 @@ export class Gate implements CanActivate {
   async canActivate(ctx: ExecutionContext) {
     const req = ctx.switchToHttp().getRequest<Req>();
     const meta = <T>(k: string) => this.reflect.getAllAndOverride<T>(k, [ctx.getHandler(), ctx.getClass()]);
+    const open = meta<string>("open"); if (open === "hook") return true;
     // Browsers attach Origin to every change. Another site cannot forge it, which stops cross-site requests.
     if (!["GET", "HEAD"].includes(req.method) && req.headers.origin !== this.c.WEB_ORIGIN) throw new ForbiddenException("Request came from another site.");
-    const open = meta<string>("open");
     if (open === "public") return true;
 
     const raw = readCookie(req, cookieName(this.c));

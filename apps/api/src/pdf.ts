@@ -104,3 +104,31 @@ export async function pdf(lines: Line[], approved: string, notes: boolean, title
   });
   return doc.close();
 }
+
+type Party = { name: string; address: string; state: string; gstin: string; sac?: string };
+export interface Invoice { number: string; on_date: string; period_from: string; period_to: string; plan: string; base: number; cgst: number; sgst: number; igst: number; total: number; seller: Party; buyer: Party; payment: string; rate: number; place: (state: string) => string }
+/** A GST invoice on one page. It is drawn from what was stored on the day, so it never changes. */
+export async function invoicePdf(v: Invoice) {
+  fonts(); const doc = new PDFDocument({ title: `Invoice ${v.number}`, creator: "Auxzon Legal" }), c = doc.beginPage(595, 842) as unknown as Ctx, L = 56, R = 539;
+  const day = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }), rs = (n: number) => (n / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 });
+  const put = (s: string, x: number, y: number, o: { size?: number; bold?: boolean; soft?: boolean; right?: boolean } = {}) => { c.font = font(o.size ?? 10.5, o.bold); c.fillStyle = o.soft ? "#566070" : "#000"; c.fillText(s, o.right ? x - c.measureText(s).width : x, y); };
+  const rule = (y: number) => { c.fillStyle = "#c3c9d4"; c.fillRect(L, y, R - L, 0.7); };
+  const fold = (s: string, x: number, y: number, room: number, bold = false) => {
+    c.font = font(10.5, bold); let now = "";
+    const out = () => { put(now, x, y, { bold }); y += 14; now = ""; };
+    for (const part of s.split("\n")) { for (const w of part.split(/\s+/).filter(Boolean)) for (const bit of c.measureText(w).width > room ? [...w].reduce<string[]>((a, ch) => { if (c.measureText(a.at(-1)! + ch).width > room) a.push(""); a[a.length - 1] += ch; return a; }, [""]) : [w]) { if (now && c.measureText(`${now} ${bit}`).width > room) { out(); c.font = font(10.5, bold); } now = now ? `${now} ${bit}` : bit; } if (now) { out(); c.font = font(10.5, bold); } }
+    return y;
+  };
+  put("TAX INVOICE", L, 74, { size: 18, bold: true }); put(v.number, R, 66, { bold: true, right: true }); put(day(v.on_date), R, 81, { right: true });
+  if (v.payment.startsWith("test_")) { c.font = font(11, true); c.fillStyle = "#b3261e"; c.fillText("TEST. No money was paid. This is not a real invoice.", L, 96); }
+  const party = (title: string, p: Party, x: number) => { put(title, x, 120, { size: 9, soft: true }); let y = fold(p.name, x, 137, 225, true); y = fold(p.address, x, y, 225); y = fold(`State: ${v.place(p.state)}`, x, y, 225); return fold(p.gstin ? `GSTIN: ${p.gstin}` : "GSTIN: not registered", x, y, 225); };
+  let y = Math.max(party("From", v.seller, L), party("To", v.buyer, 312)) + 14;
+  put(`Place of supply: ${v.place(v.buyer.state)}`, L, y); y += 14; put("Tax payable on reverse charge: No", L, y); y += 20; rule(y); y += 17;
+  put("Service", L, y, { size: 9, soft: true }); put("SAC", 390, y, { size: 9, soft: true }); put("Amount (Rs.)", R, y, { size: 9, soft: true, right: true }); y += 9; rule(y); y += 19;
+  put(`Auxzon Legal software, ${v.plan} plan, one month`, L, y); put(v.seller.sac ?? "", 390, y); put(rs(v.base), R, y, { right: true }); y += 15; put(`${day(v.period_from)} to ${day(v.period_to)}`, L, y, { size: 9.5, soft: true }); y += 14; rule(y); y += 20;
+  const sum = (name: string, n: number, bold = false) => { put(name, 330, y, { bold }); put(rs(n), R, y, { bold, right: true }); y += 17; };
+  sum("Taxable value", v.base); if (v.igst) sum(`IGST ${v.rate}%`, v.igst); else { sum(`CGST ${v.rate / 2}%`, v.cgst); sum(`SGST ${v.rate / 2}%`, v.sgst); }
+  c.fillStyle = "#c3c9d4"; c.fillRect(330, y - 9, R - 330, 0.7); y += 7; sum("Total (Rs.)", v.total, true);
+  y += 14; put(`${v.payment.startsWith("test_") ? "Not paid" : "Paid"}. Payment reference: ${v.payment}`, L, y, { size: 9.5, soft: true }); put("Made by computer, so it is not signed.", L, y + 14, { size: 9.5, soft: true });
+  doc.endPage(); return doc.close();
+}

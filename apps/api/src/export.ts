@@ -4,6 +4,7 @@ import { Throttle } from "@nestjs/throttler";
 import type { Response } from "express";
 import { Readable } from "node:stream";
 import { ZipFile } from "yazl";
+import { INVOICE, invoiceFile } from "./billing";
 import { audit, Db, Q } from "./db";
 import { DraftRow, Findings } from "./findings";
 import { Fresh, id, Me, Roles, Session } from "./http";
@@ -75,9 +76,9 @@ export class Exporter {
 
   /** The whole firm, as far as this partner may see it. */
   async *firm(me: Session, wrong: string[]): AsyncGenerator<File> {
-    const { f, people, cases, hidden, formats, clients, knowledge } = await this.db.as(me, async (q) => ({
+    const { f, people, invoices, cases, hidden, formats, clients, knowledge } = await this.db.as(me, async (q) => ({
       f: (await q("select name, keep_years, created_at from firms"))[0], people: await q("select name, email, role, active, created_at from users order by name"),
-      cases: await q("select id, title from matters order by created_at, id"), hidden: (await q("select hidden_matters() as n"))[0].n as number,
+      invoices: await q(`${INVOICE} order by on_date, number`), cases: await q("select id, title from matters order by created_at, id"), hidden: (await q("select hidden_matters() as n"))[0].n as number,
       clients: await q("select name, phone, email, address, note, created_at from clients order by lower(name), id"),
       knowledge: await q("select k.id, k.kind, k.body, k.created_at, k.approved_at, k.checked_at, u.name as by from knowledge k join users u on u.id = k.made_by order by k.created_at, k.id"),
       formats: await q("select id, kind, name, body, approved_at, created_at from formats order by name, id"),
@@ -90,6 +91,7 @@ export class Exporter {
       wrong.push(...some.map((s) => `${dir}: ${s}`));
     }
     for (const [i, x] of formats.entries()) yield { name: `Formats/${no(i, formats.length)} ${clean(x.name)}.txt`, data: Buffer.from("\ufeff" + this.vault.openFormat(me.firmId, x.id, x.body)) };
+    for (const i of invoices) { const { name, file } = await invoiceFile(i); yield { name: `Invoices/${name}`, data: file }; }
     const known = knowledge.map(({ id: x, body, ...k }) => ({ ...k, kind: KNOWN[k.kind as "note"] as string, ...(JSON.parse(this.vault.openKnown(me.firmId, x, body)) as Entry) }));
     for (const [i, x] of known.entries()) yield { name: `Knowledge base/${no(i, known.length)} ${clean(x.title)}.txt`, data: Buffer.from(`\ufeff${x.title}\n${x.kind}. ${(x as any).approved_at ? "Approved by a partner" : "Not approved"}${x.kind === KNOWN.judgment ? (x as any).checked_at ? ". Checked against its source" : ". Not checked against its source" : ""}.\n${x.source && `Source: ${x.source}\n`}\n${x.text}`) };
     yield { name: "Firm.json", data: json({ firm: f, people, clients, knowledge: known.map(({ text: _, ...x }) => x), formats: formats.map(({ id: _, body, ...x }) => x) }) };

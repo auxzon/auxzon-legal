@@ -27,6 +27,6 @@ export default function Data() {
     {open === "copy" && <WithCode title="Download everything" label="Download" onClose={() => setOpen(null)} run={async () => { location.href = "/api/firm/export"; toast("The download is starting. A large firm can take a while."); }}>
       <p>The file holds every paper you can see, and it is <b>not encrypted</b>. Keep it somewhere safe.</p></WithCode>}
     {open === "close" && <WithCode title="Delete the firm’s account?" label="Delete in 30 days" onClose={() => setOpen(null)} run={async () => { await api("/firm/delete", "POST"); location.reload(); }}>
-      <p>All {plural(f.cases + f.hidden, "case")}, every paper, draft and format, the activity log and everyone’s sign-in will be deleted for good after 30 days.</p>{f.hidden > 0 && <p>This includes {plural(f.hidden, "restricted case")} that you cannot see.</p>}<p className="soft">Everyone in the firm gets an email now. Any partner can stop this until then. Encrypted backups expire later.</p></WithCode>}
+      <p>All {plural(f.cases + f.hidden, "case")}, every paper, draft and format, the activity log and everyone’s sign-in will be deleted for good after 30 days. We keep only our invoices to you, because tax law asks for it.</p>{f.hidden > 0 && <p>This includes {plural(f.hidden, "restricted case")} that you cannot see.</p>}<p className="soft">Everyone in the firm gets an email now. Any partner can stop this until then. Encrypted backups expire later.</p></WithCode>}
   </>;
 }

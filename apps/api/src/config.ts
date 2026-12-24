@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { gstin } from "./gst";
+
 const blank = (v: unknown) => (v === "" ? undefined : v);
 const schema = z.object({
   NODE_ENV: z.string().default("development"),
@@ -27,13 +29,25 @@ const schema = z.object({
   AI_MODEL: z.preprocess(blank, z.string().optional()),
   AI_PRICE_IN: z.preprocess(blank, z.coerce.number().positive().max(1000).optional()),
   AI_PRICE_OUT: z.preprocess(blank, z.coerce.number().positive().max(1000).optional()),
+  // "test" is a stand-in: nobody pays, and buttons play the part of the payment company.
+  PAYMENTS: z.enum(["none", "test"]).default("none"),
+  // Rupees a month, before GST.
+  PRICE_SOLO: z.preprocess(blank, z.coerce.number().int().min(1).max(1_000_000).optional()),
+  PRICE_PROFESSIONAL: z.preprocess(blank, z.coerce.number().int().min(1).max(1_000_000).optional()),
+  PRICE_FIRM: z.preprocess(blank, z.coerce.number().int().min(1).max(1_000_000).optional()),
+  SELLER_NAME: z.preprocess(blank, z.string().max(200).optional()),
+  SELLER_ADDRESS: z.preprocess(blank, z.string().max(500).optional()),
+  SELLER_GSTIN: z.preprocess(blank, z.string().refine(gstin, "is not a correct GSTIN").optional()),
+  SELLER_SAC: z.preprocess(blank, z.string().regex(/^\d{4,8}$/).optional()),
   MAIL_FROM: z.string().default("Auxzon Legal <no-reply@example.com>"),
 }).superRefine((c, ctx) => {
   const need = (ok: unknown, message: string) => { if (!ok) ctx.addIssue({ code: "custom", message }); };
   if (c.STORAGE === "s3") need(c.S3_BUCKET, "S3_BUCKET is needed when STORAGE=s3");
   if (c.AI_PROVIDER === "claude") need(c.ANTHROPIC_API_KEY && c.AI_MODEL, "ANTHROPIC_API_KEY and AI_MODEL are needed when AI_PROVIDER=claude");
   if (c.AI_PROVIDER === "claude") need(c.AI_PRICE_IN && c.AI_PRICE_OUT, "AI_PRICE_IN and AI_PRICE_OUT are needed when AI_PROVIDER=claude, so that each firm's allowance works");
+  if (c.PAYMENTS !== "none") need(c.PRICE_SOLO && c.PRICE_PROFESSIONAL && c.PRICE_FIRM && c.SELLER_NAME && c.SELLER_ADDRESS && c.SELLER_GSTIN && c.SELLER_SAC, "the three PRICE_ settings and the four SELLER_ settings are needed when PAYMENTS is on, because each payment makes a GST invoice");
   if (c.NODE_ENV === "production") {
+    need(c.PAYMENTS !== "test", "PAYMENTS=test is a stand-in that gives out plans without payment. It cannot be used in production");
     const safe = (url: string) => /[?&]sslmode=verify-full\b/.test(url) || /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url);
     need(safe(c.DATABASE_APP_URL) && safe(c.DATABASE_AUTH_URL), "DATABASE_APP_URL and DATABASE_AUTH_URL need sslmode=verify-full in production, so that the connection is encrypted and goes to the right server");
     need(c.WEB_ORIGIN.startsWith("https://"), "WEB_ORIGIN must be https in production");
