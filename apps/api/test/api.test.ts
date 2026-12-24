@@ -22,6 +22,7 @@ import { Reminders } from "../src/hearings";
 import { Mail } from "../src/mail";
 import { migrate } from "../src/migrate";
 import { datesIn, dateOn, find } from "../src/quotes";
+import { Jobs } from "../src/jobs";
 import { Reader } from "../src/reader";
 import { SAMPLE } from "../src/sample-case";
 import { Vault } from "../src/vault";
@@ -113,7 +114,7 @@ before(async () => {
   owner = new Client({ connectionString: ownerUrl }); await owner.connect();
   await owner.query("drop schema public cascade; create schema public");
   await migrate(ownerUrl, as("auxzon_app"), as("auxzon_auth"));
-  settings = { NODE_ENV: "test", DATABASE_APP_URL: as("auxzon_app"), DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: MASTER, WEB_ORIGIN: ORIGIN, LOCAL_STORAGE_DIR: files, TRUST_PROXY: "1", CLAMAV_HOST: "127.0.0.1", CLAMAV_PORT: String(await clamd()) };
+  settings = { NODE_ENV: "test", DATABASE_APP_URL: as("auxzon_app"), DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: MASTER, WEB_ORIGIN: ORIGIN, LOCAL_STORAGE_DIR: files, TRUST_PROXY: "1", CLAMAV_HOST: "127.0.0.1", CLAMAV_PORT: String(await clamd()), AI_PRICE_IN: "2", AI_PRICE_OUT: "10" };
   app = await createApp(loadConfig(settings), fakeAi);
   // The per-minute limits would stop the tests themselves. They have their own test below.
   const { ThrottlerStorage } = await import("@nestjs/throttler"); const st: any = app.get(ThrottlerStorage), inc = st.increment.bind(st);
@@ -1031,4 +1032,32 @@ test("the sample case is whole, costs nothing in AI, takes nothing real, and goe
   assert.equal((await senior.call("POST", `/matters/${real}/remove-sample`)).status, 400); await assert.rejects(raw(senior, firmA, "select remove_sample($1)", [real]), /not allowed/); assert.equal((await senior.call("GET", `/matters/${real}`)).status, 200);
   assert.equal((await senior.call("POST", `${at}/remove-sample`)).status, 200); assert.equal((await senior.call("GET", at)).status, 404); await app.get(Eraser).run(); await app.get(Eraser).run(); assert.deepEqual((await traces([m, client])).filter((t) => !/^audit_log/.test(t)), []); assert.throws(() => statSync(join(files, firmA, m, c.documents[0].id))); assert.equal((await owner.query("select 1 from clients where name like '%(sample)'")).rows.length, 0);
   assert.equal((await run(A)).status, 201, "it can be added again");
+});
+
+test("each firm has a monthly AI allowance that cannot be passed, and only our support team can change it", async () => {
+  await owner.query("update firms set ai_allowance = 10000000000"); const C = await firm("Meter & Co", "meter@example.test"), f = (await owner.query("select firm_id from users where email = 'meter@example.test'")).rows[0].firm_id as string;
+  const m = (await C.call("POST", "/matters", { title: "Metered" })).json.id, at = `/matters/${m}`; await C.call("PATCH", at, { aiAllowed: true }); await add(C, m, "a.txt", "The rent was 9000 a month.");
+  const use = async () => (await C.call("GET", "/usage")).json, set = (n: number) => owner.query("update firms set ai_allowance = $2 where id = $1", [f, n]), warned = () => mail.outbox.filter((x) => x.to === "meter@example.test" && /allowance/.test(x.subject)).map((x) => x.subject);
+  answers = (t: string) => t.includes("search") && !t.includes("rent was") ? "rent" : line({ k: "fact", text: "The rent was 9000.", src: [{ d: "D1", p: 1, q: "The rent was 9000 a month." }] });
+  assert.equal((await use()).percent, 0); await set(1000); await C.call("POST", `${at}/questions`, { question: "What was the rent?" }); assert.equal((await asks(C, m)).questions[0].status, "done"); // 100 in and 50 out, at 2 and 10 dollars a million
+  assert.equal((await owner.query("select sum(cost)::int as c from ai_usage where firm_id = $1", [f])).rows[0].c, 700); let u = await use(); assert.equal(u.percent, 70); assert.equal(u.months[0].answer, 1); assert.ok(!/cost|0\.0007|700/.test(JSON.stringify(u)), "no amounts of money"); assert.equal((await C.call("GET", "/auth/me")).json.aiPercent, 70); assert.deepEqual(warned(), []);
+  // It ends in the middle of a question that needs two requests: the first is paid for, the second is not sent.
+  await set(1400); const big = "The rent was 9000 a month. " + "filler words here ".repeat(14_000); await add(C, m, "b.txt", big); await add(C, m, "c.txt", big); const n = asked.length;
+  await C.call("POST", `${at}/questions`, { question: "How much rent?" }); const q = (await asks(C, m)).questions.find((x: any) => x.question === "How much rent?"); assert.equal(asked.length, n + 1); assert.equal(q.status, "failed"); assert.match(q.message, /allowance/); assert.equal((await use()).percent, 100); assert.deepEqual(warned(), ["Your firm's AI allowance for this month is used up"]);
+  // Nothing more can be started: not in the app, not straight in the database, and not by a job that was already waiting.
+  const d = (await C.call("GET", at)).json.documents.find((x: any) => x.title.startsWith("a")).id; for (const [p, b] of [["/chronology/run"], ["/questions", { question: "Anything?" }], ["/read-scans"], [`/documents/${d}/order`]] as const) { const r = await C.call("POST", at + p, b); assert.equal(r.status, 403, p); assert.match(r.json.message, /allowance/, p); }
+  await assert.rejects(raw(C, f, "insert into jobs (firm_id, matter_id, kind, requested_by) values ($1,$2,'chronology',$3)", [f, m, C.id]), /row-level security/); await owner.query("insert into jobs (firm_id, matter_id, kind, requested_by) values ($1,$2,'chronology',$3)", [f, m, C.id]); app.get(Jobs).kick(); for (let i = 0; i < 100 && (await C.call("GET", `${at}/chronology`)).json.job?.status !== "failed"; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.match((await C.call("GET", `${at}/chronology`)).json.job.message, /allowance/); assert.equal(asked.length, n + 1); assert.equal(warned().length, 1, "told once"); await add(C, m, "d.txt", "Papers are still read."); assert.equal((await C.call("POST", `${at}/search`, { words: "rent" })).status, 200);
+  // Nobody in a firm can read the figures of another, or touch its own allowance.
+  assert.equal((await senior.call("GET", "/usage")).status, 403); assert.deepEqual(await raw(senior, firmA, "select * from my_ai_months()"), []); assert.equal((await B.call("GET", "/usage")).json.months[0].answer, 0); for (const t of ["ai_usage", "ai_notices"]) await assert.rejects(raw(C, f, `select * from ${t}`), /permission denied/);
+  await assert.rejects(raw(C, f, "update firms set ai_allowance = 9999999999"), /permission denied/); for (const x of ["firms_usage($1)", "set_allowance($1, $1, 5)"]) await assert.rejects(raw(C, f, `select ${x}`, [C.id]), /permission denied/); await assert.rejects(raw(C, f, "select ai_spent($1)", [firmA]), /permission denied/); assert.equal((await C.call("GET", "/support/firms")).status, 404); await C.call("POST", "/auth/confirm", { code: C.codes[2] }); assert.equal((await C.call("PATCH", `/support/firms/${f}`, { allowance: 100 })).status, 404);
+  // Our support team sees amounts and no content, and needs a fresh code to change one.
+  const T = await firm("Auxzon desk", "desk@auxzon.test"); await owner.query("update firms set support = true where name = 'Auxzon desk'"); const all = async () => (await T.call("GET", "/support/firms")), row = (await all()).json.find((x: any) => x.id === f); assert.equal(row.spent, 0.0014); assert.equal(row.allowance, 0.0014); assert.equal(row.jobs, 2); assert.ok(!(await all()).buf.toString().includes("Metered"));
+  await owner.query("update sessions set confirmed_at = null where user_id = $1", [T.id]); assert.equal((await T.call("PATCH", `/support/firms/${f}`, { allowance: 0.01 })).status, 403); await T.call("POST", "/auth/confirm", { code: T.codes[3] }); assert.equal((await T.call("PATCH", `/support/firms/${f}`, { allowance: -1 })).status, 400); assert.equal((await T.call("PATCH", `/support/firms/${m}`, { allowance: 1 })).status, 404); assert.equal((await T.call("PATCH", `/support/firms/${f}`, { allowance: 0.0024 })).status, 200);
+  const log = (await C.call("GET", "/activity")).buf.toString(); assert.ok(log.includes("ai.allowance") && log.includes("raised") && !log.includes("0.0024")); const db = new Client({ connectionString: settings.DATABASE_AUTH_URL }); await db.connect(); try { assert.equal((await db.query("select * from firms_usage($1)", [C.id])).rows.length, 0); await assert.rejects(db.query("select set_allowance($1,$2,5)", [C.id, f]), /not allowed/); } finally { await db.end(); }
+  // Work goes on, and the warning comes again on the way up. Last month does not count, and deleting the case hides nothing.
+  assert.equal((await use()).percent, 58); await owner.query("delete from documents where matter_id = $1 and title <> 'a'", [m]); await C.call("POST", `${at}/questions`, { question: "The rent again?" }); await asks(C, m); assert.equal((await use()).percent, 87); await new Promise((r) => setTimeout(r, 100)); assert.equal(warned().at(-1), "Your firm has used 80% of this month's AI allowance");
+  await C.call("PATCH", at, { status: "closed" }); await owner.query("update matters set delete_after = now() where id = $1", [m]); await app.get(Eraser).run(); assert.equal((await C.call("GET", at)).status, 404); assert.equal((await use()).percent, 87);
+  await owner.query("update ai_usage set at = (date_trunc('month', now() at time zone 'Asia/Kolkata') - interval '1 minute') at time zone 'Asia/Kolkata' where firm_id = $1", [f]); u = await use(); assert.equal(u.percent, 0); assert.equal(u.months.length, 2); assert.equal(u.months[0].answer, 0); assert.equal(u.months[1].answer, 3); assert.equal((await all()).json.find((x: any) => x.id === f).before, 0.0021);
+  await owner.query("update firms set ai_allowance = 10000000");
 });

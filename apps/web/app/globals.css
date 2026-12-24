@@ -149,3 +149,6 @@ dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
 @page { margin: 14mm; }
 .tabs a { flex: none; }
 @media print { .top, .side, .month, .head .acts, .cal ~ .panel, .toast, .listed button { display: none !important; } .app, .cal { display: block; } .page { padding: 0; max-width: none; } .panel { border: 0; } }
+.gauge p { margin: 0 0 8px; } .gauge p:first-child { display: flex; justify-content: space-between; gap: 12px; } .gauge p:last-child { margin: 0; }
+.meter { height: 10px; background: var(--plain); border-radius: 3px; overflow: hidden; margin-bottom: 14px; } .meter i { display: block; height: 100%; background: var(--fill); } .meter.near i { background: var(--warn-ink); } .meter.full i { background: var(--red); }
+@media (min-width: 761px) and (max-width: 1180px) { .tight td, .tight th { padding-inline: 8px; } .tight td:first-child, .tight th:first-child { padding-left: 16px; } .tight .main { min-width: 130px; } }

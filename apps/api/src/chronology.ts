@@ -8,6 +8,7 @@ import { audit, Db, Q } from "./db";
 import { Findings } from "./findings";
 import { id, Me, parse, Roles, Session } from "./http";
 import { Jobs } from "./jobs";
+import { spend } from "./usage";
 import { word } from "./word";
 
 const t = (n: number) => z.string().trim().max(n);
@@ -46,7 +47,7 @@ export class ChronologyController {
     await this.db.as(me, async (q) => {
       const c = await this.matter(q, m);
       if (!this.ai) throw new BadRequestException("AI is not set up on this server.");
-      if (!c.ai_allowed) throw new ForbiddenException("AI is turned off for this case.");
+      if (!c.ai_allowed) throw new ForbiddenException("AI is turned off for this case."); await spend(q);
       if (!(await q("insert into jobs (firm_id, matter_id, kind, requested_by) values ($1,$2,'chronology',$3) on conflict do nothing returning id", [me.firmId, m, me.userId])).length) throw new BadRequestException("A chronology is already being made for this case.");
     });
     this.jobs.kick();

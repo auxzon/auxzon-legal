@@ -1,5 +1,5 @@
 "use client";
-import { Archive, Briefcase, CalendarDays, ChevronDown, CircleUser, Contact, FileText, LayoutDashboard, LibraryBig, LifeBuoy, ListChecks, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
+import { Building2, Gauge, Archive, Briefcase, CalendarDays, ChevronDown, CircleUser, Contact, FileText, LayoutDashboard, LibraryBig, LifeBuoy, ListChecks, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +15,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const tools = useMemo(() => ({ toast, confirm: setAsk }), [toast]);
   if (error) return <main className="page"><Problem>{error}</Problem></main>;
   if (!me?.twoStepDone) return <div className="app"><div className="top" /><div className="side" /><main className="page"><Loading /></main></div>;
-  const groups: [string, [string, string, typeof Users][]][] = [["Work", [["/", "Dashboard", LayoutDashboard], ["/calendar", "Calendar", CalendarDays], ["/tasks", "Tasks", ListChecks], ["/cases", "Cases", Briefcase], ["/clients", "Clients", Contact]]], ["Firm", [["/knowledge", "Knowledge base", LibraryBig], ["/formats", "Formats", FileText], ["/team", "Team", Users], ...(me.role === "partner" ? [["/activity", "Activity log", ScrollText], ["/data", "Data and retention", Archive]] : []), ...(me.staff ? [["/support", "Support access", LifeBuoy]] : [])] as [string, string, typeof Users][]]];
+  const groups: [string, [string, string, typeof Users][]][] = [["Work", [["/", "Dashboard", LayoutDashboard], ["/calendar", "Calendar", CalendarDays], ["/tasks", "Tasks", ListChecks], ["/cases", "Cases", Briefcase], ["/clients", "Clients", Contact]]], ["Firm", [["/knowledge", "Knowledge base", LibraryBig], ["/formats", "Formats", FileText], ["/team", "Team", Users], ...(me.role === "partner" ? [["/usage", "AI usage", Gauge], ["/activity", "Activity log", ScrollText], ["/data", "Data and retention", Archive]] : []), ...(me.staff ? [["/support", "Support access", LifeBuoy], ["/firms", "All firms", Building2]] : [])] as [string, string, typeof Users][]]];
   if (me.supportUntil) groups.splice(0, 2, ["Support", [["/cases", "Cases", Briefcase]]]);
   const out = () => api("/auth/logout", "POST", { everywhere: false }).finally(() => { location.href = "/login"; });
   const find = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const q = String(new FormData(e.currentTarget).get("q")).trim(); e.currentTarget.reset(); router.push(q ? `/cases?q=${encodeURIComponent(q)}` : "/cases"); };
@@ -34,6 +34,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <main className="page" id="content">
       {me.supportUntil && <div className="note warnish bar"><span><b>Support access to {me.firm}.</b> For looking only, until {moment(me.supportUntil)}. Everything you open is recorded in the firm’s activity log.</span><button onClick={() => api("/support/leave", "POST").finally(() => { location.href = "/support"; })}>Leave</button></div>}
       {me.closing && !me.supportUntil && <div className="note warnish bar"><span><b>This account will be deleted on {day(me.closing)}.</b> All cases and papers go with it.{me.role !== "partner" && " A partner can stop this."}</span>{me.role === "partner" && <Link className="button" href="/data">Review</Link>}</div>}
+      {(me.aiPercent ?? 0) >= 80 && !me.supportUntil && me.role !== "assistant" && me.role !== "intern" && path !== "/usage" && <div className="note warnish bar"><span><b>{me.aiPercent! >= 100 ? "This month’s AI allowance is used up." : `${me.aiPercent}% of this month’s AI allowance is used.`}</b> {me.aiPercent! >= 100 ? "AI work starts again next month. Everything else keeps working." : "When it is used up, AI work stops until next month."}</span>{me.role === "partner" && <Link className="button" href="/usage">See usage</Link>}</div>}
       {children}</main>
     {ask && <Confirm ask={ask} onClose={() => setAsk(null)} />}
     <div className="toast" role="status">{said && <p>{said}</p>}</div>

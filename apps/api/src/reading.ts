@@ -6,6 +6,7 @@ import { Ai, AI } from "./ai";
 import { audit, Db, Q } from "./db";
 import { id, Me, parse, Roles, Session } from "./http";
 import { Jobs } from "./jobs";
+import { spend } from "./usage";
 import { find } from "./quotes";
 import { Plain, Reader } from "./reader";
 import { Vault } from "./vault";
@@ -40,7 +41,7 @@ export class ReadingController {
     const n = await this.db.as(me, async (q) => {
       const [c] = await q("select ai_allowed from matters where id = $1", [id(m)]);
       if (!c) throw new NotFoundException("Not found.");
-      this.checkAi(c.ai_allowed);
+      this.checkAi(c.ai_allowed); await spend(q);
       return (await q(`insert into jobs (firm_id, matter_id, document_id, kind, requested_by) select d.firm_id, d.matter_id, d.id, 'transcribe', $2 from documents d
         where d.matter_id = $1 and not d.no_ai and exists (select 1 from pages p where p.document_id = d.id and p.how in ('scan', 'font')) order by d.created_at on conflict do nothing returning id`, [m, me.userId])).length;
     });
@@ -106,7 +107,7 @@ export class ReadingController {
     const { pages } = parse(z.object({ pages: z.array(z.number().int().positive()).min(1).max(1500).optional() }), body ?? {});
     await this.db.as(me, async (q) => {
       const r = await this.doc(q, m, d);
-      this.checkAi((await q("select ai_allowed from matters where id = $1", [m]))[0].ai_allowed);
+      this.checkAi((await q("select ai_allowed from matters where id = $1", [m]))[0].ai_allowed); await spend(q);
       if (r.no_ai) throw new ForbiddenException("This paper is kept from AI.");
       if (r.mime !== "application/pdf" && !r.mime.startsWith("image/")) throw new BadRequestException("Only PDFs and pictures can be read this way.");
       const added = await q("insert into jobs (firm_id, matter_id, document_id, kind, only_pages, requested_by) values ($1,$2,$3,'transcribe',$4,$5) on conflict do nothing returning id", [me.firmId, m, d, pages ?? null, me.userId]);

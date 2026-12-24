@@ -7,6 +7,9 @@ import { Findings } from "./findings";
 import { ANSWERS, DraftKind, LABEL, OUTLINE } from "./outlines";
 import { Plain, Reader } from "./reader";
 import { hearingFacts, Lang, letter } from "./letters";
+import { CONFIG, Config } from "./config";
+import { Mail } from "./mail";
+import { SPENT } from "./usage";
 import { Vault } from "./vault";
 
 interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update"; only_pages: number[] | null; requested_by: string; created_at: Date }
@@ -23,7 +26,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private stop = new AbortController();
   private running = new Set<Promise<void>>();
   private timer?: NodeJS.Timeout;
-  constructor(private db: Db, private vault: Vault, private reader: Reader, private findings: Findings, private alerts: Alerts, @Optional() @Inject(AI) private ai: Ai | null) {}
+  constructor(private db: Db, private vault: Vault, private reader: Reader, private findings: Findings, private alerts: Alerts, private mail: Mail, @Inject(CONFIG) private c: Config, @Optional() @Inject(AI) private ai: Ai | null) {}
 
   onApplicationBootstrap() { this.timer = setInterval(() => this.kick(), 5000); this.timer.unref(); this.kick(); }
   async beforeApplicationShutdown() { clearInterval(this.timer); this.stop.abort(); await Promise.allSettled(this.running); }
@@ -42,9 +45,13 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
   }
   private async run(j: Job) {
     const who: Who = { userId: j.requested_by, firmId: j.firm_id, role: "assistant", ip: "" }; // the database looks up the real role itself
-    const mark = (status: string, m: Mark = {}) => this.db.as(who, (q) => q("select mark_job($1,$2,$3,$4,$5,$6,$7,$8)", [j.id, status, m.done ?? null, m.total ?? null, m.message ?? null, m.model ?? null, m.tokensIn ?? 0, m.tokensOut ?? 0]));
+    const mark = (status: string, m: Mark = {}) => this.db.as(who, async (q) => {
+      if (m.tokensIn || m.tokensOut) await q("select ai_used($1,$2,$3,$4,$5,$6)", [j.id, j.kind, m.model ?? "", m.tokensIn ?? 0, m.tokensOut ?? 0, Math.ceil((m.tokensIn ?? 0) * (this.c.AI_PRICE_IN ?? 0) + (m.tokensOut ?? 0) * (this.c.AI_PRICE_OUT ?? 0))]);
+      await q("select mark_job($1,$2,$3,$4,$5,$6,$7,$8)", [j.id, status, m.done ?? null, m.total ?? null, m.message ?? null, m.model ?? null, m.tokensIn ?? 0, m.tokensOut ?? 0]);
+    });
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
+      if (j.kind !== "extract") await this.within(who);
       const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
@@ -53,6 +60,15 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
       if (!(e instanceof Plain)) { console.error("Job failed:", e?.stack ?? e); this.alerts.raise("background work", `A ${j.kind} job failed unexpectedly (${e?.code ?? e?.name ?? "unknown"}). The details are in the API's own log.`); }
       await mark("failed", { message: e instanceof Plain ? e.message : "Something went wrong. Please try again." });
     } finally { clearInterval(beat); }
+    if (j.kind !== "extract") await this.warn(who).catch((e) => console.error("The allowance warning failed:", e.message));
+  }
+  /** Asked again before every request, so a long job cannot run far past the firm's allowance. */
+  private async within(who: Who) { if (!(await this.db.as(who, (q) => q("select ai_open() as ok")))[0].ok) throw new Stopped(SPENT); }
+  private async write(ai: Ai, who: Who, ask: { system: string; text: string }) { await this.within(who); this.stop.signal.throwIfAborted(); return ai.write(ask, this.stop.signal); }
+  /** Tells the partners once at 80% and once when the allowance is gone. */
+  private async warn(who: Who) {
+    for (const n of await this.db.as(who, (q) => q("select * from ai_notice()"))) this.mail.later(n.email, n.level === 100 ? "Your firm's AI allowance for this month is used up" : "Your firm has used 80% of this month's AI allowance",
+      `${n.level === 100 ? SPENT : "When it is used up, AI work stops until next month, or until Auxzon raises the allowance. Everything else keeps working."}\n\nSee what was used:\n${this.mail.page("/usage")}`);
   }
 
   private async load(j: Job, who: Who) {
@@ -88,8 +104,8 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     await mark("running", { done, total: list.length });
     const worker = async () => {
       for (let n; !down && (n = left.shift());) try {
-        await allowed(); this.stop.signal.throwIfAborted();
-        const r = await ai.transcribe(await this.reader.picture(f.mime, f.data, n), this.stop.signal);
+        const picture = await this.reader.picture(f.mime, f.data, n); await allowed(); await this.within(who); this.stop.signal.throwIfAborted();
+        const r = await ai.transcribe(picture, this.stop.signal);
         if (r.text === null) missed.push(n);
         else {
           const text = r.text === "[blank page]" ? "" : r.text, body = this.vault.sealPage(f.place, f.key, n, text);
@@ -134,7 +150,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
       await this.log(q, who, j, [paper], ai.model); return { paper, unread: d.unread };
     });
     this.stop.signal.throwIfAborted();
-    const r = await ai.write(orderPrompt(paper), this.stop.signal), lines = parseOrder(r.text, paper);
+    const r = await this.write(ai, who, orderPrompt(paper)), lines = parseOrder(r.text, paper);
     await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
     if (!lines.length || r.cut) throw new Plain("The AI gave no usable answer. Please try again.");
     await this.db.as(who, async (q) => { await allowed(q); await this.findings.order(q, who, j.matter_id, j.document_id, lines.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: j.document_id })) })), unread); });
@@ -157,7 +173,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
       return updatePrompt({ matter, ...f, note, lang: x.lang });
     });
     this.stop.signal.throwIfAborted();
-    const r = await ai.write(ask, this.stop.signal), text = parseUpdate(r.text);
+    const r = await this.write(ai, who, ask), text = parseUpdate(r.text);
     await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
     if (!text || r.cut) throw new Plain("The AI gave no usable message. Please try again.");
     await this.db.as(who, async (q) => { const { x, k } = await load(q); if (!(await q("update client_updates set body = $2 where id = $1 and body is null returning id", [x.id, k.sealText(`u/${x.id}`, JSON.stringify(letter(x.lang as Lang, x.name, text, x.firm)))])).length) throw new Plain("This update was changed meanwhile."); });
@@ -175,7 +191,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const send = async (papers: Paper[], ask: { system: string; text: string }) => {
       await this.db.as(who, async (q) => { await c.allowed(q); if (papers.length) await this.log(q, who, j, papers, ai.model); });
       this.stop.signal.throwIfAborted();
-      const r = await ai.write(ask, this.stop.signal);
+      const r = await this.write(ai, who, ask);
       await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
       return r;
     };
@@ -220,7 +236,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
       return { id: d.id as string, facts, answers, answersId: d.answers_id as string, allowed, ask, left: take.length - may.length };
     });
     this.stop.signal.throwIfAborted();
-    const r = await ai.write(c.ask, this.stop.signal), lines = parseDraft(r.text, c.facts, c.answers);
+    const r = await this.write(ai, who, c.ask), lines = parseDraft(r.text, c.facts, c.answers);
     await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
     if (!lines.some((l) => l.k === "para")) throw new Plain("The AI gave no usable draft. Please try again.");
     if (r.cut) lines.push({ k: "gap", text: "The AI stopped here before the end. Complete the rest.", sources: [] });
@@ -238,7 +254,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     for (let i = 0; i < steps; i++) {
       await mark("running", { done: i, total: steps });
       await this.db.as(who, allowed); this.stop.signal.throwIfAborted();
-      const r = await ai.write(steps === 1 ? wholePrompt(matter, papers) : i < list.length ? partPrompt(matter, list[i]!, i + 1, list.length) : joinPrompt(matter, found), this.stop.signal);
+      const r = await this.write(ai, who, steps === 1 ? wholePrompt(matter, papers) : i < list.length ? partPrompt(matter, list[i]!, i + 1, list.length) : joinPrompt(matter, found));
       await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
       cut ||= r.cut; found.push(...parse(r.text, papers));
     }

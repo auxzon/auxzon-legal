@@ -8,6 +8,7 @@ import { audit, Db, Q } from "./db";
 import { Findings } from "./findings";
 import { id, Me, parse, Roles, Session } from "./http";
 import { Jobs } from "./jobs";
+import { spend } from "./usage";
 import { search } from "./search";
 
 const MOST = 100;
@@ -27,7 +28,7 @@ export class QuestionsController {
   private async start(q: Q, me: Session, m: string, question: string) {
     const c = await this.matter(q, m);
     if (!this.ai) throw new BadRequestException("AI is not set up on this server.");
-    if (!c.ai_allowed) throw new ForbiddenException("AI is turned off for this case.");
+    if (!c.ai_allowed) throw new ForbiddenException("AI is turned off for this case."); await spend(q);
     return q("insert into jobs (firm_id, matter_id, question_id, kind, requested_by) values ($1,$2,$3,'answer',$4) on conflict do nothing returning id", [me.firmId, m, question, me.userId]);
   }
 
@@ -55,7 +56,7 @@ export class QuestionsController {
     await this.db.as(me, async (q) => {
       const c = await this.matter(q, m);
       if (!this.ai) throw new BadRequestException("AI is not set up on this server.");
-      if (!c.ai_allowed) throw new ForbiddenException("AI is turned off for this case.");
+      if (!c.ai_allowed) throw new ForbiddenException("AI is turned off for this case."); await spend(q);
       if (!(await this.counts(q, m)).ready) throw new BadRequestException("There is no text to answer from yet. Add papers, or read the scanned pages first.");
       const k = await this.findings.key(q, me, m);
       await q("insert into questions (id, firm_id, matter_id, body, asked_by) values ($1,$2,$3,$4,$5)", [x, me.firmId, m, k.sealText(`q/${x}`, question), me.userId]);
