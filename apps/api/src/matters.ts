@@ -1,8 +1,9 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Optional, Param, Patch, Post, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, CallHandler, Controller, Delete, ExecutionContext, Get, HttpCode, HttpException, Inject, Injectable, NestInterceptor, NotFoundException, Optional, Param, Patch, Post, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
 import { randomUUID } from "node:crypto";
+import { finalize } from "rxjs";
 import { z } from "zod";
 import { Ai, AI } from "./ai";
 import { sha256 } from "./crypto";
@@ -132,11 +133,23 @@ export function sniff(b: Buffer): string | null {
   return null;
 }
 
+/** A file is held in memory while it is checked and locked, so each person adds only a few at the same time. */
+@Injectable()
+class Few implements NestInterceptor {
+  private now = new Map<string, number>();
+  intercept(c: ExecutionContext, next: CallHandler) {
+    const u = c.switchToHttp().getRequest<{ session: Session }>().session.userId, n = this.now.get(u) ?? 0;
+    if (n >= 3) throw new HttpException("Other files of yours are still being added. Try this one again in a moment.", 429);
+    this.now.set(u, n + 1);
+    return next.handle().pipe(finalize(() => { const n = this.now.get(u)! - 1; if (n) this.now.set(u, n); else this.now.delete(u); }));
+  }
+}
+
 @Controller("matters/:id/documents")
 export class DocumentsController {
   constructor(private db: Db, private vault: Vault, private jobs: Jobs, private scanner: Scanner) {}
 
-  @Post() @UseInterceptors(FileInterceptor("file", { limits: { fileSize: LIMIT, files: 1 } }))
+  @Throttle({ default: { limit: 120, ttl: 60_000 } }) @Post() @UseInterceptors(Few, FileInterceptor("file", { limits: { fileSize: LIMIT, files: 1 } }))
   async upload(@Me() me: Session, @Param("id") m: string, @UploadedFile() f?: Express.Multer.File) {
     if (!f) throw new BadRequestException("Choose a file.");
     if ((await this.db.as(me, (q) => visible(q, m))).sample) throw new BadRequestException(FULL);
@@ -153,7 +166,10 @@ export class DocumentsController {
         await audit(q, me, "document.added", { matterId: m, entityId: d, detail: { filename: name } });
         await q("insert into jobs (firm_id, matter_id, document_id, kind, requested_by) values ($1,$2,$3,'extract',$4)", [me.firmId, m, d, me.userId]);
       });
-    } catch (e) { await this.vault.remove(place).catch(() => {}); throw e; }
+    } catch (e: any) {
+      await this.vault.remove(place).catch(() => {});
+      throw e?.code === "AX002" ? new BadRequestException("Your firm's storage is full, so this was not added. Delete papers you no longer need, or contact Auxzon for more.") : e;
+    }
     this.jobs.kick();
     return { id: d };
   }

@@ -9,8 +9,8 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Area | Included |
 | --- | --- |
 | Firms | Sign-up by email link, single advocates included |
-| Sign-in | Password plus compulsory two-step codes, recovery codes, password reset, lockout after five wrong tries |
-| Team | Invitations, five roles, role changes, ending access at once |
+| Sign-in | Password plus compulsory two-step codes, recovery codes, password reset, lockout after five wrong tries, and an email to the owner when the password changes, a recovery code is used or codes are guessed |
+| Team | Invitations, five roles, role changes, ending access at once. Making someone a partner, or resetting their two-step codes, needs a fresh code |
 | Cases | Create, edit, close, assign people, restrict to assigned people only |
 | Dashboard | This week's hearings, your tasks, past dates with no result, papers that need reading or checking, and the first steps for a new firm |
 | Case overview | Where the papers, chronology and drafts stand and what is left to do, with the next hearing, open tasks, parties and people |
@@ -26,10 +26,11 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
 | Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
 | Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
+| Storage | 5 GB on trial, 50 GB for a single advocate, 200 GB for a professional plan and 1,000 GB for a firm. Partners see how much is used |
 | Plans | A new firm gets a 30-day trial for 5 people. Our support team sets the plan, last day, places and AI allowance. When a plan ends, the firm keeps everything it has and only new work stops |
 | AI usage | Partners see what the firm used each month. A monthly allowance stops new AI work when it is used up, with a warning at 80%. Our support team sees the cost for each firm and can change its allowance |
 | Sample case | An invented case with papers, chronology, answer, draft, dates and a task, to look around without real papers or AI. Added in one click and deleted at once |
-| Judgments cited | Each draft lists the judgments it names. All are "Not verified" until an advocate says where they read them. The app does not look judgments up |
+| Judgments cited | Each draft lists the judgments it names. All are "Not verified" until an advocate says where they read them. Answers and chronology entries that name one carry the same mark. The app does not look judgments up |
 | Knowledge base | Standard paragraphs, checklists, research, judgments and sample drafts for the whole firm. A partner approves each entry before others see it |
 | Client updates | A message to the client after a hearing, in English or Malayalam, drafted by AI or by hand, and sent by email only after a partner or senior approves it |
 | Tasks | Work given to someone on a case, handed in, then approved or returned with comments |

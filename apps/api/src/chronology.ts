@@ -3,6 +3,7 @@ import { Throttle } from "@nestjs/throttler";
 import type { Response } from "express";
 import { z } from "zod";
 import { Ai, AI } from "./ai";
+import { cited } from "./citations";
 import { BASIS, Body as Text, POINTS, realDate } from "./analysis";
 import { audit, Db, Q } from "./db";
 import { Findings } from "./findings";
@@ -38,7 +39,7 @@ export class ChronologyController {
       const [last] = await q("select max(created_at) as at from jobs where matter_id = $1 and kind = 'chronology' and status = 'done'", [m]);
       const [n] = await q(`select count(*) filter (where p.how not in ('scan','font') and not d.no_ai)::int as ready, count(*) filter (where p.how in ('scan','font'))::int as unread, count(distinct d.id) filter (where d.no_ai)::int as kept,
         coalesce(bool_or(greatest(p.updated_at, d.created_at) > $2) filter (where not d.no_ai and p.how not in ('scan','font')), false) as changed from pages p join documents d on d.id = p.document_id where d.matter_id = $1`, [m, last.at ?? new Date(8.64e15 / 1000)]);
-      return { ...c, ai: !!this.ai, job: job ?? null, ...n, items, documents: await q("select d.id, d.title, (select count(*)::int from pages p where p.document_id = d.id) as pages from documents d where d.matter_id = $1 order by d.created_at, d.id", [m]) };
+      return { ...c, ai: !!this.ai, job: job ?? null, ...n, items: items.map((i) => ({ ...i, judgments: cited({ k: "para", text: [i.body.title, i.body.text, i.body.ours, i.body.theirs].filter(Boolean).join("\n") }, c.title) })), documents: await q("select d.id, d.title, (select count(*)::int from pages p where p.document_id = d.id) as pages from documents d where d.matter_id = $1 order by d.created_at, d.id", [m]) };
     });
   }
 
@@ -91,7 +92,7 @@ export class ChronologyController {
       return { c, items };
     });
     // A list of dates may go to the other side, so nothing resting on a confidential paper is in it.
-    const file = word(c, full === "1" ? items : items.filter((i) => i.kind === "event" && !i.sources.some((s) => s.doNotQuote)), full === "1");
+    const file = word(c, full === "1" ? items : items.filter((i) => i.kind === "event" && !i.held && !i.sources.some((s) => s.doNotQuote)), full === "1");
     const name = `${full === "1" ? "Case note" : "Chronology"} - ${c.title}.docx`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ");
     res.set({ "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16))}`, "Cache-Control": "no-store" }).end(file);
   }

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Ai, AI } from "./ai";
 import type { Line } from "./analysis";
+import { cited } from "./citations";
 import { audit, Db, Q } from "./db";
 import { Findings } from "./findings";
 import { id, Me, parse, Roles, Session } from "./http";
@@ -45,7 +46,7 @@ export class QuestionsController {
       return { ...c, ai: !!this.ai, ...n, more: rows.length > MOST, questions: shown.map((r) => ({
         id: r.id, question: k!.openText(`q/${r.id}`, r.body), by: r.name, mine: r.asked_by === me.userId, at: r.created_at, answeredAt: r.answered_at, status: r.status, message: r.message, withdrawn: r.withdrawn,
         read: r.pages_read, total: r.pages_total, old: !!r.answered_at && !!changed && changed > r.answered_at,
-        lines: r.answer && (JSON.parse(k!.openText(`a/${r.id}`, r.answer)) as Omit<Line, "sources">[]).map((l, i) => ({ ...l, sources: src.get(`${r.id}/${i}`) ?? [] })),
+        lines: r.answer && (JSON.parse(k!.openText(`a/${r.id}`, r.answer)) as Omit<Line, "sources">[]).map((l, i) => ({ ...l, judgments: cited({ k: "para", text: l.text }, c.title), sources: src.get(`${r.id}/${i}`) ?? [] })),
       })) };
     });
   }

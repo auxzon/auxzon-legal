@@ -4,10 +4,10 @@ import { useParams } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import { day, plural, useApi, working } from "@/lib/api";
 import { CaseHead, noCase } from "@/lib/case";
-import { Source, Sources } from "@/lib/sources";
+import { Judgments, Source, Sources } from "@/lib/sources";
 import { api, Badge, Empty, Loading, Menu, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
 
-interface Question { id: string; question: string; by: string; mine: boolean; at: string; status: "queued" | "running" | "done" | "failed"; message: string; withdrawn: boolean; read: number; total: number; old: boolean; lines: { kind: "fact" | "none"; text: string; sources: Source[] }[] | null }
+interface Question { id: string; question: string; by: string; mine: boolean; at: string; status: "queued" | "running" | "done" | "failed"; message: string; withdrawn: boolean; read: number; total: number; old: boolean; lines: { kind: "fact" | "none"; text: string; judgments: string[]; sources: Source[] }[] | null }
 
 export default function Ask() {
   const { id } = useParams<{ id: string }>(), me = useMe(), { toast, confirm } = useTools(), { data: c, error, reload } = useApi(`/matters/${id}/questions`), a = useAction(), [text, setText] = useState("");
@@ -30,7 +30,7 @@ export default function Ask() {
         <h2>{q.question}</h2><p className="line soft">{q.by}, {day(q.at)}{busy && <Badge tone="info" busy>{q.lines ? "Answering again" : "Answering"}</Badge>}{q.old && !busy && <Badge tone="warn">Papers changed since</Badge>}{unsure && <Badge tone="bad">Has an unsupported statement</Badge>}</p>
         {q.status === "failed" && <p className="bad-line" role="status">{q.lines ? "The new attempt failed" : "Not answered"}. {q.message}</p>}
         {q.withdrawn && !busy && <p className="soft">The answer was removed because a paper it rested on, or may have rested on, was deleted.{can && " You can ask again."}</p>}
-        {q.lines && <ul className="answer">{q.lines.map((l, i) => <li key={i} className={l.kind}>{l.kind === "none" && <Badge>Not in the papers</Badge>}<p>{l.text}</p>{l.kind === "fact" && <Sources id={id} list={l.sources} />}</li>)}</ul>}
+        {q.lines && <ul className="answer">{q.lines.map((l, i) => <li key={i} className={l.kind}>{l.kind === "none" && <Badge>Not in the papers</Badge>}<p>{l.text}</p>{l.kind === "fact" && <Sources id={id} list={l.sources} />}<Judgments list={l.judgments} /></li>)}</ul>}
         {q.lines && q.status === "done" && q.message && <p className="soft">{q.message}</p>}
         {q.lines && q.read < q.total && <p className="soft small">A search chose {q.read} of {plural(q.total, "page")} for this answer. The other pages were not read.</p>}
       </div>{(again || q.mine || lead) && <span className="review"><Menu label={`Actions for: ${q.question}`} items={[...(again ? [{ label: "Ask again", icon: RotateCcw, run: () => a.run(async () => { await api(`${base}/${q.id}/again`, "POST"); await reload(); }) }] : []),

@@ -2,7 +2,8 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import { z } from "zod";
 import { sha256, token } from "./crypto";
 import { audit, Db, Q, ROLES } from "./db";
-import { email, id, Me, parse, Roles, Session } from "./http";
+import { Throttle } from "@nestjs/throttler";
+import { email, Fresh, id, Me, needFresh, parse, Roles, Session } from "./http";
 import { Mail } from "./mail";
 
 @Controller("team")
@@ -17,13 +18,16 @@ export class TeamController {
     }));
   }
 
-  @Roles("partner") @Post("invites")
+  @Throttle({ default: { limit: 20, ttl: 60_000 } }) @Roles("partner") @Post("invites")
   async invite(@Me() me: Session, @Body() body: unknown) {
-    const b = parse(z.object({ email, role: z.enum(ROLES) }), body), t = token();
+    const b = parse(z.object({ email, role: z.enum(ROLES) }), body), t = token(); if (b.role === "partner") needFresh(me);
     const firm = await this.db.as(me, async (q) => {
       if ((await q("select 1 from users where email = $1", [b.email])).length) throw new ConflictException("This person is already in your team.");
       const [n] = await q("select seats, (select count(*)::int from users where active) as people, (select count(*)::int from email_tokens where used_at is null and expires_at > now() and email <> $1) as invited from firms", [b.email]);
       if (n.people + n.invited >= n.seats) throw new BadRequestException(`Your plan is for ${n.seats === 1 ? "1 person" : `${n.seats} people`}, counting open invitations. End someone's access, cancel an invitation, or contact Auxzon for more.`);
+      // Taken back and sent again without end, invitations would let anyone send mail from our address.
+      await q("select pg_advisory_xact_lock(hashtextextended('team:' || $1, 0))", [me.firmId]); const most = Math.max(20, n.seats);
+      if ((await q("select count(*)::int as n from audit_log where action = 'team.invited' and at > now() - interval '1 day'"))[0].n >= most) throw new BadRequestException(`Your firm can send ${most} invitations in a day. Try again tomorrow.`);
       await q("delete from email_tokens where email = $1 and used_at is null", [b.email]); // a new invitation replaces the old one
       await audit(q, me, "team.invited", { detail: b });
       return (await q("select name from firms"))[0].name;
@@ -50,6 +54,7 @@ export class TeamController {
       const [p] = await q("select name, role, active from users where id = $1", [id(u)]);
       if (!p) throw new NotFoundException("Not found.");
       const next = { role: b.role ?? p.role, active: b.active ?? p.active };
+      if (next.role === "partner" && next.active && (p.role !== "partner" || !p.active)) needFresh(me); // a new partner can open and download everything
       if (p.role === "partner" && p.active && (next.role !== "partner" || !next.active) && Number((await q("select count(*) from users where role = 'partner' and active"))[0].count) < 2)
         throw new BadRequestException("A firm needs at least one active partner.");
       if (p.active && !next.active) {
@@ -63,7 +68,7 @@ export class TeamController {
   }
 
   /** For someone who lost both their phone and their recovery codes. Signs them out and makes them set it up again. */
-  @Roles("partner") @Post(":id/reset-two-step") @HttpCode(200)
+  @Roles("partner") @Fresh() @Post(":id/reset-two-step") @HttpCode(200)
   async resetTwoStep(@Me() me: Session, @Param("id") u: string) {
     if (u === me.userId) throw new BadRequestException("Ask another partner to do this for you.");
     const p = await this.db.as(me, async (q) => {

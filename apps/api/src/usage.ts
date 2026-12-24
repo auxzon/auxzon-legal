@@ -21,8 +21,8 @@ export class UsageController {
       const [n] = await q("select ai_percent() as percent, india_month(now())::text as month"), rows = await q<{ month: string; kind: (typeof KINDS)[number]; n: number }>("select month::text, kind, n from my_ai_months()");
       const months = new Map<string, Month>(), at = (m: string) => months.get(m) ?? (months.set(m, { month: m, ...Object.fromEntries(KINDS.map((k) => [k, 0])) } as Month), months.get(m)!);
       at(n.month); for (const r of rows) at(r.month)[r.kind] = r.n;
-      const [plan] = await q("select plan, plan_until::text as until, not support and coalesce(plan_until < today_india(), false) as ended, support, seats, (select count(*)::int from users where active) as people, (select count(*)::int from email_tokens where used_at is null and expires_at > now()) as invited from firms");
-      return { plan, ai: !!this.ai, percent: n.percent, months: [...months.values()] };
+      const [plan] = await q("select plan, plan_until::text as until, not support and coalesce(plan_until < today_india(), false) as ended, support, seats, (select count(*)::int from users where active) as people, (select count(*)::int from email_tokens where used_at is null and expires_at > now()) as invited from firms"), [room] = await q("select used, most from my_storage()");
+      return { plan, storage: room && { used: Number(room.used), most: Number(room.most) }, ai: !!this.ai, percent: n.percent, months: [...months.values()] };
     });
   }
 }

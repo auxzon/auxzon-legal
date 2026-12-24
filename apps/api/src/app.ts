@@ -48,6 +48,8 @@ export async function createApp(config: Config, ai: Ai | null = config.AI_PROVID
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], abortOnError: false });
   app.setGlobalPrefix("api");
   app.set("trust proxy", config.TRUST_PROXY);
+  // A long draft or a full page in Malayalam is far more than the usual 100 kB. Files do not come this way.
+  app.useBodyParser("json", { limit: "3mb" });
   app.use(helmet());
   // Case data is never left on the disk of a shared computer.
   app.use((_: unknown, res: { setHeader(k: string, v: string): void }, next: () => void) => { res.setHeader("Cache-Control", "no-store"); next(); });

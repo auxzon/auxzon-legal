@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
-import { Ai, AI, AiDown } from "./ai";
+import { Ai, AI, AiDeclined, AiDown } from "./ai";
 import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseOrder, parseTerms, parseUpdate, partPrompt, parts, pick, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
 import { Alerts } from "./alerts";
 import { audit, Db, Q, Who } from "./db";
@@ -58,7 +58,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
       if (e?.code === "42501") e = new Stopped("Stopped: AI is no longer allowed here."); // refused by the database between two checks
       if (!(e instanceof Plain)) { console.error("Job failed:", e?.stack ?? e); this.alerts.raise("background work", `A ${j.kind} job failed unexpectedly (${e?.code ?? e?.name ?? "unknown"}). The details are in the API's own log.`); }
-      await mark("failed", { message: e instanceof Plain ? e.message : "Something went wrong. Please try again." });
+      await mark("failed", { ...(e instanceof AiDeclined && e.used), message: e instanceof Plain ? e.message : "Something went wrong. Please try again." });
     } finally { clearInterval(beat); }
     if (j.kind !== "extract") await this.warn(who).catch((e) => console.error("The allowance warning failed:", e.message));
   }
@@ -218,7 +218,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
       if (!d.standard && !d.approved_by) throw new Plain("The format was changed or removed and is no longer approved. Start a new draft.");
       if ((await q("select 1 from draft_versions where draft_id = $1", [d.id])).length) throw new Plain("This draft has already been written.");
       const docs = await this.findings.papers(q, who, j.matter_id), open = new Map(docs.filter((x) => x.ok && !x.restricted).map((x) => [x.id, x])), used = new Set<string>();
-      const take = (await this.findings.load(q, who, j.matter_id)).filter((i) => i.state === "accepted" && ["event", "party", "dispute"].includes(i.kind)), may = take.filter((i) => i.sources.every((s) => open.has(s.doc)));
+      const take = (await this.findings.load(q, who, j.matter_id)).filter((i) => i.state === "accepted" && ["event", "party", "dispute"].includes(i.kind)), may = take.filter((i) => !i.held && i.sources.every((s) => open.has(s.doc)));
       const facts = may.map((i, n): Fact => ({ id: `F${n + 1}`, kind: i.kind, body: i.body, sources: i.sources.filter((s) => s.check !== "missing") }));
       if (!facts.some((f) => f.kind === "event")) throw new Plain("No accepted event can be used. Accept events on the Chronology page first.");
       for (const f of facts) for (const s of f.sources) used.add(s.doc);
@@ -241,7 +241,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     if (!lines.some((l) => l.k === "para")) throw new Plain("The AI gave no usable draft. Please try again.");
     if (r.cut) lines.push({ k: "gap", text: "The AI stopped here before the end. Complete the rest.", sources: [] });
     await this.db.as(who, async (q) => { await c.allowed(q); await this.findings.firstDraft(q, who, j.matter_id, c.id, lines.map((l) => ({ ...l, sources: l.sources.map((s) => (s.doc === "D1" ? { ...s, doc: c.answersId } : s)) }))); });
-    return c.left ? `${c.left} accepted ${c.left === 1 ? "entry was" : "entries were"} left out, because a paper behind ${c.left === 1 ? "it" : "them"} is kept from AI or marked “Do not quote”.` : "";
+    return c.left ? `${c.left} accepted ${c.left === 1 ? "entry was" : "entries were"} left out, because a paper behind ${c.left === 1 ? "it" : "them"} is, or was before it was deleted, kept from AI or marked “Do not quote”.` : "";
   }
 
   /** Sends the text of the case's papers to the AI service and saves what it finds, for a person to review. */
