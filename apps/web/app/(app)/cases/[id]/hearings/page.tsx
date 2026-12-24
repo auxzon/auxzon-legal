@@ -1,19 +1,21 @@
 "use client";
-import { CalendarDays, Pencil, Plus, Trash2 } from "lucide-react";
+import { CalendarDays, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { useApi } from "@/lib/api";
 import { Hearing, HearingDialog, long, ResultDialog, short } from "@/lib/hearings";
+import { Orders } from "@/lib/orders";
 import { api, Badge, CaseTabs, Empty, Head, Loading, Menu, Problem, useMe, useTools } from "@/lib/ui";
 
 export default function Hearings() {
-  const { id } = useParams<{ id: string }>(), me = useMe(), { toast, confirm } = useTools(), { data: m } = useApi(`/matters/${id}`), { data, error, reload } = useApi<{ today: string; hearings: Hearing[] }>(`/matters/${id}/hearings`), [open, setOpen] = useState<{ what: "add" | "edit" | "result"; h?: Hearing } | null>(null);
+  const { id } = useParams<{ id: string }>(), me = useMe(), { toast, confirm } = useTools(), { data: m } = useApi(`/matters/${id}`), { data, error, reload } = useApi<{ today: string; hearings: Hearing[] }>(`/matters/${id}/hearings`), [open, setOpen] = useState<{ what: "add" | "edit" | "result"; h?: Hearing } | null>(null), [order, setOrder] = useState(false);
   if (error) return <Problem>{error === "Not found." ? "This case does not exist, or you are not assigned to it." : error}</Problem>;
   if (!m || !data) return <Loading />;
   const mine = !me.supportUntil, lawyer = ["partner", "senior", "junior"].includes(me.role), done = async (said?: string) => { setOpen(null); if (said) { await reload(); toast(said); } }, coming = data.hearings.filter((h) => h.date >= data.today && !h.result), next = coming.at(-1);
   return <>
-    <Head title={m.title} crumbs={[["/cases", "Cases"]]} sub={next ? `Next date: ${long(next.date)}` : "No date ahead"}>{mine && m.status === "open" && <button className="primary" onClick={() => setOpen({ what: "add" })}><Plus size={17} />Add a hearing</button>}</Head>
+    <Head title={m.title} crumbs={[["/cases", "Cases"]]} sub={next ? `Next date: ${long(next.date)}` : "No date ahead"}>{mine && lawyer && m.status === "open" && <button className="ai" onClick={() => setOrder(true)}><Sparkles size={16} />Read an order</button>}{mine && m.status === "open" && <button className="primary" onClick={() => setOpen({ what: "add" })}><Plus size={17} />Add a hearing</button>}</Head>
     <CaseTabs id={id} />
+    <Orders id={id} people={m.people} today={data.today} hearings={data.hearings} open={order} onOpen={setOrder} reload={reload} />
     <section className="panel flush"><header><div><h2>Hearings</h2><p className="soft">Newest first</p></div></header>{data.hearings.length ? <div className="grid"><table className="listed"><thead><tr><th>Date</th><th>For</th><th>What happened</th><th><span className="hide">Actions</span></th></tr></thead><tbody>{data.hearings.map((h) => <tr key={h.id}>
       <td className="main">{short(h.date)}{h.id === next?.id && <Badge tone="info">Next</Badge>}<small>{[h.time, h.place].filter(Boolean).join(", ")}</small></td><td data-l="For">{h.purpose || <span className="soft">Not entered</span>}</td>
       <td data-l="What happened" className="result">{h.result || (h.date > data.today ? <span className="soft">Coming</span> : mine ? <button onClick={() => setOpen({ what: "result", h })}>Enter result</button> : <span className="soft">Not entered</span>)}</td>

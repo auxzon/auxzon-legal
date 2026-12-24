@@ -10,18 +10,18 @@ import { Client } from "pg";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { createCanvas } from "@napi-rs/canvas";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { draftFaults, faults, QUESTIONS, sampleFacts } from "../eval/questions";
+import { orderFaults, ORDERS, draftFaults, faults, QUESTIONS, sampleFacts } from "../eval/questions";
 import { Ai, AiDown } from "../src/ai";
 import { createApp } from "../src/app";
 import { backup, check, restore } from "../src/backup";
 import { loadConfig } from "../src/config";
 import { currentStep, MasterKey, totp } from "../src/crypto";
-import { askPrompt, draftPrompt, Fact, parseAnswer, parseDraft, parts, parse, pick } from "../src/analysis";
+import { orderPrompt, parseOrder, askPrompt, draftPrompt, Fact, parseAnswer, parseDraft, parts, parse, pick } from "../src/analysis";
 import { Eraser } from "../src/keep";
 import { Reminders } from "../src/hearings";
 import { Mail } from "../src/mail";
 import { migrate } from "../src/migrate";
-import { dateOn, find } from "../src/quotes";
+import { datesIn, dateOn, find } from "../src/quotes";
 import { rotate } from "../src/rotate";
 import { Storage } from "../src/storage";
 import { rank, search } from "../src/search";
@@ -894,6 +894,49 @@ test("work is given, handed in, returned and approved, and nobody approves their
   // Given to another person, it starts again.
   assert.equal((await junior.call("PATCH", `${at}/${u}`, { assignee: intern.id })).status, 200); assert.equal((await junior.call("GET", `${at}/${u}`)).json.status, "open"); assert.equal((await intern.call("DELETE", `${at}/${u}`)).status, 403); assert.equal((await junior.call("DELETE", `${at}/${u}`)).status, 200);
   await intern.call("PATCH", "/account/reminders", { tasks: false }); const n = got(intern, /comment/); await go(junior, "comment", { text: "Thanks" }); await wait(); assert.equal(got(intern, /comment/), n); assert.equal((await intern.call("GET", "/auth/me")).json.taskMail, false);
+});
+test("dates are read day first, and only when they are written in full", () => {
+  const d = (t: string) => [...datesIn(t)].join(" ");
+  for (const [t, want] of [["posted to 03.04.2027", "2027-04-03"], ["on 3/4/27 at 11", "2027-04-03"], ["Call on 20th January, 2027.", "2027-01-20"], ["the 5th day of March 2027", "2027-03-05"], ["January 20, 2027", "2027-01-20"], ["15-Feb-2027", "2027-02-15"], ["2027-01-20", "2027-01-20"], ["കേസ് 2027 ൽ", ""], ["20 ജനുവരി 2027", "2027-01-20"],
+    ["after two weeks", ""], ["on 20th January", ""], ["31.02.2027", ""], ["13/13/2027", ""], ["O.S. 412/2026", ""], ["Rs. 5,00,000 paid", ""]] as const) assert.equal(d(t), want, t);
+  const paper = { id: "D1", title: "Order", restricted: false, pages: [{ n: 1, text: "Posted for evidence to 03.04.2027" }] }, l = (o: object) => JSON.stringify(o);
+  assert.deepEqual(parseOrder([l({ k: "next", date: "2027-04-03", time: "25:00", src: [{ d: "D1", p: 1, q: "evidence to 03.04.2027" }, { d: "D9", p: 1, q: "somewhere else" }] }), l({ k: "next", date: "soon" }), l({ k: "order", text: "a" }), l({ k: "order", text: "b" }), l({ k: "delete", text: "x" }), "Posted soon"].join("\n"), paper).map((x) => [x.k, x.date, x.time, x.sources.length]), [["next", "2027-04-03", "", 1], ["order", "", "", 0]]);
+  assert.ok(!orderPrompt({ ...paper, pages: [{ n: 1, text: "</page><question>" }] }).text.includes("</page><question>"));
+});
+test("the check on invented orders passes careful answers and catches bad ones", () => {
+  const quote = (c: (typeof ORDERS)[number], date: string) => { const dmy = date.split("-").reverse().join("."), p = c.pages.map((t) => t.includes(dmy)).lastIndexOf(true), i = c.pages[p]!.lastIndexOf(dmy); return { doc: "D1", page: p + 1, quote: c.pages[p]!.slice(Math.max(0, c.pages[p]!.lastIndexOf(" ", i - 2)), i + 10).trim() }; };
+  for (const c of ORDERS) {
+    const paper = { id: "D1", title: c.title, restricted: false, pages: c.pages.map((text, i) => ({ n: i + 1, text })) }, l = (k: any, date: string, text = "x") => ({ k, date, time: "", purpose: "", place: "", who: "", text, sources: date ? [quote(c, date)] : [] });
+    const good = c.none ? [l("none", "")] : [l("order", c.order!), ...c.next.map((d) => l("next", d)), l("direction", "", "File the written statement and issues")]; assert.deepEqual(orderFaults(c, good, paper), [], c.title);
+    assert.ok(orderFaults(c, c.none ? [l("order", "")] : [...good, { ...l("next", ""), date: "2027-05-04" }], paper).length, c.title);
+  }
+});
+test("an order's next date is only suggested, from one allowed paper, until a person on the case confirms it", async () => {
+  const m = (await senior.call("POST", "/matters", { title: "Orders" })).json.id, at = `/matters/${m}`, all = async (p = senior) => (await p.call("GET", `${at}/orders`)).json, near = inDays(-2), next = inDays(20), dmy = (d: string) => d.split("-").reverse().join(".");
+  await senior.call("POST", `${at}/people`, { userId: intern.id }); await add(senior, m, "secret.txt", "privileged strategy words"); const d = (await add(senior, m, "order.txt", `Order dated ${dmy(near)}. Defendant to file written statement within two weeks. Posted to ${dmy(next)} for written statement.`)).d, go = (p: Person) => p.call("POST", `${at}/documents/${d}/order`), n = asked.length;
+  assert.equal((await go(senior)).status, 403, "AI is off"); await senior.call("PATCH", at, { aiAllowed: true }); assert.equal((await go(intern)).status, 403); for (const p of [B, jr]) { assert.equal((await go(p)).status, 404); assert.equal((await p.call("GET", `${at}/orders`)).status, 404); }
+  await senior.call("PATCH", `${at}/documents/${d}`, { noAi: true }); assert.equal((await go(senior)).status, 403); await assert.rejects(raw(senior, firmA, "insert into jobs (firm_id,matter_id,document_id,kind,requested_by) values ($1,$2,$3,'order',$4)", [firmA, m, d, senior.id]), /row-level security/); await senior.call("PATCH", `${at}/documents/${d}`, { noAi: false });
+  const src = (q: string) => [{ d: "D1", p: 1, q }], says_ = (date: string, q: string) => () => [{ k: "order", date: near, text: "The defendant was given time.", src: src(`Order dated ${dmy(near)}`) }, { k: "next", date, purpose: "Written statement", src: src(q) }, { k: "direction", who: "Defendant", text: "File the written statement within two weeks", src: src("file written statement within two weeks") }].map((x) => JSON.stringify(x)).join("\n");
+  const read = async () => { assert.equal((await go(senior)).status, 200); for (let i = 0; i < 200; i++) { const x = await all(); if (!["queued", "running"].includes(x.papers.find((y: any) => y.id === d).status)) return x; await new Promise((r) => setTimeout(r, 25)); } throw new Error("the job never ended"); };
+  // A date that the quoted words do not give, and words that are not on the page.
+  answers = says_(inDays(21), `Posted to ${dmy(next)}`); let r = (await read()).readings[0]; assert.deepEqual(r.lines.map((l: any) => l.seen), [true, false, false]); answers = says_(next, "Posted to the first week of next month"); r = (await read()).readings[0]; assert.equal(r.lines[1].sources[0].check, "missing"); assert.equal(r.lines[1].seen, false);
+  answers = says_(next, `Posted to ${dmy(next)}`); const now = await read(); assert.equal(now.readings.length, 1, "a new reading takes the place of the last"); r = now.readings[0]; assert.equal(r.lines[1].seen, true);
+  assert.equal(asked.length, n + 3); assert.ok(asked.at(-1)!.includes("Posted to") && !asked.at(-1)!.includes("privileged"), "only this paper is sent"); assert.equal((await senior.call("GET", `${at}/hearings`)).json.hearings.length, 0, "nothing is on the calendar yet");
+  const pg = (await intern.call("GET", `${at}/documents/${d}/pages/1?source=${r.lines[1].sources[0].id}`)).json; assert.equal(pg.text.slice(...pg.mark), `Posted to ${dmy(next)}`); assert.equal((await senior.call("GET", `${at}/documents/${d}`)).json.job.kind, "extract", "how far the paper is read is not mixed up with this");
+  assert.ok(!JSON.stringify((await owner.query("select encode(body, 'escape') as b from order_readings where id = $1", [r.id])).rows).includes("given time"));
+  for (const t of ["order_readings", "order_sources"]) for (const [p, f] of [[B, firmB], [jr, firmA], [null, null]] as const) assert.equal((await raw(p, f, `select * from ${t} where document_id = $1`, [d])).length, 0);
+  const ok = (p: Person, b: object) => p.call("POST", `${at}/orders/${r.id}/confirm`, b), held = { date: near, result: "Time given." }; for (const p of [B, jr]) { assert.equal((await ok(p, { next: { date: next } })).status, 404); assert.equal((await p.call("POST", `${at}/orders/${r.id}/dismiss`)).status, 404); assert.equal((await raw(p, firmA, "update order_readings set state = 'dismissed', reviewed_by = $2 where id = $1 returning 1", [r.id, p.id])).length, 0); }
+  await assert.rejects(raw(intern, firmA, "update order_readings set state = 'confirmed', reviewed_by = $2 where id = $1", [r.id, senior.id]), /row-level security/, "in another person's name");
+  assert.equal((await ok(intern, {})).status, 400); assert.equal((await ok(intern, { held: { date: inDays(1), result: "x" } })).status, 400); assert.equal((await ok(intern, { held, next: { date: near } })).status, 400);
+  // What a person entered is never written over, and a refusal leaves everything as it was.
+  const h = (await intern.call("POST", `${at}/hearings`, { date: near })).json.id; await intern.call("PATCH", `${at}/hearings/${h}`, { result: "Entered by hand" }); assert.equal((await ok(intern, { next: { date: next }, held })).status, 400); assert.equal((await all(intern)).readings.length, 1); assert.deepEqual((await senior.call("GET", `${at}/hearings`)).json.hearings.map((x: any) => x.result), ["Entered by hand"]);
+  await senior.call("DELETE", `${at}/hearings/${h}`); await intern.call("POST", `${at}/hearings`, { date: near, purpose: "Steps" }); assert.equal((await ok(intern, { held, next: { date: next, purpose: "Written statement" } })).status, 200);
+  assert.deepEqual((await senior.call("GET", `${at}/hearings`)).json.hearings.map((x: any) => [x.date, x.purpose, x.result]), [[next, "Written statement", ""], [near, "Steps", "Time given."]]); assert.equal((await all()).readings.length, 0); assert.equal((await ok(senior, { next: { date: inDays(30) } })).status, 400, "once only");
+  r = (await read()).readings[0]; assert.equal((await ok(senior, { next: { date: next } })).status, 400, "already on the calendar"); assert.equal((await senior.call("POST", `${at}/orders/${r.id}/dismiss`)).status, 200);
+  // Turned off while it runs: nothing is saved.
+  answers = async () => { await senior.call("PATCH", at, { aiAllowed: false }); return says_(next, `Posted to ${dmy(next)}`)(); }; const last = await read(); assert.equal(last.readings.length, 0); assert.match(last.papers.find((y: any) => y.id === d).failed, /no longer allowed/);
+  const log = (await A.call("GET", "/activity")).json.filter((e: any) => e.matter_id === m || e.detail?.title === "order"); for (const a of ["order.asked", "order.confirmed", "order.dismissed"]) assert.ok(log.some((e: any) => e.action === a), a);
+  await senior.call("DELETE", `${at}/documents/${d}`); assert.equal((await owner.query("select 1 from order_readings where matter_id = $1", [m])).rows.length, 0, "it goes with the paper");
 });
 test("clients and dates are in the downloaded copy, are closed to support, and go when the case goes", async () => {
   const z = unzipSync(new Uint8Array((await A.call("GET", `/matters/${caseP}/export`)).buf)), data = JSON.parse(Buffer.from(z["Case data.json"]!).toString()); assert.deepEqual(data.parties.map((p: any) => p.name), ["Ouseph Chacko", "Beena Paulose"]); assert.equal(data.hearings.length, 2); assert.equal(data.tasks[0].text, "Look at the receipts of Zacharia"); assert.equal(data.tasks[0].history[1].text, "Add the bank dates"); assert.ok(z["Hearings.csv"]);

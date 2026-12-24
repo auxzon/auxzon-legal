@@ -136,7 +136,7 @@ No real client paper goes in before this is complete.
 - [x] Client records linked to cases, conflict-of-interest check when adding a client or an opponent
 - [x] Hearing calendar and daily list, reminders by email (no case details in the message)
 - [ ] Reminders by WhatsApp (needs a Meta business account and approved message texts)
-- [ ] Next date and directions read from an uploaded order, confirmed by a person before it becomes a reminder
+- [x] Next date and directions read from an uploaded order, confirmed by a person before it becomes a reminder
 - [x] Tasks for juniors and interns, submit, review, return with comments
 - [ ] Firm knowledge base: approved drafts, clauses, research notes
 - [ ] Client update drafted by AI, sent only after approval

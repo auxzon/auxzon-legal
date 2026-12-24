@@ -38,3 +38,16 @@ export function dateOn(page: string, date: string) {
   const [y, , d] = date.split("-"), nums = new Set((page.match(/\d+/g) ?? []).map((n) => n.replace(/^0+(?=\d)/, "")));
   return nums.has(String(Number(d))) && (nums.has(y!) || nums.has(String(Number(y!.slice(2)))));
 }
+
+const MONTHS = [["jan", "ജനുവരി"], ["feb", "ഫെബ്രുവരി"], ["mar", "മാർച്ച്"], ["apr", "ഏപ്രിൽ"], ["may", "മെയ്", "മേയ്"], ["jun", "ജൂൺ"], ["jul", "ജൂലൈ", "ജൂലായ്"], ["aug", "ഓഗസ്റ്റ്", "ആഗസ്റ്റ്", "ആഗസ്ത്"], ["sep", "സെപ്റ്റംബർ", "സെപ്തംബർ"], ["oct", "ഒക്ടോബർ"], ["nov", "നവംബർ"], ["dec", "ഡിസംബർ"]].map((l) => l.map((s) => flat(s).out));
+/** Every full date written in figures, or with the month by name. Day first, as Indian courts write: 03.04.2027 is 3 April. */
+export function datesIn(text: string) {
+  const t = flat(text).out, out = new Set<string>(), put = (y: string, m: number, d: string) => {
+    const s = `${y.length === 2 ? "20" + y : y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}`, x = new Date(s + "T00:00:00Z"); if (!isNaN(+x) && x.toISOString().startsWith(s)) out.add(s);
+  }, month = (w: string) => MONTHS.findIndex((l) => l.some((n) => w.startsWith(n))) + 1;
+  for (const [, d, m, y] of t.matchAll(/(?<![\d./-])(\d{1,2}) ?[./-] ?(\d{1,2}) ?[./-] ?(\d{4}|\d{2})(?!\d)/g)) put(y!, Number(m), d!);
+  for (const [, y, m, d] of t.matchAll(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g)) put(y!, Number(m), d!);
+  for (const [, d, w, y] of t.matchAll(/(?<!\d)(\d{1,2})(?:st|nd|rd|th)?(?: day)?(?: of)?[ ,.-]*([\p{L}\p{M}]{3,})[ ,.'-]*(\d{4}|\d{2})(?!\d)/gu)) if (month(w!)) put(y!, month(w!), d!);
+  for (const [, w, d, y] of t.matchAll(/(?<![\p{L}\p{M}])([\p{L}\p{M}]{3,})\.? ?(\d{1,2})(?:st|nd|rd|th)?,? (\d{4})(?!\d)/gu)) if (month(w!)) put(y!, month(w!), d!);
+  return out;
+}

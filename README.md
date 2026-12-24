@@ -22,6 +22,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
 | Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
+| Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
 | Tasks | Work given to someone on a case, handed in, then approved or returned with comments |
 | Activity log | Who did what, with a check that detects altered entries |
 | Data | Download of a whole case or firm, deletion after a waiting time that a partner can stop, a list of closed cases past the firm's own period |
@@ -69,7 +70,7 @@ docker compose exec postgres createdb -U auxzon_owner auxzon_test
 TEST_DATABASE_URL=postgres://auxzon_owner:dev-owner@localhost:5432/auxzon_test npm test
 ```
 
-To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, and have it draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
+To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders and draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
 
 ```bash
 npm run eval
@@ -101,6 +102,7 @@ apps/api          NestJS API
   src/backup.ts   Encrypted backup, restore, and a check that everything opens
   src/clients.ts  Clients, parties and the conflict check
   src/hearings.ts Hearings, the calendar and email reminders
+  src/orders.ts   Next dates and directions read from orders
   src/tasks.ts    Tasks, handing in and review
   src/keep.ts     Retention and deletion of cases and firms
   src/export.ts   Download of a whole case or firm
@@ -221,6 +223,15 @@ The check opens every file and key and verifies every activity log. After a rest
 
 - Dates are entered by hand. The app does not read the court's website or cause list.
 - One email goes out from 18:00 India time to each person on a case that is listed the next day or a week later. It has the number of hearings and the first time, never the case. If the server was down in the evening, it is sent before 09:00.
+
+## Reading orders
+
+- A partner, senior or junior picks an order on the Hearings page, or uses **Read as an order** on the paper itself. AI must be on for the case, and the paper must not be kept from AI. Only that paper is sent.
+- AI suggests the date of the order, what happened, the next date and the directions. Each has a quote that is looked for on its page.
+- The app reads the dates in the quote itself, day first. A date the quote does not give is marked **Date not matched** and is not filled in for the person.
+- Nothing is on the calendar until someone on the case confirms it. They can change every field first. A result that someone already entered is never written over.
+- A period such as "within two weeks" is shown in the court's words. The app does not work out a last date from it.
+- This has only been tested with a stand-in AI. Run `npm run eval`, and try it on real orders with client details removed, before relying on it.
 
 ## Tasks
 

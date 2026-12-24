@@ -1,5 +1,5 @@
 "use client";
-import { ChevronLeft, ChevronRight, Download, RotateCcw, Sparkles } from "lucide-react";
+import { CalendarSearch, ChevronLeft, ChevronRight, Download, RotateCcw, Sparkles } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { day, plural, reading, Tone, useApi, working } from "@/lib/api";
@@ -26,6 +26,7 @@ function Paper() {
   const r = reading({ pages: d.pages.length, unread, unchecked: count((h) => h === "ai"), job: d.job });
   return <>
     <Head title={d.title} crumbs={[["/cases", "Cases"], [`/cases/${id}`, d.matter]]} tags={<><Badge tone={r.tone} busy={busy}>{r.label}</Badge>{d.do_not_quote && <Badge>Do not quote</Badge>}{d.no_ai && <Badge>Kept from AI</Badge>}</>} sub={r.note}>
+      {d.ai && d.ai_allowed && !d.no_ai && lawyer && !me.supportUntil && d.pages.length > unread && <button className="ai" disabled={busy || a.busy} title="AI looks for the next date and directions in this order" onClick={() => a.run(async () => { await api(base + "/order", "POST"); router.push(`/cases/${id}/hearings`); })}><CalendarSearch size={16} />Read as an order</button>}
       <a className="button" href={`/api${base}/file`}><Download size={16} />Download</a>
       {ai && unread > 0 && <button className="ai" disabled={busy || a.busy} onClick={() => a.run(() => read())}><Sparkles size={16} />Read {plural(unread, "page")} with AI</button>}
     </Head>

@@ -25,11 +25,11 @@ export class Exporter {
 
   /** One case. Rights are checked by the database at each step, so it stops if they are taken away meanwhile. */
   async *matter(me: Session, m: string, wrong: string[]): AsyncGenerator<File> {
-    const { c, people, docs, items, parties, hearings } = await this.db.as(me, async (q) => ({
+    const { c, people, docs, items, parties, hearings, orders } = await this.db.as(me, async (q) => ({
       c: (await q("select id, title, case_number, court, side, about, status, restricted, ai_allowed, created_at, closed_at from matters where id = $1", [m]))[0],
       people: await q("select u.name, u.email, u.role from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
       docs: await q("select d.id, d.title, d.filename, d.mime, d.size, d.sha256, d.file_key, d.do_not_quote, d.no_ai, d.created_at, u.name as uploaded_by from documents d join users u on u.id = d.uploaded_by where d.matter_id = $1 order by d.created_at, d.id", [m]),
-      items: await this.findings.load(q, me, m),
+      items: await this.findings.load(q, me, m), orders: await this.findings.orders(q, me, m),
       parties: await q("select case when p.client_id is null then 'opponent' else 'client' end as side, coalesce(c.name, p.name) as name, c.phone, c.email, c.address, c.note from parties p left join clients c on c.id = p.client_id where p.matter_id = $1 order by p.client_id is null, p.created_at, p.id", [m]),
       hearings: await q("select on_date::text as date, to_char(at, 'HH24:MI') as time, purpose, place, result from hearings where matter_id = $1 order by on_date, at, id", [m]),
     }));
@@ -49,7 +49,7 @@ export class Exporter {
     if (questions.length) yield { name: "Questions and answers.txt", data: Buffer.from("\ufeff" + questions.map((x) => `Q: ${x.question}\r\n(${x.by}, ${x.at.toISOString().slice(0, 10)})\r\n\r\n${x.answer?.map((l: any) => `- ${l.text}${l.sources.map((s: any) => ` [${s.title}, page ${s.page}]`).join("")}`).join("\r\n") ?? "No answer."}`).join("\r\n\r\n\r\n")) };
     for (const [i, d] of drafts.entries()) for (const v of d.versions) yield { name: `Drafts/${no(i, drafts.length)} ${d.kind}/Version ${v.n}${v.approvedBy ? ", approved" : ", not approved"}.docx`, data: Buffer.from(court(v.lines, v.approvedBy ? `Version ${v.n}, approved by ${v.approvedBy}` : "", false, d.look)) };
     // The same again in a form that another program can read, with what has no place in the files above.
-    yield { name: "Case data.json", data: json({ case: c, people, parties, hearings, tasks, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
+    yield { name: "Case data.json", data: json({ case: c, people, parties, hearings, orders, tasks, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
   }
   private async written(q: Q, me: Session, m: string) {
     const k = await this.findings.key(q, me, m), rows = await q("select x.id, x.body, x.answer, x.created_at, u.name from questions x join users u on u.id = x.asked_by where x.matter_id = $1 order by x.created_at, x.id", [m]);

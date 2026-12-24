@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDown } from "./ai";
-import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, Paper, parse, parseAnswer, parseDraft, parseTerms, partPrompt, parts, pick, termsPrompt, wholePrompt } from "./analysis";
+import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseOrder, parseTerms, partPrompt, parts, pick, termsPrompt, wholePrompt } from "./analysis";
 import { Alerts } from "./alerts";
 import { audit, Db, Q, Who } from "./db";
 import { Findings } from "./findings";
@@ -8,7 +8,7 @@ import { ANSWERS, DraftKind, LABEL, OUTLINE } from "./outlines";
 import { Plain, Reader } from "./reader";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
@@ -44,7 +44,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const mark = (status: string, m: Mark = {}) => this.db.as(who, (q) => q("select mark_job($1,$2,$3,$4,$5,$6,$7,$8)", [j.id, status, m.done ?? null, m.total ?? null, m.message ?? null, m.model ?? null, m.tokensIn ?? 0, m.tokensOut ?? 0]));
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : this.draft(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -119,7 +119,25 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     return { matter: matter as Matter, papers, ids, allowed, skipped: open.reduce((n, d) => n + d.unread, 0), kept: docs.length - open.length };
   }
   private log(q: Q, who: Who, j: Job, papers: Paper[], model: string) {
-    return audit(q, who, j.kind === "answer" ? "ai.question_sent" : "ai.case_sent", { matterId: j.matter_id, detail: { papers: papers.map((p) => p.title), count: papers.reduce((n, p) => n + p.pages.length, 0), model } });
+    return audit(q, who, j.kind === "answer" ? "ai.question_sent" : j.kind === "order" ? "ai.order_sent" : "ai.case_sent", { matterId: j.matter_id, detail: { papers: papers.map((p) => p.title), count: papers.reduce((n, p) => n + p.pages.length, 0), model } });
+  }
+
+  /** Finds the next date and the directions in one order. Only that paper is sent. */
+  private async order(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const allowed = async (q: Q) => { const [r] = await q("select ai_may_read($1) as ok", [j.document_id]); if (!r.ok) throw new Stopped("Stopped: AI is no longer allowed for this paper."); };
+    const { paper, unread } = await this.db.as(who, async (q) => {
+      await allowed(q); const d = (await this.findings.papers(q, who, j.matter_id)).find((x) => x.id === j.document_id); if (!d) throw new Plain("The person who asked for this no longer has access.");
+      if (!d.pages.length) throw new Plain("There is no text to read in this paper yet. Read its pages first.");
+      const paper: Paper = { id: "D1", title: d.title, restricted: d.restricted, pages: d.pages }; if (bytes([paper]) > WHOLE) throw new Plain("This paper is too long to be read as one order. Add the order as a paper of its own.");
+      await this.log(q, who, j, [paper], ai.model); return { paper, unread: d.unread };
+    });
+    this.stop.signal.throwIfAborted();
+    const r = await ai.write(orderPrompt(paper), this.stop.signal), lines = parseOrder(r.text, paper);
+    await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
+    if (!lines.length || r.cut) throw new Plain("The AI gave no usable answer. Please try again.");
+    await this.db.as(who, async (q) => { await allowed(q); await this.findings.order(q, who, j.matter_id, j.document_id, lines.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: j.document_id })) })), unread); });
+    return "";
   }
 
   /** Answers one question from this case's papers and no others. */

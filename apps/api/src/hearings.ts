@@ -5,12 +5,18 @@ import { audit, Db, Q } from "./db";
 import { id, Me, parse, Session } from "./http";
 import { Mail } from "./mail";
 
-const text = (n: number) => z.string().trim().max(n), DAY = z.iso.date().refine((d) => d >= "1950-01-01" && d <= `${new Date().getUTCFullYear() + 10}-12-31`, "Check the year.");
-const WHEN = z.object({ date: DAY, time: z.union([z.literal(""), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)]).optional(), purpose: text(200).optional(), place: text(200).optional() });
+export const text = (n: number) => z.string().trim().max(n), DAY = z.iso.date().refine((d) => d >= "1950-01-01" && d <= `${new Date().getUTCFullYear() + 10}-12-31`, "Check the year.");
+export const WHEN = z.object({ date: DAY, time: z.union([z.literal(""), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)]).optional(), purpose: text(200).optional(), place: text(200).optional() });
 // Dates leave the database as text. As points in time they would shift by a day in some time zones.
 const ROW = "h.id, h.matter_id, h.on_date::text as date, to_char(h.at, 'HH24:MI') as time, h.purpose, h.place, h.result";
 const LISTED = `select ${ROW}, m.title, m.case_number, m.court, m.side, (select coalesce(jsonb_agg(u.name order by u.name), '[]') from matter_members x join users u on u.id = x.user_id where x.matter_id = m.id and u.active) as people
   from hearings h join matters m on m.id = h.matter_id`;
+
+export async function addHearing(q: Q, me: Session, m: string, b: z.output<typeof WHEN>) {
+  const [r] = await q("insert into hearings (firm_id, matter_id, on_date, at, purpose, place, created_by) values ($1,$2,$3,$4,$5,$6,$7) returning id", [me.firmId, m, b.date, b.time || null, b.purpose ?? "", b.place ?? "", me.userId]);
+  await audit(q, me, "hearing.added", { matterId: m, entityId: r!.id, detail: { date: b.date } });
+  return r!.id as string;
+}
 
 @Controller()
 export class HearingsController {
@@ -20,11 +26,6 @@ export class HearingsController {
     if (write && c.status !== "open") throw new BadRequestException("This case is closed. Reopen it to add a date.");
   }
   private async one(q: Q, m: string, h: string) { const [r] = await q(`select ${ROW} from hearings h where h.id = $1 and h.matter_id = $2`, [id(h), id(m)]); if (!r) throw new NotFoundException("Not found."); return r; }
-  private async add(q: Q, me: Session, m: string, b: z.output<typeof WHEN>) {
-    const [r] = await q("insert into hearings (firm_id, matter_id, on_date, at, purpose, place, created_by) values ($1,$2,$3,$4,$5,$6,$7) returning id", [me.firmId, m, b.date, b.time || null, b.purpose ?? "", b.place ?? "", me.userId]);
-    await audit(q, me, "hearing.added", { matterId: m, entityId: r!.id, detail: { date: b.date } });
-    return r!.id as string;
-  }
 
   /** The calendar. A closed case keeps its past dates and loses the coming ones. */
   @Get("hearings")
@@ -51,7 +52,7 @@ export class HearingsController {
   @Post("matters/:id/hearings")
   create(@Me() me: Session, @Param("id") m: string, @Body() body: unknown) {
     const b = parse(WHEN, body);
-    return this.db.as(me, async (q) => { await this.open(q, m, true); return { id: await this.add(q, me, m, b) }; });
+    return this.db.as(me, async (q) => { await this.open(q, m, true); return { id: await addHearing(q, me, m, b) }; });
   }
   @Patch("matters/:id/hearings/:hearing")
   change(@Me() me: Session, @Param("id") m: string, @Param("hearing") h: string, @Body() body: unknown) {
@@ -74,7 +75,7 @@ export class HearingsController {
       if (b.next) await this.open(q, m, true);
       await q("update hearings set result = $2 where id = $1", [h, b.result]);
       await audit(q, me, "hearing.result", { matterId: m, entityId: h, detail: { date: old.date } });
-      return { next: b.next ? await this.add(q, me, m, b.next) : null };
+      return { next: b.next ? await addHearing(q, me, m, b.next) : null };
     });
   }
   @Delete("matters/:id/hearings/:hearing")
