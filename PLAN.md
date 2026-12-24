@@ -114,7 +114,9 @@ Next, add bail applications, family petitions, agreements and written submission
 
 No real client paper goes in before this is complete.
 
-- [ ] Hosting in India: production and a separate test system, automatic deployment
+- [x] Test server setup: one command to install, update, back up and restore, tested in containers. See `DEPLOY.md`
+- [ ] Test server running in India, with a real name, mail service and bucket
+- [ ] Production hosting in India, separate from the test system
 - [ ] AI processing under a business contract, with no training on our data (see decision 2)
 - [x] Changing the master key, while the app is in use
 - [ ] Master key in a managed key service (needs the hosting choice)

@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Looks after one server. Run it without a word to see what it can do.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+ENV=${AUXZON_ENV:-server.env} STATE=${AUXZON_STATE:-state}
+say() { printf '\n%s\n' "$*"; }
+stop() { printf '\n%s\n' "$*" >&2; exit 1; }
+# One setting, as compose reads it, without showing it.
+get() { sed -n "s/^$1=//p" "$ENV" | tail -1 | sed "s/^'\(.*\)'\$/\1/; s/^\"\(.*\)\"\$/\1/"; }
+live() { cat "$STATE/live" 2>/dev/null || true; }
+dc() { local more=(); [ -z "${AUXZON_COMPOSE:-}" ] || more=(-f "$AUXZON_COMPOSE"); TAG=${TAG:-$(live)} docker compose --env-file "$ENV" -f compose.yml "${more[@]}" "$@"; }
+tool() { dc run --rm -T --quiet-pull tool "$@"; }
+sql() { dc exec -T postgres psql -U auxzon_owner -d "${DB:-auxzon_legal}" -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
+tables() { sql "select count(*) from pg_class where relname = 'schema_migrations'"; }
+applied() { [ "$(tables)" = 0 ] && echo 0 || sql "select count(*) from schema_migrations"; }
+
+ready() {
+  command -v docker >/dev/null && docker compose version >/dev/null 2>&1 || stop "Docker with its compose plugin is not installed. See DEPLOY.md, step 2."
+  [ -f "$ENV" ] || stop "There are no settings yet. Run: ./auxzon setup"
+  chmod 600 "$ENV"; mkdir -p "$STATE"; chmod 700 "$STATE"
+  local none=() k
+  for k in DOMAIN ALERT_EMAIL SMTP_URL MAIL_FROM S3_BUCKET S3_REGION BACKUP_PUBLIC_KEY MASTER_KEY DB_OWNER_PASSWORD DB_APP_PASSWORD DB_AUTH_PASSWORD; do [ -n "$(get $k)" ] || none+=("$k"); done
+  [ ${#none[@]} = 0 ] || stop "Fill in these settings in deploy/$ENV first: ${none[*]}"
+  case "$(get DOMAIN)" in *://*|*/*|*' '*) stop "DOMAIN is only the name, such as app.example.com, without https:// or a slash.";; esac
+  case "$(get BACKUP_PUBLIC_KEY)" in age1*) ;; *) stop "BACKUP_PUBLIC_KEY must be the public key, which starts with age1.";; esac
+  ! grep -q 'AGE-SECRET-KEY-' "$ENV" || stop "The private backup key is in deploy/$ENV. Take it out: it must never be on this server."
+}
+alone() { exec 9>"$STATE/lock"; flock -n 9 || stop "Another ./auxzon command is still running."; }
+# Containers lose their logs when they are replaced, and after a restore these lines say what has to be deleted again.
+keep_deleted() { dc logs --no-color --no-log-prefix --timestamps api 2>/dev/null | grep ' DELETED ' >> "$STATE/deleted.log" || true; [ ! -f "$STATE/deleted.log" ] || sort -u -o "$STATE/deleted.log" "$STATE/deleted.log"; }
+
+setup() {
+  [ ! -f "$ENV" ] || stop "deploy/$ENV exists already. It was not changed."
+  command -v openssl >/dev/null || stop "openssl is not installed."
+  umask 077; local t; t=$(mktemp "$ENV.XXXX"); cp server.env.example "$t"
+  sed -i "s|^MASTER_KEY=\$|MASTER_KEY=$(openssl rand -base64 32)|; s|^DB_OWNER_PASSWORD=\$|DB_OWNER_PASSWORD=$(openssl rand -hex 24)|; s|^DB_APP_PASSWORD=\$|DB_APP_PASSWORD=$(openssl rand -hex 24)|; s|^DB_AUTH_PASSWORD=\$|DB_AUTH_PASSWORD=$(openssl rand -hex 24)|" "$t"
+  mv "$t" "$ENV"
+  say "Made deploy/$ENV with new secrets. Next:
+  1. Open it and fill in the empty settings:  nano deploy/$ENV
+  2. Copy MASTER_KEY to a safe place that is not this server. Without it no paper can ever be opened.
+  3. Start the app:  ./auxzon update"
+}
+
+healthy() { # waits up to $1 seconds until the app says that everything it needs works, from the outside
+  local end=$((SECONDS + $1)) url; url="https://$(get DOMAIN)/api/health/ready"
+  until curl -fsS -m 15 ${AUXZON_CURL:-} "$url" >/dev/null 2>"$STATE/last-error"; do [ $SECONDS -lt $end ] || return 1; sleep 5; done
+}
+
+update() {
+  ready
+  if [ "${1:-}" != here ]; then
+    [ -z "$(git status --porcelain --untracked-files=no)" ] || stop "Files of the app were changed on this server. Undo that, or run: ./auxzon update here"
+    say "Getting the newest version"; git pull -q --ff-only; exec ./auxzon update here
+  fi
+  alone; local new old before after; old=$(live); new=$(git rev-parse --short=12 HEAD); [ -z "$(git status --porcelain --untracked-files=no)" ] || new="$new-changed"
+  say "Building version $new. The app keeps running."
+  if [ -n "${AUXZON_BUILD:-}" ]; then TAG=$new "$AUXZON_BUILD"; else TAG=$new dc build --pull -q; fi
+  [ -z "$old" ] || keep_deleted
+  TAG=$new dc up -d --wait postgres >/dev/null; before=$(applied)
+  if [ "$before" != 0 ]; then say "Making a backup first"; TAG=$new tool node dist/src/backup.js make || stop "The backup failed, so nothing was changed."; fi
+  say "Updating the tables"
+  TAG=$new tool node dist/src/migrate.js || stop "The tables could not be updated. The step that failed was undone, and version ${old:-none} is still running."
+  after=$(applied)
+  if [ "$before" = 0 ]; then say "Making the first backup"; TAG=$new tool node dist/src/backup.js make || stop "The backup failed. Check BACKUP_PUBLIC_KEY and the S3 settings, then run ./auxzon update again."; fi
+  say "Starting version $new"
+  TAG=$new dc up -d --remove-orphans >/dev/null
+  if healthy "${AUXZON_WAIT:-600}"; then
+    [ "$old" = "$new" ] || [ -z "$old" ] || echo "$old" > "$STATE/previous"
+    echo "$new" > "$STATE/live"
+    for i in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^auxzon-(api|web):' | grep -vE ":($new|$(cat "$STATE/previous" 2>/dev/null || echo none))\$"); do docker rmi "$i" >/dev/null 2>&1 || true; done
+    say "Version $new is running at https://$(get DOMAIN)"; return
+  fi
+  [ -n "$old" ] || echo "$new" > "$STATE/live" # so that status and logs work
+  printf '\nThe app did not become ready. %s\n' "$(cat "$STATE/last-error")" >&2; status >&2 || true
+  if [ -n "$old" ] && [ "$old" != "$new" ] && [ "$before" = "$after" ]; then
+    TAG=$old dc up -d >/dev/null; healthy 120 && stop "Version $old was started again, and it works. Look at the messages above before trying again."
+    stop "Version $old was started again, but it is not ready either. Look at: ./auxzon logs"
+  fi
+  [ "$before" = "$after" ] || [ "$before" = 0 ] || stop "The tables were changed, so the older version was not started: it might not understand them. Look at: ./auxzon logs"
+  stop "Look at: ./auxzon logs"
+}
+
+status() {
+  ready; say "Version $(live)"; dc ps --format 'table {{.Service}}\t{{.Status}}'
+  say "What the app says about itself: $(curl -sS -m 15 ${AUXZON_CURL:-} "https://$(get DOMAIN)/api/health/ready" 2>&1 || true)"
+  echo "Last backup: $(sql "select to_char(at at time zone 'Asia/Kolkata', 'DD Mon YYYY HH24:MI') || ' in India' from last_done where what = 'backup'" 2>/dev/null || echo unknown)"
+  df -h / | awk 'NR==2 { print "Disk: " $4 " free of " $2 }'
+}
+
+restore() {
+  local name=${1:-} key=${2:-}; [ -n "$name" ] && [ -f "$key" ] || stop "Use: ./auxzon restore NAME PRIVATE-KEY-FILE   (./auxzon backups shows the names)"
+  ready; alone; [ -n "$(live)" ] || stop "Build the app first: ./auxzon update. Then restore over the empty app."
+  local side="before_restore_$(date -u +%Y%m%d_%H%M%S)" answer
+  say "This puts back $name. Everything entered since then will no longer be in the app.
+The present database is kept beside it under the name $side. The app stops while this runs."
+  if [ "${AUXZON_YES:-}" != yes ]; then read -r -p "Type the word restore to go on: " answer; [ "$answer" = restore ] || stop "Nothing was changed."; fi
+  dc up -d --wait postgres >/dev/null; tool sh -c '[ -f "/backups/$1" ] || node dist/src/backup.js fetch "$1" "/backups/$1"' - "$name" || stop "That backup could not be found. Nothing was changed."
+  keep_deleted; dc stop -t 60 web api backup >/dev/null
+  DB=postgres sql "alter database auxzon_legal rename to $side"; DB=postgres sql "create database auxzon_legal"
+  # The key goes through memory only, never onto this server's disk.
+  if ! tool sh -c 'umask 077; cat > /tmp/key; node dist/src/backup.js restore "/backups/$1" /tmp/key' - "$name" < "$key"; then
+    DB=postgres sql "drop database auxzon_legal"; DB=postgres sql "alter database $side rename to auxzon_legal"; dc up -d >/dev/null
+    stop "The backup could not be restored. The database is as it was, and the app is starting again."
+  fi
+  tool node dist/src/migrate.js; say "Opening every paper and key to check them"; tool node dist/src/backup.js check || say "Some things could not be opened. See above."
+  tool node dist/src/backup.js make; dc up -d >/dev/null
+  healthy 300 || stop "The backup is restored, but the app is not ready. Look at: ./auxzon logs"
+  say "Restored, and the app is running. Now:
+  - Everyone signs in again, and open invitations have to be sent again.
+  - Take access away again from people who left since that backup.
+  - Delete again what was deleted for good since then: see deploy/$STATE/deleted.log
+  - When you are sure, remove the old database:  ./auxzon forget $side"
+}
+
+forget() {
+  [[ "${1:-}" =~ ^before_restore_[0-9_]+$ ]] || stop "Give the name that restore printed, which starts with before_restore_."
+  ready; alone; DB=postgres sql "drop database $1"; say "Removed $1"
+}
+
+main() {
+  local what=${1:-}; shift || true
+  case "$what" in
+    setup) setup;; update) update "$@";; status) status;; restore) restore "$@";; forget) forget "$@";;
+    logs) ready; dc logs --tail "${2:-200}" ${1:-api web caddy};;
+    backup) ready; alone; tool node dist/src/backup.js make;;
+    backups) ready; tool node dist/src/backup.js list;;
+    check) ready; tool node dist/src/backup.js check;;
+    stop) ready; alone; keep_deleted; dc stop -t 60; say "Stopped. Nothing was deleted. Start again with: ./auxzon start";;
+    start) ready; alone; dc up -d >/dev/null; if healthy 300; then say "Running"; else stop "Not ready. Look at: ./auxzon logs"; fi;;
+    *) cat <<'T'
+./auxzon setup      make the settings file, once
+./auxzon update     get the newest version, back up, update and check it
+./auxzon status     what is running, the last backup, free disk
+./auxzon logs       the latest messages (./auxzon logs clamav 500 for one part)
+./auxzon backup     make a backup now
+./auxzon backups    list the backups in the bucket
+./auxzon check      open every paper, key and activity log to see that they are whole
+./auxzon restore    put a backup back
+./auxzon stop       stop the app, and ./auxzon start starts it
+T
+    ;;
+  esac
+}
+main "$@"; exit

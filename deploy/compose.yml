@@ -1,0 +1,118 @@
+# One server with everything on it. Use it through deploy/auxzon, which sets TAG and reads server.env.
+name: auxzon
+x-base: &base
+  restart: unless-stopped
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "10" } }
+x-app: &app
+  <<: *base
+  read_only: true
+  cap_drop: [ALL]
+  tmpfs: ["/tmp:mode=1777"]
+x-store: &store
+  STORAGE: s3
+  S3_BUCKET: ${S3_BUCKET}
+  S3_REGION: ${S3_REGION}
+  S3_ENDPOINT: ${S3_ENDPOINT-}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID-}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY-}
+x-mail: &mail
+  SMTP_URL: ${SMTP_URL}
+  MAIL_FROM: ${MAIL_FROM}
+  ALERT_EMAIL: ${ALERT_EMAIL}
+x-api: &api
+  <<: [*store, *mail]
+  WEB_ORIGIN: https://${DOMAIN}
+  TRUST_PROXY: "1"
+  DATABASE_APP_URL: postgres://auxzon_app:${DB_APP_PASSWORD}@postgres:5432/auxzon_legal?sslmode=verify-full&sslrootcert=/certs/ca.crt
+  DATABASE_AUTH_URL: postgres://auxzon_auth:${DB_AUTH_PASSWORD}@postgres:5432/auxzon_legal?sslmode=verify-full&sslrootcert=/certs/ca.crt
+  MASTER_KEY: ${MASTER_KEY}
+  MASTER_KEY_PREVIOUS: ${MASTER_KEY_PREVIOUS-}
+  CLAMAV_HOST: clamav
+  AI_PROVIDER: ${AI_PROVIDER-none}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY-}
+  AI_MODEL: ${AI_MODEL-}
+  AI_PRICE_IN: ${AI_PRICE_IN-}
+  AI_PRICE_OUT: ${AI_PRICE_OUT-}
+x-owner: &owner
+  DATABASE_OWNER_URL: postgres://auxzon_owner:${DB_OWNER_PASSWORD}@postgres:5432/auxzon_legal?sslmode=verify-full&sslrootcert=/certs/ca.crt
+  BACKUP_PUBLIC_KEY: ${BACKUP_PUBLIC_KEY}
+  BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS-30}
+  BACKUP_DIR: /backups
+
+services:
+  # The only part that the internet can reach.
+  caddy:
+    <<: *base
+    image: caddy:2
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    environment: { DOMAIN: "${DOMAIN}" }
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    networks: [front]
+    depends_on: [web]
+  web:
+    <<: *app
+    image: auxzon-web:${TAG}
+    build: { context: .., dockerfile: deploy/Dockerfile, target: web }
+    tmpfs: ["/tmp:mode=1777", "/app/apps/web/.next/cache:mode=1777"]
+    networks: [front, middle]
+    healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 12 }
+  api:
+    <<: *app
+    image: auxzon-api:${TAG}
+    build: { context: .., dockerfile: deploy/Dockerfile, target: api }
+    environment: *api
+    volumes: ["certs:/certs:ro"]
+    networks: [middle, back, out]
+    healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 12 }
+    depends_on: { postgres: { condition: service_healthy } }
+  # Every night at 2:00 in India. It cannot open papers: it has no master key.
+  backup:
+    <<: *app
+    image: auxzon-api:${TAG}
+    environment: { <<: [*store, *mail, *owner] }
+    volumes: ["certs:/certs:ro", "backups:/backups"]
+    networks: [back, out]
+    command: ["sh", "-c", "while :; do n=$$(date +%s); sleep $$(( 86400 - (n - 73800) % 86400 )); node dist/src/backup.js make; done"]
+    depends_on: { postgres: { condition: service_healthy } }
+  # Run by hand through deploy/auxzon: updating the tables, restoring, checking.
+  tool:
+    <<: *app
+    restart: "no"
+    profiles: [tool]
+    image: auxzon-api:${TAG}
+    environment: { <<: [*api, *owner] }
+    volumes: ["certs:/certs:ro", "backups:/backups"]
+    networks: [back, out]
+    depends_on: { postgres: { condition: service_healthy } }
+  postgres:
+    <<: *base
+    image: postgres:16
+    shm_size: 128mb
+    environment: { POSTGRES_USER: auxzon_owner, POSTGRES_PASSWORD: "${DB_OWNER_PASSWORD}", POSTGRES_DB: auxzon_legal }
+    command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/certs/server.crt", "-c", "ssl_key_file=/certs/server.key"]
+    volumes: ["postgres:/var/lib/postgresql/data", "certs:/certs:ro"]
+    networks: [back]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "auxzon_owner", "-d", "auxzon_legal"], interval: 5s, timeout: 5s, retries: 24 }
+    depends_on: { certs: { condition: service_completed_successfully } }
+  certs:
+    image: postgres:16
+    entrypoint: ["sh", "/certs.sh"]
+    network_mode: none
+    volumes: ["./certs.sh:/certs.sh:ro", "certs:/certs"]
+  clamav:
+    <<: *base
+    image: clamav/clamav:stable
+    init: false # it brings its own
+    mem_limit: 3g
+    volumes: ["clamav:/var/lib/clamav"]
+    networks: [back, out]
+networks:
+  front:
+  middle: { internal: true }
+  back: { internal: true }
+  out:
+volumes: { postgres: , certs: , backups: , caddy: , clamav: }
