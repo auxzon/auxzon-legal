@@ -1,5 +1,5 @@
 "use client";
-import { CalendarDays, FilePen, FolderOpen, LayoutGrid, Lightbulb, ListChecks, ListOrdered, Lock, Scale, Search, Send, Sparkles } from "lucide-react";
+import { CalendarDays, Contact, FilePen, FolderOpen, LayoutGrid, Lightbulb, ListChecks, ListOrdered, Lock, Scale, Search, Sparkles, Wallet } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -32,10 +32,10 @@ export function CaseHead({ id, tab, children }: { id: string; tab: string; child
   // On a phone the tabs scroll sideways. The open one should be in sight.
   const nav = useRef<HTMLElement>(null), there = !!m; useEffect(() => { const n = nav.current, t = n?.querySelector<HTMLElement>("[aria-current]"); if (n && t) n.scrollLeft = t.offsetLeft - n.offsetLeft - (n.clientWidth - t.offsetWidth) / 2; }, [there, at]);
   if (!m) return error ? null : <div className="head-wait" aria-hidden="true"><i /><i /></div>;
-  const tabs: [string, string, typeof Lock, number?][] = [["", "Overview", LayoutGrid], ["/documents", "Documents", FolderOpen, m.documents.length], ["/chronology", "Chronology", ListOrdered], ["/strategy", "Strategy", Lightbulb], ["/ask", "Ask", Sparkles], ["/drafts", "Drafts", FilePen, m.drafts], ["/hearings", "Hearings", CalendarDays], ["/tasks", "Tasks", ListChecks, m.tasks], ["/updates", "Updates", Send], ["/search", "Search", Search]];
+  const tabs: [string, string, typeof Lock, number?][] = [["", "Overview", LayoutGrid], ["/documents", "Documents", FolderOpen, m.documents.length], ["/chronology", "Chronology", ListOrdered], ["/strategy", "Strategy", Lightbulb], ["/ask", "Ask", Sparkles], ["/drafts", "Drafts", FilePen, m.drafts], ["/hearings", "Hearings", CalendarDays], ["/tasks", "Tasks", ListChecks, m.tasks], ["/contact", "Client", Contact], ["/fees", "Fees", Wallet], ["/search", "Search", Search]];
   return <div className="casehead"><Head title={m.title} silent icon={<span className="tile" aria-hidden="true"><Scale size={22} /></span>} crumbs={[["/cases", "Cases"]]} tags={<>{m.sample && <Badge tone="info">Sample</Badge>}{m.restricted && <Badge><Lock size={12} />Restricted</Badge>}<Badge tone={m.status === "open" ? "good" : "plain"}>{m.status === "open" ? "Open" : "Closed"}</Badge></>}
     sub={<span className="dots">{[m.case_number, m.court].filter(Boolean).map((x: string) => <span key={x}>{x}</span>)}{m.next && m.status === "open" && <Link href={`${base}/hearings`}><CalendarDays size={14} aria-hidden="true" />Next hearing {near(m.next.date, m.today)}</Link>}</span>}>{children}</Head>
-    <nav ref={nav} className="tabs" aria-label="Parts of this case">{tabs.map(([href, label, Icon, n]) => <Link key={label} href={base + href} aria-current={at === base + href || (href && at.startsWith(base + href + "/")) ? "page" : undefined}><Icon size={16} aria-hidden="true" />{label}{!!n && <span>{n}</span>}</Link>)}</nav></div>;
+    <nav ref={nav} className="tabs" aria-label="Parts of this case">{tabs.map(([href, label, Icon, n]) => <Link key={label} href={base + href} aria-current={at === base + href || (href && at.startsWith(base + href + "/")) || (href === "/contact" && at.startsWith(base + "/updates")) ? "page" : undefined}><Icon size={16} aria-hidden="true" />{label}{!!n && <span>{n}</span>}</Link>)}</nav></div>;
 }
 
 /** Adding files, from the overview or the documents page. */

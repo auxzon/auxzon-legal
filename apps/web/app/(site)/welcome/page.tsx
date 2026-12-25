@@ -8,7 +8,8 @@ const ALSO = [
   ["Malayalam and English", "Reads typed papers in both. Scans and old Malayalam fonts are read by AI and shown beside the page, so you can correct them."],
   ["Hearings and dates", "A calendar for the firm, results with the next date, and an email the evening before."],
   ["Work for juniors and interns", "Give a task on a case, see it handed in, then approve it or send it back with comments."],
-  ["Clients", "Contact details, a conflict check across the firm, and updates that go out only after an advocate approves them."],
+  ["Clients", "A conflict check across the firm, notes of every call and meeting, and updates that go out only after an advocate approves them."],
+  ["Time and fee notes", "Each person’s time and expenses, numbered fee notes as PDFs, and what is still to be paid."],
   ["Your own knowledge", "Standard paragraphs, checklists and research, open to the firm once a partner approves them."],
   ["Papers from your phone", "Photograph the pages in court. They become one PDF in the case."],
 ] as const;

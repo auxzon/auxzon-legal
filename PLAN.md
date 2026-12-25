@@ -27,7 +27,7 @@ Auxzon Legal should **know the case**. The advocate uploads the bundle once. Aft
 | Cases, people on a case, restricted cases, encrypted storage, activity log | Built and tested |
 | Reading documents, with AI for scans | Built. Accuracy not measured |
 | Chronology, questions, drafting | Built. Tested only with a stand-in AI |
-| Clients, hearings, orders, tasks, knowledge base, client updates | Built and tested. The AI parts only with a stand-in |
+| Clients, consultation notes, fees, hearings, orders, tasks, knowledge base, client updates | Built and tested. The AI parts only with a stand-in |
 | Export, deletion, backups, alerts | Built and tested on test data. Not running on real servers |
 | Sample case, AI usage and allowance, plans and trial | Built and tested |
 | Our own security and AI code audit | Done. It does not replace the outside security test |
@@ -62,7 +62,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 | Legal research | Library of judgments and Acts, search, research answers with three labels, citation check, list of judgments a draft names | A licensed source of judgments, search by meaning, old and new criminal laws side by side |
 | Document intelligence | Reading scans, text beside the page, search, summary and type of each paper, comparing two papers, clause review of agreements | |
 | Case strategy | Points to check, contradictions, missing papers, strengths and weaknesses, evidence gaps, likely arguments against, questions for witnesses, points of law to check | |
-| Clients | Contacts, conflict check, updates | Consultation notes, record of calls and messages, fee notes and time |
+| Clients | Contacts, conflict check, updates, notes of calls and meetings with an AI summary, time, expenses, fee notes, payments | Tax on fee notes, after an accountant has said what is needed |
 | Courts and hearings | Calendar, results, reminders, reading orders | Filing deadlines, cause list from a permitted source |
 | Juniors and interns | Tasks, handing in, review | Case brief and judgment summary as a starting point |
 | Knowledge base | Paragraphs, checklists, research, judgments, approval | |
@@ -76,7 +76,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 - [x] Case strategy
 - [x] Legal research library and citation check
 - [x] More kinds of draft, and analysis of an existing draft
-- [ ] Consultation notes, record of contact, fee notes and time
+- [x] Consultation notes, record of contact, fee notes and time
 - [ ] Translation and dictation
 - [ ] Signed-in devices, profile, download permission
 
@@ -178,7 +178,7 @@ No real client paper goes in before this is complete.
 - [x] Tasks for juniors and interns, submit, review, return with comments
 - [x] Firm knowledge base: approved drafts, clauses, research notes
 - [x] Client update drafted by AI, sent only after approval
-- [ ] Fee notes and time records, if pilot firms ask
+- [x] Fee notes and time records
 
 **Done when:** a pilot firm runs its week from the calendar and task list.
 
