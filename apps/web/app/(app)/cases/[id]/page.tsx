@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, Camera, ChevronRight, CloudUpload, Download, FilePen, FolderOpen, LifeBuoy, ListOrdered, Pencil, Scale, Trash2, UserMinus, UserPlus, X } from "lucide-react";
+import { ArrowRight, Camera, ChevronRight, CloudUpload, Download, FilePen, FolderOpen, LifeBuoy, Lightbulb, ListOrdered, Pencil, Scale, Trash2, UserMinus, UserPlus, X } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -20,10 +20,11 @@ export default function Case() {
   const known = clients?.filter((c) => !m.parties.some((p: any) => p.client_id === c.id)) ?? [], added = async (ok?: string) => { setOpen(null); if (ok) { await Promise.all([reload(), listed()]); toast("Added to the case"); } };
   const facts = [["Case number", m.case_number], ["Court", m.court], ["We act for", m.side], ["Opened here", day(m.created_at)]];
   const unread = m.documents.reduce((n: number, d: any) => n + d.unread, 0), check = m.documents.reduce((n: number, d: any) => n + d.unchecked, 0), failed = m.documents.filter((d: any) => !d.pages && d.job?.status === "failed").length, todo = tasks?.filter((t) => t.status !== "approved") ?? [];
-  // Papers, then what happened, then the first draft. Each step says what is left to do in it.
+  // Papers, then what happened, what to make of it, and the first draft. Each step says what is left to do in it.
   const steps: [string, typeof Scale, string, number, string, string, "warn" | "good" | "", string][] = [
     ["documents", FolderOpen, "Documents", m.documents.length, m.documents.length === 1 ? "paper" : "papers", ...(!m.documents.length ? ["Nothing added yet", "", "Add papers"] : failed ? [`${plural(failed, "file")} could not be read`, "warn", "Look"] : unread ? [`${plural(unread, "page")} not read yet`, "warn", "Read them"] : check ? [`${plural(check, "AI reading")} to check`, "warn", "Check"] : ["Every page read", "good", "Open"]) as [string, "warn", string]],
     ["chronology", ListOrdered, "Chronology", m.events, m.events === 1 ? "event accepted" : "events accepted", ...(m.fresh ? [`${m.fresh} to review`, "warn", "Review"] : m.events ? ["Nothing left to review", "good", "Open"] : ["Not started", "", "Start"]) as [string, "warn", string]],
+    ["strategy", Lightbulb, "Strategy", m.strategy, m.strategy === 1 ? "point accepted" : "points accepted", ...(m.strategy_new ? [`${m.strategy_new} to review`, "warn", "Review"] : m.strategy ? ["Nothing left to review", "good", "Open"] : ["Not started", "", "Start"]) as [string, "warn", string]],
     ["drafts", FilePen, "Drafts", m.drafts, m.drafts === 1 ? "draft" : "drafts", ...(!m.drafts ? [m.events ? "Ready to draft" : "Needs accepted events first", "", "Open"] : m.approved < m.drafts ? [`${m.drafts - m.approved} not approved`, "warn", "Open"] : ["All approved", "good", "Open"]) as [string, "warn", string]]];
   return <>
     <CaseHead id={id} tab="Overview">
@@ -31,7 +32,7 @@ export default function Case() {
       {up.may && !m.sample && <button className="primary" disabled={up.busy} onClick={up.choose}><CloudUpload size={17} />Add documents</button>}
     </CaseHead>{up.input}{up.strip && <section className="panel saying">{up.strip}</section>}
     {m.delete_after && <div className="note warnish bar"><span><b>This case will be deleted for good on {day(m.delete_after)}.</b> {m.delete_by ?? "A partner"} asked for this.{me.role !== "partner" && " A partner can stop it."}</span>{me.role === "partner" && <button disabled={act.busy} onClick={() => act.run(async () => { await api(`/matters/${id}/delete/cancel`, "POST"); await reload(); toast("The case will be kept"); })}>Keep this case</button>}</div>}
-    {m.sample && <div className="note info bar"><span><b>Everything in this case is invented.</b> The chronology, answer and draft were written by hand in advance, not by AI. Look through the pages above, and create your own case for real work.</span>{lead && !me.supportUntil && <button onClick={() => confirm({ title: "Delete the sample case?", body: "It is deleted at once, with anything your team added to it. You can add a fresh one later.", action: "Delete sample case", run: async () => { await api(`/matters/${id}/remove-sample`, "POST"); toast("Sample case deleted"); router.push("/cases"); } })}>Delete sample case</button>}</div>}
+    {m.sample && <div className="note info bar"><span><b>Everything in this case is invented.</b> The chronology, strategy, answer and draft were written by hand in advance, not by AI. Look through the pages above, and create your own case for real work.</span>{lead && !me.supportUntil && <button onClick={() => confirm({ title: "Delete the sample case?", body: "It is deleted at once, with anything your team added to it. You can add a fresh one later.", action: "Delete sample case", run: async () => { await api(`/matters/${id}/remove-sample`, "POST"); toast("Sample case deleted"); router.push("/cases"); } })}>Delete sample case</button>}</div>}
     {act.note}
     <div className="cols">
       <div>

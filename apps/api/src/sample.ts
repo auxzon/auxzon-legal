@@ -8,7 +8,7 @@ import { Findings } from "./findings";
 import { id, Me, Roles, Session } from "./http";
 import { Eraser } from "./keep";
 import { paperPdf } from "./pdf";
-import { DISPUTES, PARTIES, QUESTION, REVIEWS, SAMPLE, SAMPLE_TYPES, SUMMARY } from "./sample-case";
+import { DISPUTES, PARTIES, QUESTION, REVIEWS, SAMPLE, SAMPLE_TYPES, STRATEGY_POINTS, SUMMARY } from "./sample-case";
 import { Vault } from "./vault";
 
 /** Adds an invented case with everything already prepared, so that a firm can look around without real papers and without AI. */
@@ -34,12 +34,15 @@ export class SampleController {
           for (const [n, t] of d.pages.entries()) await q("insert into pages (document_id, firm_id, n, body, how) values ($1,$2,$3,$4,'file')", [d.uuid, me.firmId, n + 1, this.vault.sealPage(place(d.uuid), key, n + 1, t)]);
         }
 
+        // The first few points of the strategy are accepted too.
+        const point = ({ k: type, title, text, reply, who, side, src: x }: (typeof STRATEGY_POINTS)[number]): Found => ({ kind: "strategy", body: { type, title, text, ...(["Weakness", "Gap", "Argument"].includes(type) && { reply: reply ?? "" }), ...(type === "Question" && { role: who, basis: side }) }, sources: src(x) });
+        await this.findings.add(q, me, m, "ai", STRATEGY_POINTS.slice(0, 5).map(point));
         // Most of the chronology is accepted, as if a team had been through it. A few entries are left for the person to try.
         const event = (e: (typeof SAMPLE.events)[number]): Found => ({ kind: "event", body: { date: e.date, text: e.text, basis: basis(e.basis) as (typeof BASIS)[number] }, sources: src(e.src) }), priv = new Set(docs.filter((d) => d.priv).map((d) => d.id)), open = (e: (typeof SAMPLE.events)[number]) => e.src.some((x) => priv.has(x.d)) || e.date === "2025-06-06";
         await this.findings.add(q, me, m, "ai", [{ kind: "summary", body: { text: SUMMARY.text }, sources: src(SUMMARY.src) }, ...PARTIES.map((p): Found => ({ kind: "party", body: { text: p.name, role: p.role }, sources: src(p.src) })), ...DISPUTES.map(({ src: x, ...d }): Found => ({ kind: "dispute", body: d, sources: src(x) })),
           ...SAMPLE.points.slice(0, -2).map((p): Found => ({ kind: "point", body: { type: p.kind as (typeof POINTS)[number], title: p.title, text: p.text }, sources: src(p.src) })), ...SAMPLE.events.filter((e) => !open(e)).map(event)]);
         await q("update findings set state = 'accepted', reviewed_by = $2, reviewed_at = now() where matter_id = $1", [m, me.userId]);
-        await this.findings.add(q, me, m, "ai", [...SAMPLE.points.slice(-2).map((p): Found => ({ kind: "point", body: { type: p.kind as (typeof POINTS)[number], title: p.title, text: p.text }, sources: src(p.src) })), ...SAMPLE.events.filter(open).map(event)]);
+        await this.findings.add(q, me, m, "ai", [...SAMPLE.points.slice(-2).map((p): Found => ({ kind: "point", body: { type: p.kind as (typeof POINTS)[number], title: p.title, text: p.text }, sources: src(p.src) })), ...SAMPLE.events.filter(open).map(event), ...STRATEGY_POINTS.slice(5).map(point)]);
 
         const k = await this.findings.key(q, me, m), x = randomUUID(), d = randomUUID(), t = randomUUID(), c = randomUUID(), read = docs.reduce((n, y) => n + y.pages.length, 0);
         await q("insert into questions (id, firm_id, matter_id, body, asked_by) values ($1,$2,$3,$4,$5)", [x, me.firmId, m, k.sealText(`q/${x}`, QUESTION.text), me.userId]);

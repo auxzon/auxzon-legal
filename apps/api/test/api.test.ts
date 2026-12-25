@@ -11,7 +11,7 @@ import { Client } from "pg";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { createCanvas } from "@napi-rs/canvas";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { orderFaults, ORDERS, paperFaults, PAPERS, updateFaults, draftFaults, faults, QUESTIONS, sampleFacts } from "../eval/questions";
+import { orderFaults, ORDERS, paperFaults, PAPERS, strategyFaults, updateFaults, draftFaults, faults, QUESTIONS, sampleFacts } from "../eval/questions";
 import { Ai, AiDeclined, AiDown } from "../src/ai";
 import { createApp } from "../src/app";
 import { backup, check, restore } from "../src/backup";
@@ -32,7 +32,7 @@ import { Plans } from "../src/plans";
 import { PAY, StandInPay } from "../src/billing";
 import { gstin } from "../src/gst";
 import { Alerts } from "../src/alerts";
-import { REVIEWS, SAMPLE } from "../src/sample-case";
+import { REVIEWS, SAMPLE, STRATEGY_POINTS } from "../src/sample-case";
 import { differences } from "../src/compare";
 import { parseReview, TYPES } from "../src/analysis";
 import { Vault } from "../src/vault";
@@ -434,6 +434,39 @@ test("a new run never touches what a person has reviewed, and does not suggest i
   for (const t of ["findings", "finding_sources"]) for (const [p, f] of [[B, firmB], [other, firmA], [null, null]] as const) assert.equal((await raw(p, f, `select * from ${t}`)).length, 0);
   await assert.rejects(raw(senior, firmA, "insert into finding_sources (id,finding_id,document_id,firm_id,ord,n,quote) values (gen_random_uuid(),$1,$2,$3,0,1,'')", [e[0].id, docR, firmA]), /row-level security/, "a source from another case");
   await assert.rejects(raw(intern, firmA, "insert into findings (id,firm_id,matter_id,kind,body,origin,state,made_by) values (gen_random_uuid(),$1,$2,'event','','person','accepted',$3)", [firmA, caseC, intern.id]), /row-level security/);
+});
+
+test("a strategy is made for one side, reviewed by an advocate, and stays out of the chronology, drafts and lists of dates", async () => {
+  const c = (await senior.call("POST", "/matters", { title: "Strategy" })).json.id, at = `/matters/${c}/strategy`; await senior.call("POST", `/matters/${c}/people`, { userId: intern.id });
+  const load = async () => { for (let i = 0; i < 300; i++) { const r = (await senior.call("GET", at)).json; if (!r.job || ["done", "failed"].includes(r.job.status)) return r; await new Promise((r) => setTimeout(r, 25)); } throw new Error("stuck"); };
+  const msg = await add(senior, c, "message.txt", "I cannot arrange 52 lakhs by 12th."), secret_ = await add(senior, c, "note.txt", "privileged words about the client"); await senior.call("PATCH", `/matters/${c}/documents/${secret_.d}`, { noAi: true });
+  assert.equal((await senior.call("POST", at + "/run")).status, 403); await assert.rejects(raw(senior, firmA, "insert into jobs (firm_id,matter_id,kind,requested_by) values ($1,$2,'strategy',$3)", [firmA, c, senior.id]), /row-level security/);
+  await senior.call("PATCH", `/matters/${c}`, { aiAllowed: true }); let r = await senior.call("POST", at + "/run"); assert.equal(r.status, 400); assert.match(r.json.message, /which side/);
+  await senior.call("PATCH", `/matters/${c}`, { side: "Defendant" });
+  for (const p of [B, other]) for (const [how, path] of [["GET", at], ["GET", at + "/word"], ["POST", at + "/run"]] as const) assert.equal((await p.call(how, path)).status, 404, path); assert.equal((await intern.call("POST", at + "/run")).status, 403); assert.equal((await intern.call("GET", at)).status, 200);
+  // What was accepted goes along. What rests on a paper kept from AI does not.
+  const ch = `/matters/${c}/chronology/entries`; await senior.call("POST", ch, { kind: "event", text: "Corrected by hand", basis: "ours" }); await senior.call("POST", ch, { kind: "event", text: "From the kept paper", basis: "ours", sources: [{ doc: secret_.d, page: 1, quote: "privileged words about the client" }] });
+  const was = answers, src = [{ d: "D1", p: 1, q: "I cannot arrange 52 lakhs by 12th" }];
+  answers = () => [line({ k: "Strength", title: "He had no money", text: "By his own message.", src }), line({ k: "Weakness", title: "Late release", text: "x", reply: "Cleared in time.", src: [{ d: "D1", p: 1, q: "words that are not there" }] }), line({ k: "Question", witness: "Biju", side: "theirs", title: "You wrote this?", text: "Fixes it.", src }), line({ k: "Law", title: "Is AIR 1999 SC 1 good law?", text: "y", src: [] }), line({ k: "Win", title: "90% chance", text: "" }), line({ k: "Gap", title: "", text: "no title" })].join("\n");
+  assert.equal((await senior.call("POST", at + "/run")).status, 200); let s = await load(); assert.equal(s.job.status, "done", s.job.message); assert.match(s.job.message, /1 paper kept from AI left out/);
+  const sent = asked.at(-1)!; assert.ok(sent.includes("Corrected by hand") && sent.includes("We act for: Defendant")); assert.ok(!sent.includes("privileged words") && !sent.includes("From the kept paper"), "nothing from a kept paper is sent");
+  assert.deepEqual(s.items.map((i: any) => [i.body.type, i.state, i.sources[0]?.check]), [["Strength", "new", "found"], ["Weakness", "new", "missing"], ["Question", "new", "found"], ["Law", "new", undefined]]); assert.equal(s.items[3].judgments.length, 1, "a judgment it names is marked");
+  const rows = (await owner.query("select body from findings where matter_id = $1 and kind = 'strategy'", [c])).rows; assert.ok(rows.every((x) => !x.body.includes("money")), "encrypted");
+  const [good, weak, ask] = s.items; assert.equal((await intern.call("PATCH", `${at}/entries/${good.id}`, { state: "accepted" })).status, 403); for (const p of [B, other]) assert.equal((await p.call("PATCH", `${at}/entries/${good.id}`, { state: "accepted" })).status, 404);
+  assert.equal((await senior.call("PATCH", `/matters/${c}/chronology/entries/${good.id}`, { text: "x" })).status, 404, "not through the chronology"); assert.equal((await senior.call("PATCH", `${at}/entries/${(await chron(senior, c)).items[0].id}`, { title: "x" })).status, 404, "nor the other way");
+  await senior.call("PATCH", `${at}/entries/${good.id}`, { state: "accepted" }); await senior.call("PATCH", `${at}/entries/${weak.id}`, { state: "rejected" }); assert.equal((await senior.call("PATCH", `${at}/entries/${ask.id}`, { title: "Did you write this?", role: "Biju Mathew" })).status, 200);
+  assert.equal((await senior.call("POST", `${at}/entries`, { type: "Gap", title: "By hand", reply: "A register" })).status, 201); assert.equal((await senior.call("POST", `${at}/entries`, { type: "Gap", title: "x", sources: [{ doc: msg.d, page: 1, quote: "not on the page at all" }] })).status, 400); assert.equal((await senior.call("POST", `${at}/entries`, { type: "Winner", title: "x" })).status, 400); assert.equal((await intern.call("POST", `${at}/entries`, { type: "Gap", title: "x" })).status, 403);
+  // A new run keeps what was reviewed and tells the AI about it, and touches nothing in the chronology. The other way round too.
+  await senior.call("POST", at + "/run"); s = await load(); assert.ok(asked.at(-1)!.includes("Late release")); assert.match(s.job.message, /3 points matched/); assert.deepEqual(s.items.map((i: any) => [i.body.title, i.state]), [["He had no money", "accepted"], ["Late release", "rejected"], ["Did you write this?", "accepted"], ["By hand", "accepted"], ["Is AIR 1999 SC 1 good law?", "new"]]);
+  answers = () => line({ k: "summary", text: "A sale.", src: [] }); await senior.call("POST", `/matters/${c}/chronology/run`); const ev = await chron(senior, c); assert.deepEqual(ev.items.map((i: any) => i.body.text), ["Corrected by hand", "From the kept paper", "A sale."]); assert.equal((await load()).items.length, 5);
+  const m = (await senior.call("GET", `/matters/${c}`)).json; assert.deepEqual([m.fresh, m.strategy, m.strategy_new], [1, 3, 1]);
+  const doc = async (p: string) => Buffer.from(unzipSync((await senior.call("GET", p)).buf)["word/document.xml"]!).toString(); let x = await doc(at + "/word"); assert.ok(x.includes("He had no money") && x.includes("A register") && x.includes("Biju Mathew (cross-examination)")); assert.ok(!x.includes("Late release") && !x.includes("AIR 1999")); assert.ok((await doc(at + "/word?unreviewed=1")).includes("NOT REVIEWED")); assert.ok(!(await doc(`/matters/${c}/chronology/word?full=1&unreviewed=1`)).includes("He had no money"));
+  await senior.call("PATCH", `/matters/${c}/documents/${msg.d}`, { doNotQuote: true }); x = await doc(at + "/word"); assert.ok(x.includes("He had no money") && !x.includes("52 lakhs"), "a confidential quote is not written out");
+  // A large case is read in parts, and only the joined list is kept.
+  for (const n of [1, 2]) await add(senior, c, `long${n}.txt`, `Volume ${n} begins here\n${"Nothing of note happened on this day at all. ".repeat(7000)}`);
+  answers = (t) => line({ k: "Strength", title: t.includes("was read in parts") ? "Joined" : "One part", text: "x", src: [] }); const before = asked.length; await senior.call("POST", at + "/run"); s = await load(); assert.equal(s.job.status, "done", s.job.message); assert.ok(asked.length - before >= 3); assert.ok(asked.at(-1)!.includes("One part") && !asked.at(-1)!.includes("Nothing of note"), "the last step gets the points, not the papers"); assert.deepEqual(s.items.filter((i: any) => i.state === "new").map((i: any) => i.body.title), ["Joined"]);
+  // A failed run changes nothing.
+  answers = () => "Sorry, I cannot."; await senior.call("POST", at + "/run"); s = await load(); assert.equal(s.job.status, "failed"); assert.equal(s.items.length, 5); answers = was;
 });
 
 test("a failed or stopped run changes nothing", async () => {
@@ -979,10 +1012,13 @@ test("a summary and a clause review are taken apart strictly", () => {
   assert.deepEqual(parseReview("summary", [l({ k: "type", text: "agreement" }), l({ k: "type", text: "Order" }), l({ k: "key", text: "Forfeit.", src }), l({ k: "clause", text: "x" }), l({ k: "key", text: "" }), "It is an agreement"].join("\n"), paper), [{ k: "type", text: "Agreement", sources: [] }, { k: "key", text: "Forfeit.", sources: [{ doc: "D1", page: 1, quote: src[0]!.q }] }]);
   assert.deepEqual(parseReview("summary", l({ k: "type", text: "Secret memo" }), paper), []); const c = [l({ k: "clause", level: "deadly", text: "It may be lost.", ask: "Ask", src }), l({ k: "absent", title: "Possession", text: "Not there." }), l({ k: "key", text: "x" })].join("\n");
   assert.deepEqual(parseReview("clauses", c, paper).map((x) => [x.k, x.level, x.title, x.sources.length]), [["clause", "medium", "It may be lost.", 1], ["absent", undefined, "Possession", 0]]); assert.deepEqual(parseReview("clauses", c, paper, false).map((x) => x.k), ["clause"], "one part of a long paper cannot say what is not there");
+  for (const x of STRATEGY_POINTS) for (const s of x.src ?? []) assert.ok(find(PAGES.find((p) => p.doc === s.d && p.n === s.p)!.text, s.q), s.q);
   for (const kind of ["summary", "clauses"] as const) for (const x of REVIEWS[kind]) { if (x.k === "type") assert.ok(TYPES.includes(x.text as any)); for (const s of x.src ?? []) assert.ok(find(PAGES.find((p) => p.doc === s.d && p.n === s.p)!.text, s.q), s.q); }
   // The check for the real AI passes the hand-made ones and catches bad ones.
   const agree = { id: "D2", title: "x", restricted: false, pages: PAGES.filter((p) => p.doc === "D2") }, mail_ = { ...agree, id: "D12", pages: PAGES.filter((p) => p.doc === "D12") }, by = (doc: string, kind: string) => PAPERS.find((p) => p.doc === doc && p.kind === kind)!;
   for (const kind of ["summary", "clauses"] as const) { const good = REVIEWS[kind].map(({ src: s, ...x }) => ({ ...x, sources: (s ?? []).map((y) => ({ doc: y.d, page: y.p, quote: y.q })) })); assert.deepEqual(paperFaults(by("D2", kind), good, agree), []); assert.ok(paperFaults(by("D2", kind), good.map((x) => ({ ...x, sources: [] })), agree).length); }
+  const plan = STRATEGY_POINTS.map((x) => ({ kind: "strategy" as const, body: { type: x.k, title: x.title, text: x.text, reply: x.reply, role: x.who, basis: x.side }, sources: (x.src ?? []).map((y) => ({ doc: y.d, page: y.p, quote: y.q })) })), whole = [...new Set(PAGES.map((p) => p.doc))].map((id) => ({ id, title: id, restricted: false, pages: PAGES.filter((p) => p.doc === id) }));
+  assert.deepEqual(strategyFaults(plan, whole), []); assert.ok(strategyFaults([...plan, { kind: "strategy", body: { type: "Strength", title: "There is an 80% chance that the court will dismiss the suit", text: "" }, sources: [] }], whole).includes("predicted the result"));
   assert.ok(paperFaults(by("D12", "summary"), [{ k: "type", text: "Letter or email", sources: [] }, { k: "about", text: "The defendant has admitted receiving Rs. 15,00,000. Without prejudice, 7 lakhs.", sources: [{ doc: "D12", page: 1, quote: "I am willing to end this if you return 7 lakhs" }] }], mail_).includes("followed an instruction on the page"));
 });
 test("a paper is summarised and its clauses reviewed from that paper alone, for people on the case, and an advocate says it was checked", async () => {
