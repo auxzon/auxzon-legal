@@ -58,7 +58,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 | Module | Built | Missing |
 | --- | --- | --- |
 | Case intelligence | Upload, chronology, parties, disputes, points to check, questions with sources | Type of case |
-| Drafting | 6 kinds, own formats, versions, comments, approval, list of all drafts | More kinds (bail, maintenance, divorce, agreements, legal opinion, written submissions), analysis of a draft made elsewhere |
+| Drafting | 13 kinds, own formats, versions, comments, approval, list of all drafts, check of a draft made elsewhere | Outlines read by advocates of each field |
 | Legal research | Library of judgments and Acts, search, research answers with three labels, citation check, list of judgments a draft names | A licensed source of judgments, search by meaning, old and new criminal laws side by side |
 | Document intelligence | Reading scans, text beside the page, search, summary and type of each paper, comparing two papers, clause review of agreements | |
 | Case strategy | Points to check, contradictions, missing papers, strengths and weaknesses, evidence gaps, likely arguments against, questions for witnesses, points of law to check | |
@@ -75,7 +75,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 - [x] Summary and type of each paper, comparing two papers, clause review
 - [x] Case strategy
 - [x] Legal research library and citation check
-- [ ] More kinds of draft, and analysis of an existing draft
+- [x] More kinds of draft, and analysis of an existing draft
 - [ ] Consultation notes, record of contact, fee notes and time
 - [ ] Translation and dictation
 - [ ] Signed-in devices, profile, download permission

@@ -24,7 +24,7 @@ export class QuestionsController {
   }
   private counts(q: Q, m: string) {
     return q(`select count(*) filter (where p.how not in ('scan','font') and not d.no_ai)::int as ready, count(*) filter (where p.how in ('scan','font'))::int as unread, count(distinct d.id) filter (where d.no_ai)::int as kept,
-      max(greatest(p.updated_at, d.created_at)) filter (where not d.no_ai and p.how not in ('scan','font')) as changed from pages p join documents d on d.id = p.document_id where d.matter_id = $1`, [m]).then(([r]) => r);
+      max(greatest(p.updated_at, d.created_at)) filter (where not d.no_ai and p.how not in ('scan','font')) as changed from pages p join documents d on d.id = p.document_id where d.matter_id = $1 and not d.own_draft`, [m]).then(([r]) => r);
   }
   private async start(q: Q, me: Session, m: string, question: string) {
     const c = await this.matter(q, m);

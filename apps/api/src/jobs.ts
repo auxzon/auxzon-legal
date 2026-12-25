@@ -1,11 +1,11 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDeclined, AiDown, type Attempt, cost } from "./ai";
-import { askPrompt, Book, bytes, draftPrompt, Fact, Found, joinPrompt, lawPrompt, lawTermsPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseLaw, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, parseStrategy, reviewPrompt, ReviewLine, strategyPrompt, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
+import { askPrompt, Book, bytes, checkPrompt, draftPrompt, Fact, Found, joinPrompt, lawPrompt, lawTermsPrompt, Matter, named, orderPrompt, Paper, parse, parseCheck, parseAnswer, parseDraft, parseLaw, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, parseStrategy, reviewPrompt, ReviewLine, strategyPrompt, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
 import { Alerts } from "./alerts";
 import { Authorities, line } from "./authorities";
 import { audit, Db, Q, Who } from "./db";
 import { Findings, Item } from "./findings";
-import { ANSWERS, DraftKind, LABEL, OUTLINE } from "./outlines";
+import { ALONE, ANSWERS, ASIDE, DraftKind, LABEL, OUTLINE } from "./outlines";
 import { Plain, Reader } from "./reader";
 import { hearingFacts, Lang, letter } from "./letters";
 import { CONFIG, Config } from "./config";
@@ -15,7 +15,7 @@ import { Tally } from "./search";
 import { SPENT } from "./usage";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; authority_id: string | null; research_id: string | null; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "strategy" | "research"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; authority_id: string | null; research_id: string | null; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "check" | "strategy" | "research"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number; attempts?: Attempt[] }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
@@ -55,7 +55,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
       if (j.kind !== "extract") await this.within(who);
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "research" ? this.research(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : this.draft(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "research" ? this.research(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : j.kind === "check" ? this.check(j, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -137,7 +137,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const [matter] = await q("select title, case_number, court, side, about, ai_on_matter(id) as ok from matters where id = $1", [m]);
     if (!matter) throw new Plain("The person who asked for this no longer has access.");
     if (!matter.ok) throw new Stopped("Stopped: AI is not allowed for this case.");
-    const docs = await this.findings.papers(q, who, m), open = docs.filter((d) => d.ok), ids = new Map<string, string>(), papers: Paper[] = [];
+    const docs = (await this.findings.papers(q, who, m)).filter((d) => !d.own), open = docs.filter((d) => d.ok), ids = new Map<string, string>(), papers: Paper[] = [];
     for (const d of open) if (d.pages.length) { const id = `D${papers.length + 1}`; ids.set(id, d.id); papers.push({ id, title: d.title, restricted: d.restricted, pages: d.pages }); }
     if (!papers.length) throw new Plain("There is no text to work from yet. Add papers, or read the scanned pages first.");
     const allowed = (q: Q) => q("select ai_on_matter($1) and (select count(*) from documents d where d.id = any($2) and ai_may_read(d.id)) = $3 as ok", [m, [...ids.values()], ids.size]).then(([r]) => { if (!r.ok) throw new Stopped("Stopped: AI was turned off, or a paper was taken out, while this was running."); });
@@ -186,6 +186,33 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     await this.db.as(who, async (q) => { await allowed(q); await this.findings.review(q, who, j.matter_id, j.document_id, kind, kept.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: j.document_id })) })), unread); });
     await mark("running", { done: list.length, total: list.length });
     return "";
+  }
+
+  /** Checks a draft that was written elsewhere. It goes with the accepted entries and the paper it answers. The judgments it names are found here, not by AI. */
+  private async check(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const c = await this.db.as(who, async (q) => {
+      const [matter] = await q("select title, case_number, court, side, about, ai_may_read($2) as ok from matters where id = $1", [j.matter_id, j.document_id]); if (!matter) throw new Plain("The person who asked for this no longer has access.");
+      if (!matter.ok) throw new Stopped("Stopped: AI is no longer allowed for this paper.");
+      const [x] = await q("select check_as, check_answers from jobs where id = $1", [j.id]), kind = x.check_as as DraftKind, docs = await this.findings.papers(q, who, j.matter_id), d = docs.find((y) => y.id === j.document_id)!, answers: Paper[] = [];
+      if (!d.pages.length) throw new Plain("There is no text to read in this paper yet. Read its pages first.");
+      if (kind in ANSWERS) { const p = docs.find((y) => y.id === x.check_answers && y.ok); if (!p) throw new Plain("The paper being answered was deleted or kept from AI. Start the check again."); if (!p.pages.length || p.unread) throw new Plain(`${p.title} has pages that are not read yet. Read them first.`); answers.push({ id: "D2", title: p.title, restricted: p.restricted, pages: p.pages }); }
+      // A draft proves nothing, so an entry that rests on one cannot be used to check it.
+      const given = new Map(docs.filter((y) => y.ok && !y.own && y.id !== d.id).map((y) => [y.id, y])), take = (await this.findings.load(q, who, j.matter_id)).filter((i) => i.state === "accepted" && ["event", "party", "dispute"].includes(i.kind)), may = take.filter((i) => !i.held && i.sources.every((s) => given.has(s.doc)));
+      const facts = may.map((i, n): Fact => ({ id: `F${n + 1}`, kind: i.kind, body: i.body, sources: i.sources.filter((s) => s.check !== "missing"), secret: i.sources.some((s) => s.doNotQuote) }));
+      const used = [...new Set([...may.flatMap((i) => i.sources.map((s) => s.doc)), ...(answers.length ? [x.check_answers as string] : [])])], all = [d.id, ...used];
+      const draft: Paper = { id: "D1", title: d.title, restricted: false, pages: d.pages }, ask = checkPrompt(matter as Matter, LABEL[kind], OUTLINE[kind], draft, facts, answers);
+      if (Buffer.byteLength(ask.text) > 2 * WHOLE) throw new Plain("There is too much text to check in one go. Split the draft, or reject events that do not matter.");
+      const allowed = (q: Q) => q("select (select count(*) from documents d where d.matter_id = $1 and d.id = any($2) and ai_may_read(d.id)) = $3 as ok", [j.matter_id, all, all.length]).then(([r]) => { if (!r.ok) throw new Stopped("Stopped: AI was turned off, or a paper was taken out, while this was running."); });
+      await audit(q, who, "ai.check_sent", { matterId: j.matter_id, detail: { entries: facts.length, papers: [draft, ...answers].map((p) => p.title), count: [draft, ...answers].reduce((n, p) => n + p.pages.length, 0), model: ai.model } });
+      return { ask, draft, facts, answers, used, allowed, matter, unread: d.unread, left: take.length - may.length, answered: x.check_answers as string, look: { as: kind, answers: answers[0]?.title ?? "", entries: facts.length } };
+    });
+    this.stop.signal.throwIfAborted();
+    const r = await this.write(ai, who, c.ask), lines = parseCheck(r.text, c.draft, c.facts, c.answers); await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, attempts: r.attempts });
+    if (!lines.length || r.cut) throw new Plain("The AI gave no usable answer. Please try again.");
+    const place = new Map([["D1", j.document_id], ["D2", c.answered]]), other = lines.find((l) => l.k === "none"), kept = other ? [other] : [...lines, ...named(c.draft, c.matter.title)];
+    await this.db.as(who, async (q) => { await c.allowed(q); await this.findings.review(q, who, j.matter_id, j.document_id, "check", kept.map((l) => ({ ...l, sources: l.sources.map((s) => ({ doc: place.get(s.doc) ?? s.doc, page: s.page, quote: s.quote })) })), c.unread, c.look, c.used); });
+    return c.left ? `${c.left} accepted ${c.left === 1 ? "entry was" : "entries were"} left out, because a paper behind ${c.left === 1 ? "it is" : "them is"} kept from AI, was deleted, or is itself a draft.` : "";
   }
 
   /** Drafts a message to the client from what people have entered about the hearing. No paper is sent, and nothing goes to the client from here. */
@@ -284,7 +311,8 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
       const docs = await this.findings.papers(q, who, j.matter_id), open = new Map(docs.filter((x) => x.ok && !x.restricted).map((x) => [x.id, x])), used = new Set<string>();
       const take = (await this.findings.load(q, who, j.matter_id)).filter((i) => i.state === "accepted" && ["event", "party", "dispute"].includes(i.kind)), may = take.filter((i) => !i.held && i.sources.every((s) => open.has(s.doc)));
       const facts = may.map((i, n): Fact => ({ id: `F${n + 1}`, kind: i.kind, body: i.body, sources: i.sources.filter((s) => s.check !== "missing") }));
-      if (!facts.some((f) => f.kind === "event")) throw new Plain("No accepted event can be used. Accept events on the Chronology page first.");
+      const k = await this.findings.key(q, who, j.matter_id), kind = d.kind as DraftKind, note = k.openText(`n/${d.id}`, d.note);
+      if (!facts.some((f) => f.kind === "event") && !(ALONE.includes(kind) && note)) throw new Plain("No accepted event can be used. Accept events on the Chronology page first.");
       for (const f of facts) for (const s of f.sources) used.add(s.doc);
       const answers: Paper[] = [];
       if (d.kind in ANSWERS) {
@@ -293,8 +321,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
         used.add(p.id); answers.push({ id: "D1", title: p.title, restricted: false, pages: p.pages });
       }
       const allowed = (q: Q) => q("select ai_on_matter($1) and (select count(*) from documents d where d.id = any($2) and ai_may_read(d.id) and not d.do_not_quote) = $3 as ok", [j.matter_id, [...used], used.size]).then(([r]) => { if (!r.ok) throw new Stopped("Stopped: AI was turned off, or a paper was taken out, while this was running."); });
-      const k = await this.findings.key(q, who, j.matter_id), kind = d.kind as DraftKind;
-      const ask = draftPrompt(matter as Matter, LABEL[kind], d.standard ? OUTLINE[kind] : this.vault.openFormat(j.firm_id, d.format_id, d.format), facts, answers, k.openText(`n/${d.id}`, d.note));
+      const ask = draftPrompt(matter as Matter, LABEL[kind], d.standard ? OUTLINE[kind] : this.vault.openFormat(j.firm_id, d.format_id, d.format), facts, answers, note, ASIDE[kind]);
       if (Buffer.byteLength(ask.text) > 2 * WHOLE) throw new Plain("There is too much text for one draft. Answer a shorter paper, or reject events that do not matter.");
       await audit(q, who, "ai.draft_sent", { matterId: j.matter_id, detail: { entries: facts.length, papers: answers.map((p) => p.title), count: answers.reduce((n, p) => n + p.pages.length, 0), model: ai.model } });
       return { id: d.id as string, facts, answers, answersId: d.answers_id as string, allowed, ask, left: take.length - may.length };

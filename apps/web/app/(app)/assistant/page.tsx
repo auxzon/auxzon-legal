@@ -1,5 +1,5 @@
 "use client";
-import { CalendarCheck, FilePen, FileSearch, GitCompareArrows, Lightbulb, ListChecks, ListOrdered, ScanText, Send, ShieldCheck, Sparkles } from "lucide-react";
+import { CalendarCheck, FileCheck, FilePen, FileSearch, GitCompareArrows, Lightbulb, ListChecks, ListOrdered, ScanText, Send, ShieldCheck, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -9,7 +9,8 @@ import { api, Empty, Head, Loading, Problem, Select, useAction, useMe } from "@/
 const TOOLS: [string, string, typeof Send, string, string][] = [
   ["Chronology", "Dates, parties, disputes and points to check, each with its page.", ListOrdered, "chronology", ""],
   ["Plan the strategy", "Strengths, weaknesses, gaps, their arguments and questions for witnesses.", Lightbulb, "strategy", "amber"],
-  ["Draft a document", "Written statements, plaints, notices, affidavits and applications in your format.", FilePen, "drafts", "teal"],
+  ["Draft a document", "Pleadings, bail and family petitions, notices, agreements and opinions in your format.", FilePen, "drafts", "teal"],
+  ["Check a draft", "A draft written elsewhere against the papers: what differs, what is unsupported, what is left out.", FileCheck, "drafts?check=1", "teal"],
   ["Read a court order", "The next date and what must be done, for you to confirm.", CalendarCheck, "hearings", ""],
   ["Read scanned pages", "Scans and old Malayalam fonts turned into text beside the page.", ScanText, "documents", ""],
   ["Summarise papers", "What each paper is, what it says and what seems to be missing from it.", FileSearch, "documents", "teal"],

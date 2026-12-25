@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Bill, Billing } from "@/lib/billing";
 import { Badge, Head, Loading, Panel, Problem } from "@/lib/ui";
 
-const KINDS = [["transcribe", "Pages read"], ["chronology", "Chronologies"], ["answer", "Questions"], ["draft", "Drafts"], ["order", "Orders read"], ["update", "Messages"], ["summary", "Summaries"], ["clauses", "Clause reviews"], ["strategy", "Strategies"], ["research", "Law questions"]] as const;
+const KINDS = [["transcribe", "Pages read"], ["chronology", "Chronologies"], ["answer", "Questions"], ["draft", "Drafts"], ["order", "Orders read"], ["update", "Messages"], ["summary clauses check", "Paper reviews"], ["strategy", "Strategies"], ["research", "Law questions"]] as const;
 const gb = (n: number) => (n < 1e9 ? size(n) : `${(+(n / 1e9).toFixed(1)).toLocaleString("en-IN")} GB`);
 const name = (m: string) => new Date(m + "T00:00:00Z").toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 
@@ -24,6 +24,6 @@ export default function Usage() {
       <p className="soft">{over ? "AI work has stopped until next month. Contact Auxzon if you need more before then." : "When it is used up, AI work stops until next month. Partners get an email at 80% and when it is gone."} Papers, search, hearings, tasks and existing drafts are not affected.</p>
       <p className="soft">Long papers use more of the allowance than short ones, so the numbers below do not add up to a fixed share.</p></div></Panel>
     <Panel title="AI work by month" flush><div className="grid"><table className="tight wraps"><thead><tr><th>Month</th>{KINDS.map(([k, l]) => <th key={k} className="num">{l}</th>)}</tr></thead>
-      <tbody>{u.months.map((m: any) => <tr key={m.month}><td className="main">{name(m.month)}</td>{KINDS.map(([k, l]) => <td key={k} className="num" data-l={l}>{m[k]}</td>)}</tr>)}</tbody></table></div></Panel>
+      <tbody>{u.months.map((m: any) => <tr key={m.month}><td className="main">{name(m.month)}</td>{KINDS.map(([k, l]) => <td key={k} className="num" data-l={l}>{k.split(" ").reduce((n, x) => n + m[x], 0)}</td>)}</tr>)}</tbody></table></div></Panel>
   </>;
 }

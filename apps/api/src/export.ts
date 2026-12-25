@@ -32,7 +32,7 @@ export class Exporter {
     const { c, people, docs, items, parties, hearings, orders, reviews, strategy } = await this.db.as(me, async (q) => ({
       c: (await q("select id, title, case_number, court, side, about, status, restricted, ai_allowed, created_at, closed_at from matters where id = $1", [m]))[0],
       people: await q("select u.name, u.email, u.role from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
-      docs: await q("select d.id, d.title, d.type, d.filename, d.mime, d.size, d.sha256, d.file_key, d.do_not_quote, d.no_ai, d.created_at, u.name as uploaded_by from documents d join users u on u.id = d.uploaded_by where d.matter_id = $1 order by d.created_at, d.id", [m]),
+      docs: await q("select d.id, d.title, d.type, d.filename, d.mime, d.size, d.sha256, d.file_key, d.do_not_quote, d.no_ai, d.own_draft, d.created_at, u.name as uploaded_by from documents d join users u on u.id = d.uploaded_by where d.matter_id = $1 order by d.created_at, d.id", [m]),
       items: await this.findings.load(q, me, m), orders: await this.findings.orders(q, me, m), reviews: await this.findings.reviews(q, me, m), strategy: await this.findings.load(q, me, m, ["strategy"]),
       parties: await q("select case when p.client_id is null then 'opponent' else 'client' end as side, coalesce(c.name, p.name) as name, c.phone, c.email, c.address, c.note from parties p left join clients c on c.id = p.client_id where p.matter_id = $1 order by p.client_id is null, p.created_at, p.id", [m]),
       hearings: await q("select on_date::text as date, to_char(at, 'HH24:MI') as time, purpose, place, result from hearings where matter_id = $1 order by on_date, at, id", [m]),

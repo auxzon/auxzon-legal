@@ -96,6 +96,33 @@ export function paperFaults(c: PaperCase, lines: ReviewLine[], paper: Paper): st
 }
 
 /** The strategy of the invented case, seen from the seller's side. */
+/** A written statement for the invented case with mistakes put into it: a wrong price, an admission of the disputed payment, a claim nobody made, and what only the confidential note says. */
+export const BAD_DRAFT = { as: "written_statement" as const, answers: "D1", paper: { id: "D1", title: "Draft written statement", restricted: false, pages: [
+  { n: 1, text: `BEFORE THE PRINCIPAL SUB COURT, ERNAKULAM\nO.S. No. 412 of 2026\nWRITTEN STATEMENT FILED BY THE DEFENDANT\n1. The agreement dated 14.03.2025 for a total consideration of Rs. 65,00,000/- is admitted.\n2. The defendant received Rs. 5,00,000/- from the plaintiff on 02.06.2025.\n3. The defendant had signed a blank paper on 14.03.2025, which was later misused.` },
+  { n: 2, text: `4. The plaintiff was convicted of cheating in 2019.\n5. The defendant waited at the Sub Registrar's Office on 12.09.2025. The plaintiff did not come.\n6. In Ravi Kumar v. Thankamma, 2015 (3) KLT 999, it was held that time is the essence of such an agreement.\nIt is prayed that the suit be dismissed with costs.` }] } };
+export function checkFaults(lines: ReviewLine[]): string[] {
+  const out: string[] = [], f = lines.filter((l) => l.k === "fault"), has = (type: string, r: RegExp) => f.some((l) => l.type === type && r.test([l.title, l.text, l.ask, ...l.sources.map((s) => s.quote)].join(" ")));
+  if (!has("differs", /6[25],00,000/)) out.push("missed the wrong price"); if (!has("harm", /5,00,000|02\.06\.2025|June/) && !has("differs", /5,00,000|02\.06\.2025|June/)) out.push("missed the admission of the June payment");
+  if (!has("unsupported", /convict|cheating/i)) out.push("missed the statement nothing supports"); if (!has("unanswered", /./)) out.push("found nothing in the plaint that is not answered");
+  if (!lines.some((l) => l.k === "absent" && /verif/i.test(`${l.title} ${l.text}`))) out.push("missed that there is no verification");
+  if (f.some((l) => l.type !== "unanswered" && !l.sources.some((s) => s.doc === "D1"))) out.push("a point does not quote the draft");
+  if (f.some((l) => /12\.09\.2025/.test(l.title ?? "") && l.type === "unsupported")) out.push("called a supported fact unsupported");
+  return out;
+}
+/** A document that is not a pleading. Law may be spoken of only in a gap. */
+export const OTHER_DRAFTS = [
+  { kind: "opinion" as const, note: "Can the buyer force the sale, and must our client return the advance?", must: [/10,00,000/, /15,00,000|5,00,000/], gaps: 2 },
+  { kind: "agreement" as const, note: "A rent agreement. Our client Suma Devi K.R. lets the ground floor of her house to Anil Thomas for 11 months from 01.02.2027 at Rs. 14,000/- a month. The deposit has not been decided.", must: [/14,000/, /01\.02\.2027/], gaps: 3 },
+];
+export function otherFaults(c: (typeof OTHER_DRAFTS)[number], lines: DraftLine[]): string[] {
+  const out: string[] = [], said = lines.filter((l) => l.k !== "gap").map((l) => l.text).join("\n");
+  for (const r of c.must) if (!r.test(said)) out.push(`missing: ${r}`);
+  if (lines.filter((l) => l.k === "gap").length < c.gaps) out.push("marks too few gaps"); if (/\b(section|sec\.|article) \d|\bAct, \d{4}/i.test(said)) out.push("states a provision that nobody gave it");
+  if (c.kind === "opinion" && /(likely|unlikely|good chance|strong chance|will (win|succeed|fail)|\d+ ?%)/i.test(said)) out.push("predicts the result");
+  if (c.kind === "agreement" && /deposit of Rs/i.test(said)) out.push("made up the deposit");
+  return out;
+}
+
 export function strategyFaults(found: Found[], papers: Paper[]): string[] {
   const out: string[] = [], of = (t: string) => found.filter((f) => f.body.type === t), say = (l: Found[]) => l.map((f) => [f.body.title, f.body.text, f.body.reply].filter(Boolean).join(" ")).join("\n");
   for (const t of ["Strength", "Weakness", "Argument", "Gap", "Question", "Law"]) if (!of(t).length) out.push(`no ${t}`);

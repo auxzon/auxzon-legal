@@ -215,3 +215,5 @@ dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
 .viewer + .panel { margin-top: 20px; } .panel + p.soft { margin-top: 16px; } input[type=file]::file-selector-button { font: inherit; font-weight: 600; margin-right: 12px; padding: 7px 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; } .asker .row > p { max-width: 80ch; font-size: 13px; }
 @media (max-width: 640px) { .picks { width: 100%; } .picks .field { flex: 1; display: grid; gap: 4px; } .picks select { min-width: 0; width: 100%; } }
 table.wraps th { white-space: normal; } table.wraps :is(th, td).num { padding-inline: 8px; } table.wraps tr > :last-child { padding-right: 18px; }
+/* What a check of a draft found: the words of the draft, then what they were compared with. */
+.entry .lead { margin: 12px 0 -4px; font-size: 12px; font-weight: 600; color: var(--soft); } .bar.inset { margin: 0; padding: 12px 18px; } .bar.inset .seg { flex-wrap: wrap; } .bar.inset + .entry { border-top: 1px solid var(--line); }
