@@ -1,6 +1,7 @@
 import type { Verified } from "./citations";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
+import { KINDS } from "./analysis";
 import type { Body, DraftLine, Found, Kind, Line, OrderLine, ReviewLine, Source } from "./analysis";
 import { Q, Who } from "./db";
 import { dateOn, datesIn, find, flat } from "./quotes";
@@ -140,11 +141,12 @@ export class Findings {
     });
   }
 
-  async load(q: Q, who: Who, m: string): Promise<Item[]> {
-    const rows = await q("select f.id, f.kind, f.held, f.body, f.first_body, f.origin, f.state, f.reviewed_at, u.name from findings f left join users u on u.id = coalesce(f.reviewed_by, case when f.origin = 'person' then f.made_by end) where f.matter_id = $1 order by f.created_at, f.id", [m]);
+  /** The chronology, unless other kinds are asked for. Strategy is loaded only by name, so that it cannot slip into a draft or a list of dates. */
+  async load(q: Q, who: Who, m: string, kinds: readonly Kind[] = KINDS): Promise<Item[]> {
+    const rows = await q("select f.id, f.kind, f.held, f.body, f.first_body, f.origin, f.state, f.reviewed_at, u.name from findings f left join users u on u.id = coalesce(f.reviewed_by, case when f.origin = 'person' then f.made_by end) where f.matter_id = $1 and f.kind = any($2) order by f.created_at, f.id", [m, kinds]);
     if (!rows.length) return [];
     const k = await this.key(q, who, m), { by, shown } = await this.check(q, who, m, await q(`select s.id, s.finding_id as owner, s.document_id, s.n, s.quote, d.title, d.file_key, d.do_not_quote from finding_sources s
-      join findings f on f.id = s.finding_id join documents d on d.id = s.document_id where f.matter_id = $1 order by s.ord`, [m]));
+      join findings f on f.id = s.finding_id join documents d on d.id = s.document_id where f.matter_id = $1 and f.kind = any($2) order by s.ord`, [m, kinds]));
     const items = rows.map((r): Item => { const body = k.open(r.id, r.body); return { id: r.id, kind: r.kind, body, first: r.first_body && k.open(r.id, r.first_body), origin: r.origin, state: r.state, held: r.held, by: r.name, at: r.reviewed_at, dateSeen: !body.date || dateOn(shown.get(r.id) ?? "", body.date), sources: by.get(r.id) ?? [] }; });
     return items.map((x, i) => ({ x, i })).sort((a, b) => (a.x.body.date || "9999").localeCompare(b.x.body.date || "9999") || a.i - b.i).map((e) => e.x); // undated last
   }
@@ -173,28 +175,35 @@ export class Findings {
       if (!find(this.vault.openPage({ firm: who.firmId, matter: m, doc: s.doc }, p.file_key, s.page, p.body), s.quote)) throw new BadRequestException(`Those words are not on page ${s.page} of ${p.title}. Copy at least 8 letters exactly as they appear in the page text.`);
     }
   }
-  async change(q: Q, who: Who, m: string, id: string, edit: (old: Body) => Body | null, state?: string) {
+  /** How many sources an entry of these kinds has. */
+  async cites(q: Q, m: string, id: string, kinds: readonly Kind[] = KINDS) {
+    const [f] = await q("select (select count(*)::int from finding_sources s where s.finding_id = f.id) as n from findings f where id = $1 and matter_id = $2 and kind = any($3)", [id, m, kinds]);
+    if (!f) throw new NotFoundException(GONE); return f.n as number;
+  }
+  async change(q: Q, who: Who, m: string, id: string, edit: (old: Body, kind: Kind) => Body | null, state?: string) {
     const [r] = await q("select body, first_body, kind from findings where id = $1 and matter_id = $2 for update", [id, m]);
-    if (!r) throw new NotFoundException("This entry is no longer here. A new run may have replaced it.");
-    const k = await this.key(q, who, m), old = k.open(id, r.body), next = edit(old), changed = next && JSON.stringify(next) !== JSON.stringify(old);
+    if (!r) throw new NotFoundException(GONE);
+    const k = await this.key(q, who, m), old = k.open(id, r.body), next = edit(old, r.kind), changed = next && JSON.stringify(next) !== JSON.stringify(old);
     await q("update findings set body = $2, first_body = $3, state = $4, reviewed_by = $5, reviewed_at = now() where id = $1", [id, changed ? k.seal(id, next) : r.body, changed ? r.first_body ?? r.body : r.first_body, state ?? "accepted", who.userId]);
     return r.kind as Kind;
   }
   /** What no person has reviewed gives way to the new run. What they have reviewed stays, and is not suggested twice. */
-  async replace(q: Q, who: Who, m: string, fresh: Found[]) {
-    await q("delete from findings where matter_id = $1 and origin = 'ai' and state = 'new' and first_body is null", [m]);
-    const kept = await this.load(q, who, m), keep = fresh.filter((f) => !kept.some((k) => same(k, f)));
+  async replace(q: Q, who: Who, m: string, fresh: Found[], kinds: readonly Kind[] = KINDS) {
+    await q("delete from findings where matter_id = $1 and kind = any($2) and origin = 'ai' and state = 'new' and first_body is null", [m, kinds]);
+    const kept = await this.load(q, who, m, kinds), keep = fresh.filter((f) => !kept.some((k) => same(k, f)));
     await this.add(q, who, m, "ai", keep);
     return { added: keep.length, known: fresh.length - keep.length };
   }
 }
 
+const GONE = "This entry is no longer here. A new run may have replaced it.";
 function same(k: Item, f: Found) {
   if (k.kind !== f.kind) return false;
   if (f.kind === "summary") return k.state === "accepted";
   const was = k.first ?? k.body, eq = (a = "", b = "") => flat(a).out === flat(b).out;
   if (f.kind === "party") return eq(was.text, f.body.text) || eq(k.body.text, f.body.text);
   if (f.kind === "event" && was.date !== f.body.date && k.body.date !== f.body.date) return false;
+  if (f.kind === "strategy") return was.type === f.body.type && (eq(was.title, f.body.title) || eq(k.body.title, f.body.title)); // two points may well rest on the same words
   if (f.kind === "point" && was.type !== f.body.type) return false;
   if (eq(was.title ?? was.text, f.body.title ?? f.body.text)) return true;
   return k.sources.some((a) => f.sources.some((b) => { const x = flat(a.quote).out, y = flat(b.quote).out; return a.doc === b.doc && a.page === b.page && (x.includes(y) || y.includes(x)); }));

@@ -28,6 +28,17 @@ export function word(m: { title: string; case_number: string; court: string }, i
   return pack(`${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="900" w:right="700" w:bottom="900" w:left="700" w:header="500" w:footer="500" w:gutter="0"/></w:sectPr>`, `<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Nirmala UI"/><w:sz w:val="22"/><w:szCs w:val="22"/>`);
 }
 
+const PLAN: [string, string, string][] = [["Strength", "What helps us", ""], ["Weakness", "What hurts us", "How to meet it"], ["Argument", "What the other side may argue", "Possible answer"], ["Gap", "What is not proved yet", "What could prove it"], ["Law", "Points of law to check", ""]];
+export function strategyNote(m: { title: string; case_number: string; court: string; side: string }, items: Item[]) {
+  const of = (k: string) => items.filter((i) => i.body.type === k), ask = of("Question"), who = [...new Set(ask.map((i) => `${i.body.basis}/${i.body.role || "Not named"}`))];
+  const body = [par(run(m.title, B + '<w:sz w:val="32"/>')), par(run([m.case_number, m.court, m.side && `For: ${m.side}`].filter(Boolean).join(", "), GREY)),
+    par(run("Case strategy. Confidential, for the office only. It helps the advocate to think the case through. It does not predict the result.", '<w:i/><w:color w:val="B3261E"/>')),
+    ...PLAN.flatMap(([k, title, reply]) => of(k).length ? [head(title), ...of(k).flatMap((i) => [par(unread(i) + run(i.body.title ?? "", B), "<w:keepNext/>"), ...(i.body.text ? [par(run(i.body.text))] : []), ...(reply && i.body.reply ? [par(run(`${reply}: `, B) + run(i.body.reply))] : []), par(run(src(i), GREY))])] : []),
+    ...who.flatMap((w) => { const list = ask.filter((i) => `${i.body.basis}/${i.body.role || "Not named"}` === w), [side, ...name] = w.split("/"); return [head(`Questions for ${name.join("/")} (${side === "ours" ? "our witness" : "cross-examination"})`), ...list.flatMap((i, n) => [par(unread(i) + run(`${n + 1}. ${i.body.title}`, B), "<w:keepNext/>"), ...(i.body.text ? [par(run(i.body.text))] : []), par(run(src(i), GREY))])]; }),
+  ].join("");
+  return pack(`${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1000" w:right="1100" w:bottom="1000" w:left="1100" w:header="500" w:footer="500" w:gutter="0"/></w:sectPr>`, `<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Nirmala UI"/><w:sz w:val="22"/><w:szCs w:val="22"/>`);
+}
+
 /** A Word file from its parts. `more` adds files that the text refers to, by name. */
 function pack(body: string, font: string, more: { name: string; type: string; xml: string; png?: string }[] = []) {
   const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"', H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', T = "application/vnd.openxmlformats-officedocument.wordprocessingml", R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", P = "http://schemas.openxmlformats.org/package/2006";

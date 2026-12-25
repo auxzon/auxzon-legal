@@ -1,9 +1,9 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDeclined, AiDown, type Attempt, cost } from "./ai";
-import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, reviewPrompt, ReviewLine, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
+import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, parseStrategy, reviewPrompt, ReviewLine, strategyPrompt, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
 import { Alerts } from "./alerts";
 import { audit, Db, Q, Who } from "./db";
-import { Findings } from "./findings";
+import { Findings, Item } from "./findings";
 import { ANSWERS, DraftKind, LABEL, OUTLINE } from "./outlines";
 import { Plain, Reader } from "./reader";
 import { hearingFacts, Lang, letter } from "./letters";
@@ -12,7 +12,7 @@ import { Mail } from "./mail";
 import { SPENT } from "./usage";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "strategy"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number; attempts?: Attempt[] }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
@@ -52,7 +52,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
       if (j.kind !== "extract") await this.within(who);
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : this.draft(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -286,5 +286,29 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     await mark("running", { done: steps, total: steps });
     const s = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
     return [cut && "The answer was cut short, so events may be missing.", skipped && `${s(skipped, "unread page")} left out.`, kept && `${s(kept, "paper")} kept from AI left out.`, known && `${s(known, "item")} matched something you had already reviewed.`].filter(Boolean).join(" ");
+  }
+
+  /** Strengths, weaknesses, gaps, arguments, questions and points of law. What people accepted in the chronology goes with the papers, so that their corrections count. */
+  private async strategy(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const { matter, papers, ids, skipped, kept, allowed, facts, known } = await this.db.as(who, async (q) => {
+      const c = await this.bundle(q, who, j.matter_id); if (!c.matter.side.trim()) throw new Plain("Write which side you act for first, in the case details on the Overview page.");
+      // An entry that rests on a paper kept from AI stays here too.
+      const given = new Set(c.ids.values()), may = (i: Item) => !i.held && i.sources.every((s) => given.has(s.doc)), items = (await this.findings.load(q, who, j.matter_id, ["event", "party", "dispute", "strategy"])).filter((i) => i.state !== "new" && may(i));
+      await this.log(q, who, j, c.papers, ai.model); return { ...c, facts: items.filter((i) => i.kind !== "strategy" && i.state === "accepted") as Found[], known: items.filter((i) => i.kind === "strategy") as Found[] };
+    });
+    const list = parts(papers), steps = list.length > 1 ? list.length + 1 : 1; let found: Found[] = [], cut = false;
+    for (let i = 0; i < steps; i++) {
+      await mark("running", { done: i, total: steps });
+      await this.db.as(who, allowed); this.stop.signal.throwIfAborted();
+      const last = steps > 1 && i === list.length, r = await this.write(ai, who, last ? strategyPrompt(matter, [], facts, known, undefined, found) : strategyPrompt(matter, list[i]!, facts, known, steps > 1 ? [i + 1, list.length] : undefined));
+      await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, attempts: r.attempts });
+      const got = parseStrategy(r.text, papers); cut ||= r.cut; found = last ? got : [...found, ...got];
+    }
+    if (!found.length) throw new Plain(known.length ? "The AI found nothing to add to what you have already reviewed. Nothing was changed." : "The AI gave no usable answer. Nothing was changed. Please try again.");
+    const { known: again } = await this.db.as(who, async (q) => { await allowed(q); return this.findings.replace(q, who, j.matter_id, found.map((f) => ({ ...f, sources: f.sources.map((s) => ({ ...s, doc: ids.get(s.doc)! })) })), ["strategy"]); });
+    await mark("running", { done: steps, total: steps });
+    const s = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+    return [cut && "The answer was cut short, so points may be missing.", skipped && `${s(skipped, "unread page")} left out.`, kept && `${s(kept, "paper")} kept from AI left out.`, again && `${s(again, "point")} matched something you had already reviewed.`].filter(Boolean).join(" ");
   }
 }

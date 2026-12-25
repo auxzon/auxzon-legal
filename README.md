@@ -22,6 +22,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Documents | PDF, Word, text and images up to 25 MB, encrypted before storage, "do not quote" flag |
 | Reading | Text page by page from PDF, Word and text files. Scans and old Malayalam fonts are spotted and can be read by AI, then checked beside the page picture |
 | Chronology | Events, points to check, parties, disputes and a summary, made by AI or by hand. Every quote is checked against its page. People accept, edit or reject each entry. Export to Word |
+| Strategy | Strengths and weaknesses, the other side's arguments, gaps in the evidence, questions for witnesses and points of law to check, seen from our side. An advocate accepts, edits or rejects each one. Export to Word |
 | Ask | Questions in English or Malayalam, answered only from the case's own papers with a checked source for each fact. Answers are kept for the people on the case |
 | Search | Finds pages by their words, in English or Malayalam, without AI |
 | Drafts | Written statement, plaint, notices, affidavit and interim application in the firm's own format, from accepted entries only. Sources for each paragraph, gaps marked, every version kept, comparison, comments, approval by a named advocate, export to Word and PDF |
@@ -88,7 +89,7 @@ docker compose exec postgres createdb -U auxzon_owner auxzon_test
 TEST_DATABASE_URL=postgres://auxzon_owner:dev-owner@localhost:5432/auxzon_test npm test
 ```
 
-To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client, summarise two papers, review the clauses of two and draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
+To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client, summarise two papers, review the clauses of two, work out a strategy and draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
 
 ```bash
 npm run eval
@@ -141,6 +142,7 @@ apps/api          NestJS API
   src/look.ts     What is taken from a firm's Word file besides its text
   src/pdf.ts      Drafts as PDF
   src/outlines.ts The standard outlines, for firms with no format of their own yet
+  src/strategy.ts Strengths, weaknesses, gaps, arguments, questions and points of law
   src/chronology.ts, word.ts  Running, reviewing and exporting
 apps/web          Next.js web app. It passes /api to the API, so the browser sees one site.
 deploy            One server: images, settings, the auxzon command and its test. See DEPLOY.md
@@ -437,6 +439,15 @@ Not done yet:
 - Page numbers of Word files follow the breaks Word last saved, so they can differ from a printed copy.
 - A scan with a poor hidden text layer from another program counts as read. Open the page and choose "Read this page with AI".
 - Reading accuracy on real scans, handwriting and Malayalam has not been measured yet.
+
+## Case strategy
+
+- A partner, senior or junior runs it on the Strategy page, or adds points by hand. The case must say which side we act for, and AI must be on for the case.
+- The text of the case's papers is sent, with the chronology entries and strategy points that people reviewed, so that AI follows their corrections and does not repeat what they rejected. Papers kept from AI, and entries that rest on them, are not sent.
+- Points are stored in `findings` as the kind `strategy`, with the same rules as the chronology: encrypted, each quote looked for on its page every time, and nothing that a person reviewed is replaced by a new run.
+- `Findings.load` leaves strategy out unless it is asked for by name, so it does not reach a draft, a message to a client, the list of dates or the case note.
+- AI is told not to predict the result, not to state the law and not to name judgments. A judgment that it names anyway is marked as not verified. A prediction is not caught by the app, only by `npm run eval`.
+- It has only been tested with a stand-in AI. No advocate has judged the quality of a real one.
 
 ## Known limits of the chronology
 
