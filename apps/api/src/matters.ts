@@ -31,14 +31,19 @@ export class MattersController {
 
   @Get()
   list(@Me() me: Session) {
-    return this.db.as(me, (q) => q(`select m.id, m.title, m.case_number, m.court, m.side, m.status, m.restricted, m.sample, m.updated_at, m.delete_after,
+    return this.db.as(me, (q) => q(`select m.id, m.title, m.case_number, m.court, m.side, m.status, m.restricted, m.sample, m.ai_allowed, m.updated_at, m.delete_after,
       (select count(*)::int from documents d where d.matter_id = m.id) as documents,
       exists (select 1 from matter_members x where x.matter_id = m.id and x.user_id = $1) as mine,
       (select coalesce(jsonb_agg(u.name order by u.name), '[]') from matter_members x join users u on u.id = x.user_id where x.matter_id = m.id and u.active) as people,
       (select count(*)::int from pages p join documents d on d.id = p.document_id where d.matter_id = m.id and p.how in ('scan', 'font')) as unread,
       (select count(*)::int from pages p join documents d on d.id = p.document_id where d.matter_id = m.id and p.how = 'ai') as unchecked,
       (select count(*)::int from documents d where d.matter_id = m.id and not exists (select 1 from pages p where p.document_id = d.id)
-        and (select j.status from jobs j where j.document_id = d.id and j.kind <> 'order' order by j.created_at desc, j.id limit 1) = 'failed') as failed
+        and (select j.status from jobs j where j.document_id = d.id and j.kind <> 'order' order by j.created_at desc, j.id limit 1) = 'failed') as failed,
+      (select count(*)::int from findings f where f.matter_id = m.id and f.kind = 'event' and f.state = 'accepted') as events,
+      (select count(*)::int from findings f where f.matter_id = m.id and f.kind in ('event', 'party', 'dispute') and f.state = 'new') as fresh,
+      (select count(*)::int from drafts d where d.matter_id = m.id) as drafts,
+      (select count(*)::int from drafts d where d.matter_id = m.id and (select v.approved_at from draft_versions v where v.draft_id = d.id order by v.n desc limit 1) is not null) as approved,
+      (select min(h.on_date)::text from hearings h where h.matter_id = m.id and h.on_date >= today_india()) as next
       from matters m order by m.status desc, m.updated_at desc`, [me.userId]));
   }
   @Roles("partner", "senior", "junior") @Post()

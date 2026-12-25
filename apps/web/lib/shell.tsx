@@ -1,9 +1,10 @@
 "use client";
-import { Activity, Building2, Gauge, Archive, Briefcase, CalendarDays, ChevronDown, CircleHelp, CircleUser, Contact, Ban, FileText, LayoutDashboard, LibraryBig, LifeBuoy, ListChecks, LogOut, Menu as Bars, ScrollText, Search, Users, X } from "lucide-react";
+import { Activity, Building2, Gauge, Archive, Briefcase, CalendarDays, ChevronDown, CircleHelp, CircleUser, Contact, Ban, FilePen, FileText, LayoutDashboard, LibraryBig, LifeBuoy, ListChecks, LogOut, Menu as Bars, Plus, ScrollText, Search, Sparkles, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, day, moment, ROLE, toSignIn, useApi, User } from "./api";
+import { Bell } from "./bell";
+import { api, day, moment, PLAN, ROLE, toSignIn, useApi, User } from "./api";
 import { Find } from "./find";
 import { helpFor } from "./help";
 import { Ask, Avatar, Confirm, Empty, Head, Loading, Mark, mayLeave, Me, Menu, Panel, Problem, Tools } from "./ui";
@@ -24,22 +25,26 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => { if (!own) return; const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); if (!document.querySelector("dialog[open]")) setFinding(true); } }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [own]);
   if (error) return <main className="page"><Problem>{error}</Problem></main>;
   if (!me?.twoStepDone) return <div className="app"><div className="side" /><div className="top" /><main className="page"><Loading /></main></div>;
-  const partner = me.role === "partner", groups: [string, [string, string, typeof Users][]][] = [["", [["/", "Dashboard", LayoutDashboard], ["/calendar", "Calendar", CalendarDays], ["/tasks", "Tasks", ListChecks]]], ["Work", [["/cases", "Cases", Briefcase], ["/clients", "Clients", Contact], ["/knowledge", "Knowledge base", LibraryBig], ["/formats", "Formats", FileText]]],
+  const partner = me.role === "partner", groups: [string, [string, string, typeof Users][]][] = [["", [["/", "Dashboard", LayoutDashboard], ["/calendar", "Calendar", CalendarDays], ["/tasks", "Tasks", ListChecks]]], ["Cases", [["/cases", "Cases", Briefcase], ["/clients", "Clients", Contact]]], ["AI work", [["/assistant", "AI workspace", Sparkles], ["/drafts", "Drafts", FilePen]]], ["Library", [["/knowledge", "Knowledge base", LibraryBig], ["/formats", "Formats", FileText]]],
     ["Firm", [["/team", "Team", Users], ...(partner ? [["/usage", "Plan and usage", Gauge], ["/activity", "Activity log", ScrollText], ["/data", "Data and retention", Archive]] : []) as [string, string, typeof Users][]]], ...(me.staff ? [["Auxzon", [["/support", "Support access", LifeBuoy], ["/firms", "All firms", Building2], ["/health", "System health", Activity]]]] : []) as [string, [string, string, typeof Users][]][]];
-  if (me.supportUntil) groups.splice(0, 3, ["Support", [["/cases", "Cases", Briefcase]]]);
+  if (me.supportUntil) groups.splice(0, 5, ["Support", [["/cases", "Cases", Briefcase]]]);
+  const lawyer = me.role === "partner" || me.role === "senior" || me.role === "junior", create = [...(lawyer ? [["New case", Briefcase, "/cases?new=1"], ["New task", ListChecks, "/tasks?new=1"]] : []), ["Add a hearing", CalendarDays, "/calendar?new=1"], ...(lawyer ? [["Ask the papers", Sparkles, "/assistant"]] : [])] as [string, typeof Users, string][];
   const out = () => api("/auth/logout", "POST", { everywhere: false }).finally(() => { location.href = "/login"; });
   const shut = /^\/(usage|activity|data)(\/|$)/.test(path) && !partner ? "Only partners can open this page." : /^\/(support|firms|health)(\/|$)/.test(path) && !me.staff && !me.supportUntil ? "This page is for Auxzon’s own team." : null, name = <Link className="brand" href="/"><Mark />Auxzon Legal</Link>;
   return <Me.Provider value={me}><Tools.Provider value={tools}><div className="app">
     <a className="skip" href="#content">Skip to content</a>
     <aside className={open ? "side open" : "side"} id="menu" aria-label="Menu">
-      {name}<p className="firm"><Building2 size={16} aria-hidden="true" /><span>{me.firm}</span></p>
+      {name}
       <nav aria-label="Main">{groups.map(([title, links]) => <section key={title}>{title && <h2>{title}</h2>}{links.map(([href, label, Icon]) => <Link key={href} href={href} onClick={() => setOpen(false)} aria-current={(href === "/" ? path === "/" : path === href || path.startsWith(href + "/")) ? "page" : undefined}><Icon size={17} aria-hidden="true" />{label}{!!due[href] && <i title={href === "/tasks" ? "Waiting for you" : "Past dates with no result"}>{due[href]! > 99 ? "99+" : due[href]}<span className="hide">{href === "/tasks" ? " waiting for you" : " past dates with no result"}</span></i>}</Link>)}</section>)}</nav>
+      <div className="firm"><i aria-hidden="true">{(me.firm ?? "A").slice(0, 1).toUpperCase()}</i><span><b>{me.firm ?? "Auxzon"}</b>{me.plan && <small>{PLAN[me.plan]} plan</small>}</span></div>
     </aside>
     <header className="top">
       <button className="icon bars" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} aria-controls="menu" onClick={() => setOpen(!open)}>{open ? <X size={20} /> : <Bars size={20} />}</button>{name}
       {own && <button className="finds" onClick={() => setFinding(true)} aria-label="Search cases, clients, papers and tasks" aria-keyshortcuts="Control+K"><Search size={17} aria-hidden="true" /><span>Search cases, clients, papers and tasks</span><kbd>Ctrl K</kbd></button>}
-      <Link className="helper" href={path.startsWith("/help") ? "/help" : helpFor(path)} title="Help with this page"><CircleHelp size={18} aria-hidden="true" /><span>Help</span></Link>
-      <Menu label={`Account menu for ${me.name}`} trigger={<><Avatar name={me.name} /><span className="who"><b>{me.name}</b><small>{me.supportUntil ? "Auxzon support" : ROLE[me.role]}</small></span><ChevronDown size={16} /></>} items={[{ label: "Your account", icon: CircleUser, run: () => { if (mayLeave()) router.push("/account"); } }, { label: "Sign out", icon: LogOut, run: out }]} />
+      <div className="top-end">{own && <Menu label="Create something new" look="primary make" trigger={<><Plus size={17} /><span className="new-word">New</span></>} items={create.map(([label, icon, to]) => ({ label, icon, run: () => { if (mayLeave()) router.push(to); } }))} />}
+      {own && <Bell />}
+      <Link className="button round" href={path.startsWith("/help") ? "/help" : helpFor(path)} title="Help with this page" aria-label="Help with this page"><CircleHelp size={19} aria-hidden="true" /></Link>
+      <Menu label={`Account menu for ${me.name}`} trigger={<><Avatar name={me.name} /><span className="who"><b>{me.name}</b><small>{me.supportUntil ? "Auxzon support" : ROLE[me.role]}</small></span><ChevronDown size={16} /></>} items={[{ label: "Your account", icon: CircleUser, run: () => { if (mayLeave()) router.push("/account"); } }, { label: "Sign out", icon: LogOut, run: out }]} /></div>
     </header>
     <main className="page" id="content">
       {me.supportUntil && <div className="note warnish bar"><span><b>Support access to {me.firm}.</b> For looking only, until {moment(me.supportUntil)}. Everything you open is recorded in the firm’s activity log.</span><button onClick={() => api("/support/leave", "POST").finally(() => { location.href = "/support"; })}>Leave</button></div>}

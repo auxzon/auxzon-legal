@@ -12,14 +12,15 @@ export interface Ask { title: string; body: ReactNode; action: string; safe?: bo
 export const Tools = createContext<{ toast: (m: string) => void; confirm: (a: Ask) => void }>({ toast: () => {}, confirm: () => {} });
 export const useTools = () => useContext(Tools);
 
-export const Mark = ({ size = 28 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="4" fill="#17427f" /><path d="M9 7h10l5 5v13H9z" fill="#fff" /><path d="M19 7v5h5" fill="#a9bfdd" /><path d="M12 16h9M12 20h9" stroke="#17427f" strokeWidth="2" /></svg>;
+export const Mark = ({ size = 28 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2456d6" /><path d="M9 7h10l5 5v13H9z" fill="#fff" /><path d="M19 7v5h5" fill="#b9ccfb" /><path d="M12 16h9M12 20h9" stroke="#2456d6" strokeWidth="2" /></svg>;
 
 /** Title, facts and actions at the top of a page. */
-export function Head({ title, silent, crumbs, tags, sub, children }: { title: string; silent?: boolean; crumbs?: [string, string][]; tags?: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+export function Head({ title, silent, crumbs, tags, sub, icon, children }: { title: string; icon?: ReactNode; silent?: boolean; crumbs?: [string, string][]; tags?: ReactNode; sub?: ReactNode; children?: ReactNode }) {
   useEffect(() => { if (!silent) document.title = `${title} | Auxzon Legal`; }, [title, silent]);
+  const top = <><h1>{title}{tags && <span className="tags">{tags}</span>}</h1>{sub && <p className="sub">{sub}</p>}</>;
   return <header className="head">
     <div>{crumbs && <nav className="crumbs" aria-label="Where you are">{crumbs.map(([href, label], i) => <Fragment key={href}>{i > 0 && <span aria-hidden="true">/</span>}<Link href={href}>{label}</Link></Fragment>)}</nav>}
-      <h1>{title}{tags && <span className="tags">{tags}</span>}</h1>{sub && <p className="sub">{sub}</p>}</div>
+      {icon ? <div className="named">{icon}<div>{top}</div></div> : top}</div>
     {children && <div className="acts">{children}</div>}
   </header>;
 }
@@ -88,17 +89,18 @@ export function WithCode({ title, label, children, run, onClose, extra }: { titl
     <div>{children}</div>{extra}<Field label="Code from your authenticator app" name="code" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={20} autoFocus hint="If you have just used a code, wait for the next one. A recovery code works too." /></Form></Dialog>;
 }
 
-export interface Item { label: string; icon?: ComponentType<{ size?: number }>; run?: () => void; href?: string; checked?: boolean; danger?: boolean }
+export interface Item { label: string; note?: string; tile?: string; icon?: ComponentType<{ size?: number }>; run?: () => void; href?: string; checked?: boolean; danger?: boolean }
 /** The three-dot menu at the end of a row, or the account menu. Arrow keys move, Escape closes. */
-export function Menu({ label, items, trigger }: { label: string; items: Item[]; trigger?: ReactNode }) {
+export function Menu({ label, items, trigger, look, wide }: { label: string; items: Item[]; trigger?: ReactNode; look?: string; wide?: boolean }) {
   const [at, setAt] = useState<{ top: number; right: number } | null>(null), btn = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null);
   const close = (focus = true) => { setAt(null); if (focus) btn.current?.focus(); };
   useLayoutEffect(() => {
     if (!at) return;
     const b = box.current!, over = b.getBoundingClientRect().bottom - innerHeight;
     if (over > 0) b.style.top = `${btn.current!.getBoundingClientRect().top - b.offsetHeight - 4}px`; // no room below: open upwards
+    const left = b.getBoundingClientRect().left; if (left < 10) b.style.right = `${parseFloat(b.style.right) + left - 10}px`; // near the left edge of a phone
     b.querySelector<HTMLElement>("[role^=menuitem]")?.focus({ preventScroll: true });
-    const out = (e: Event) => { if (!b.contains(e.target as Node) && !btn.current!.contains(e.target as Node)) close(false); }, gone = () => close(false);
+    const out = (e: Event) => { if (!b.contains(e.target as Node) && !btn.current!.contains(e.target as Node)) close(false); }, gone = (e: Event) => { if (!b.contains(e.target as Node | null)) close(false); };
     document.addEventListener("pointerdown", out); addEventListener("scroll", gone, true); addEventListener("resize", gone);
     return () => { document.removeEventListener("pointerdown", out); removeEventListener("scroll", gone, true); removeEventListener("resize", gone); };
   }, [at]);
@@ -108,11 +110,11 @@ export function Menu({ label, items, trigger }: { label: string; items: Item[]; 
     if (to !== undefined) { e.preventDefault(); all[to % all.length]!.focus(); }
   };
   return <>
-    <button ref={btn} type="button" className={trigger ? "account" : "icon"} aria-label={label} aria-haspopup="menu" aria-expanded={!!at} onClick={() => { if (at) return close(); const r = btn.current!.getBoundingClientRect(); setAt({ top: r.bottom + 4, right: document.documentElement.clientWidth - r.right }); }}>{trigger ?? <Ellipsis size={18} />}</button>
-    {at && <div ref={box} className="menu" role="menu" aria-label={label} style={at} onKeyDown={keys}>{items.map(({ label, icon: Icon, run, href, checked, danger }) => {
-      const inside = <>{Icon && <Icon size={16} />}<span>{label}</span></>;
-      return href ? <a key={label} role="menuitem" tabIndex={-1} href={href} onClick={() => close()}>{inside}</a>
-        : <button key={label} type="button" tabIndex={-1} role={checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={checked} className={danger ? "red" : ""} onClick={() => { close(); run!(); }}>{inside}</button>;
+    <button ref={btn} type="button" className={look ?? (trigger ? "account" : "icon")} aria-label={label} aria-haspopup="menu" aria-expanded={!!at} onClick={() => { if (at) return close(); const r = btn.current!.getBoundingClientRect(); setAt({ top: r.bottom + 4, right: document.documentElement.clientWidth - r.right }); }}>{trigger ?? <Ellipsis size={18} />}</button>
+    {at && <div ref={box} className={wide ? "menu wide-menu" : "menu"} role="menu" aria-label={label} style={at} onKeyDown={keys}>{items.map(({ label, note, tile, icon: Icon, run, href, checked, danger }, i) => {
+      const inside = <>{Icon && (tile === undefined ? <Icon size={16} /> : <span className={`tile ${tile}`}><Icon size={17} /></span>)}<span>{note ? <b>{label}</b> : label}{note && <small>{note}</small>}</span></>;
+      return href ? <a key={i} role="menuitem" tabIndex={-1} href={href} onClick={() => close()}>{inside}</a>
+        : <button key={i} type="button" tabIndex={-1} role={checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={checked} className={danger ? "red" : ""} onClick={() => { close(); run!(); }}>{inside}</button>;
     })}</div>}
   </>;
 }

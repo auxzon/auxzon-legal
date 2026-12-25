@@ -14,7 +14,7 @@ import { ClientsController } from "./clients";
 import { Db } from "./db";
 import { ExportController, Exporter } from "./export";
 import { Findings } from "./findings";
-import { DraftsController, FormatsController } from "./drafts";
+import { AllDraftsController, DraftsController, FormatsController } from "./drafts";
 import { HearingsController, Reminders } from "./hearings";
 import { Errors, Gate } from "./http";
 import { Jobs } from "./jobs";
@@ -42,7 +42,7 @@ import { HealthController, TeamHealthController, Watch } from "./watch";
 export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null, pay: Pay | null = config.PAYMENTS === "test" ? new StandInPay(config.WEB_ORIGIN) : null) {
   @Module({
     imports: [ThrottlerModule.forRoot([{ limit: USUAL, ttl: 60_000 }])],
-    controllers: [HealthController, TeamHealthController, FindController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, HearingsController, TasksController, OrdersController, UpdatesController, KnowledgeController, SampleController, UsageController, FirmsController, BillingController, MattersController],
+    controllers: [HealthController, TeamHealthController, FindController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, AllDraftsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, HearingsController, TasksController, OrdersController, UpdatesController, KnowledgeController, SampleController, UsageController, FirmsController, BillingController, MattersController],
     providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Reminders, Plans, Exporter, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, Billing, { provide: PAY, useValue: pay }, { provide: AI, useValue: ai },
       Limits, { provide: ThrottlerStorage, useExisting: Limits }, { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })

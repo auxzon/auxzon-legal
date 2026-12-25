@@ -1,4 +1,4 @@
-import "@fontsource-variable/ibm-plex-sans";
+import "@fontsource-variable/inter";
 import "@fontsource-variable/anek-malayalam";
 import type { Metadata, Viewport } from "next";
 import "./globals.css";

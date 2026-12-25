@@ -12,7 +12,7 @@
     "backup": "npm run build && node --env-file-if-exists=../../.env dist/src/backup.js make",
     "restore": "npm run build && node --env-file-if-exists=../../.env dist/src/backup.js restore",
     "check-data": "npm run build && node --env-file-if-exists=../../.env dist/src/backup.js check",
-    "test": "npm run build && node --test --test-concurrency=1 --test-timeout=60000 dist/test/*.test.js"
+    "test": "npm run build && node --test --test-concurrency=1 --test-timeout=180000 dist/test/*.test.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

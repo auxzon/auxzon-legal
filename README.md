@@ -13,7 +13,10 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Sign-in | Password plus compulsory two-step codes, recovery codes, password reset, a 15-minute lock after five wrong tries, and an email to the owner when the password changes, a recovery code is used or codes are guessed |
 | Team | Invitations, five roles, role changes, ending access at once. Making someone a partner, or resetting their two-step codes, needs a fresh code |
 | Cases | Create, edit, close, assign people, restrict to assigned people only |
-| Dashboard | This week's hearings, your tasks, past dates with no result, papers that need reading or checking, and the first steps for a new firm |
+| Dashboard | Hearings of the next two weeks, progress of each case, your tasks, past dates with no result, papers that need reading or checking, recent work and AI use for partners, and the first steps for a new firm |
+| AI workspace | One place to ask the papers of a case or start any AI work on it |
+| Drafts | Every draft in the cases you can open, and which still need approval |
+| Notifications | The bell lists hearings today and tomorrow, tasks, work to review, failed files and drafts to approve. It is worked out from the cases and nothing is stored |
 | Case overview | Where the papers, chronology and drafts stand and what is left to do, with the next hearing, open tasks, parties and people |
 | Quick search | Ctrl K or the box at the top finds a case, client, paper or task by name, and opens any page |
 | Documents | PDF, Word, text and images up to 25 MB, encrypted before storage, "do not quote" flag |
