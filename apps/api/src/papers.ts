@@ -1,16 +1,18 @@
-import { BadRequestException, Controller, Delete, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Optional, Param, Post, Query } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Optional, Param, Post, Query } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
+import { z } from "zod";
 import { Ai, AI } from "./ai";
 import { bytes, ReviewLine } from "./analysis";
 import { cited } from "./citations";
 import { differences } from "./compare";
 import { audit, Db, Q } from "./db";
 import { Findings } from "./findings";
-import { id, Me, Roles, Session } from "./http";
+import { id, Me, parse, Roles, Session } from "./http";
 import { Jobs } from "./jobs";
+import { ANSWERS, KINDS, LABEL } from "./outlines";
 import { spend } from "./usage";
 
-type Kind = "summary" | "clauses";
+type Kind = "summary" | "clauses" | "check";
 /** What one paper is and says, the clauses of an agreement to look at, and what differs between two papers. */
 @Controller("matters/:id")
 export class PapersController {
@@ -28,18 +30,21 @@ export class PapersController {
     return this.db.as(me, async (q) => {
       const [x] = await q("select d.id, m.title from documents d join matters m on m.id = d.matter_id where d.id = $1 and d.matter_id = $2", [id(d), id(m)]); if (!x) throw new NotFoundException("Not found.");
       // Jobs first: a finished job then never comes without its result.
-      const jobs = await q("select distinct on (kind) kind, status, done, total, message, created_at from jobs where document_id = $1 and kind in ('summary', 'clauses') order by kind, created_at desc, id", [d]);
+      const jobs = await q("select distinct on (kind) kind, status, done, total, message, created_at from jobs where document_id = $1 and kind in ('summary', 'clauses', 'check') order by kind, created_at desc, id", [d]);
       const all = await this.findings.reviews(q, me, m, d), of = (k: Kind) => { const r = all.find((y) => y.kind === k), j = jobs.find((y) => y.kind === k);
-        return { job: j ? { status: j.status, done: j.done, total: j.total, message: j.message } : null, made: r ? { ...r, lines: r.lines.map((l: ReviewLine) => ({ ...l, judgments: cited({ k: "para", text: [l.title, l.text, l.ask].filter(Boolean).join("\n") }, x.title) })) } : null }; };
-      return { summary: of("summary"), clauses: of("clauses") };
+        return { job: j ? { status: j.status, done: j.done, total: j.total, message: j.message } : null, made: r ? { ...r, look: r.look && { ...r.look, as: LABEL[r.look.as as (typeof KINDS)[number]] }, lines: r.lines.map((l: ReviewLine) => ({ ...l, judgments: l.k === "judgment" ? [l.text] : cited({ k: "para", text: [l.title, l.text, l.ask].filter(Boolean).join("\n") }, x.title) })) } : null }; };
+      return { summary: of("summary"), clauses: of("clauses"), check: of("check") };
     });
   }
-  private async ask(me: Session, m: string, d: string, kind: Kind) {
+  private async ask(me: Session, m: string, d: string, kind: Kind, look?: { as: string; answers?: string }) {
     await this.db.as(me, async (q) => {
       await this.may(q, m); const [x] = await q("select title, no_ai, exists (select 1 from pages p where p.document_id = documents.id and p.how not in ('scan', 'font')) as ready from documents where id = $1 and matter_id = $2", [id(d), m]);
       if (!x) throw new NotFoundException("Not found."); if (x.no_ai) throw new ForbiddenException("This paper is kept from AI.");
       if (!x.ready) throw new BadRequestException("This paper's pages are not read yet. Read them first.");
-      if (!(await q("insert into jobs (firm_id, matter_id, document_id, kind, requested_by) values ($1,$2,$3,$4,$5) on conflict do nothing returning id", [me.firmId, m, d, kind, me.userId])).length) throw new BadRequestException("AI is already working on this paper. Try again when it has finished.");
+      if (look?.answers) { const [y] = await q("select d.title, d.no_ai, count(p.n)::int as pages, count(p.n) filter (where p.how in ('scan','font'))::int as unread from documents d left join pages p on p.document_id = d.id where d.id = $1 and d.matter_id = $2 and d.id <> $3 group by d.id", [look.answers, m, d]);
+        if (!y) throw new BadRequestException("Choose the paper that the draft answers."); if (y.no_ai) throw new BadRequestException(`${y.title} is kept from AI, so it cannot be used.`); if (!y.pages || y.unread) throw new BadRequestException(`${y.title} has pages that are not read yet. Read them first.`); }
+      if (!(await q("insert into jobs (firm_id, matter_id, document_id, kind, requested_by, check_as, check_answers) values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing returning id", [me.firmId, m, d, kind, me.userId, look?.as ?? null, look?.answers ?? null])).length) throw new BadRequestException("AI is already working on this paper. Try again when it has finished.");
+      if (look) await q("update documents set own_draft = true where id = $1", [d]); // from here on it is not evidence
       await audit(q, me, `paper.${kind}_asked`, { matterId: m, entityId: d, detail: { title: x.title } });
     });
     this.jobs.kick();
@@ -49,13 +54,20 @@ export class PapersController {
   summary(@Me() me: Session, @Param("id") m: string, @Param("doc") d: string) { return this.ask(me, m, d, "summary"); }
   @Throttle({ default: { limit: 30, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Post("documents/:doc/clauses") @HttpCode(200)
   clauses(@Me() me: Session, @Param("id") m: string, @Param("doc") d: string) { return this.ask(me, m, d, "clauses"); }
+  /** A draft written elsewhere, against what the team has accepted and the paper it answers. The file itself is never changed. */
+  @Throttle({ default: { limit: 30, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Post("documents/:doc/check") @HttpCode(200)
+  check(@Me() me: Session, @Param("id") m: string, @Param("doc") d: string, @Body() body: unknown) {
+    const b = parse(z.object({ as: z.enum(KINDS), answers: z.string().uuid().optional() }), body), need = ANSWERS[b.as];
+    if (need && !b.answers) throw new BadRequestException(`Choose the ${need} being answered.`);
+    return this.ask(me, m, d, "check", { as: b.as, answers: need && b.answers });
+  }
 
   /** Every paper that has been read and has no summary yet. */
   @Throttle({ default: { limit: 10, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Post("summaries") @HttpCode(200)
   async all(@Me() me: Session, @Param("id") m: string) {
     const n = await this.db.as(me, async (q) => {
       await this.may(q, m);
-      const got = await q(`insert into jobs (firm_id, matter_id, document_id, kind, requested_by) select d.firm_id, d.matter_id, d.id, 'summary', $2 from documents d where d.matter_id = $1 and not d.no_ai
+      const got = await q(`insert into jobs (firm_id, matter_id, document_id, kind, requested_by) select d.firm_id, d.matter_id, d.id, 'summary', $2 from documents d where d.matter_id = $1 and not d.no_ai and not d.own_draft
         and exists (select 1 from pages p where p.document_id = d.id and p.how not in ('scan', 'font')) and not exists (select 1 from paper_reviews r where r.document_id = d.id and r.kind = 'summary') order by d.created_at, d.id on conflict do nothing returning id`, [m, me.userId]);
       if (got.length) await audit(q, me, "paper.summaries_asked", { matterId: m, detail: { count: got.length } });
       return got.length;

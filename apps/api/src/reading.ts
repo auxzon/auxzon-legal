@@ -17,7 +17,7 @@ const page = (v: string) => { const n = Number(v); if (!Number.isInteger(n) || n
 export class ReadingController {
   constructor(private db: Db, private vault: Vault, private reader: Reader, private jobs: Jobs, @Optional() @Inject(AI) private ai: Ai | null) {}
   private async doc(q: Q, m: string, d: string) {
-    const [r] = await q("select id, title, type, type_ai, filename, mime, file_key, do_not_quote, no_ai from documents where id = $1 and matter_id = $2", [id(d), id(m)]);
+    const [r] = await q("select id, title, type, type_ai, filename, mime, file_key, do_not_quote, no_ai, own_draft from documents where id = $1 and matter_id = $2", [id(d), id(m)]);
     if (!r) throw new NotFoundException("Not found.");
     return r;
   }

@@ -25,7 +25,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Strategy | Strengths and weaknesses, the other side's arguments, gaps in the evidence, questions for witnesses and points of law to check, seen from our side. An advocate accepts, edits or rejects each one. Export to Word |
 | Ask | Questions in English or Malayalam, answered only from the case's own papers with a checked source for each fact. Answers are kept for the people on the case |
 | Search | Finds pages by their words, in English or Malayalam, without AI |
-| Drafts | Written statement, plaint, notices, affidavit and interim application in the firm's own format, from accepted entries only. Sources for each paragraph, gaps marked, every version kept, comparison, comments, approval by a named advocate, export to Word and PDF |
+| Drafts | Thirteen kinds in the firm's own format, from accepted entries only: written statement, plaint, affidavit, interim application, reply or objection, bail application, maintenance and divorce petitions, argument notes, notices, agreement and legal opinion. Sources for each paragraph, gaps marked, every version kept, comparison, comments, approval by a named advocate, export to Word and PDF |
 | Formats | The firm's own formats from Word files, with letterhead, footer, font and margins. A partner approves each one before it is used |
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
@@ -36,6 +36,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Plans | A new firm gets a 30-day trial for 5 people. Our support team sets the plan, last day, places and AI allowance. When a plan ends, the firm keeps everything it has and only new work stops |
 | Payments | Monthly payment, GST invoices, failed payments and cancelling, tried with a stand-in only. No real payment company is connected |
 | AI usage | Partners see what the firm used each month. A monthly allowance stops new AI work when it is used up, with a warning at 80%. Our support team sees the cost for each firm and can change its allowance |
+| Check of a draft | A draft written elsewhere, compared with the accepted entries and the paper it answers: what differs, what nothing supports, what may hurt the client, what is left out, and the judgments it names |
 | Sample case | An invented case with papers, chronology, answer, draft, dates and a task, to look around without real papers or AI. Added in one click and deleted at once |
 | Judgments cited | Each draft lists the judgments it names. All are "Not verified" until an advocate says where they read them. Answers and chronology entries that name one carry the same mark. Beside each, the app says whether the firm's library has it, and on which page the quoted words are |
 | Judgments and Acts | The firm's own law library: files with court, date, citation, subject and later treatment, checked against their source by a partner or senior. Search by name, court, year, citation or the words inside, in English or Malayalam. It starts empty |
@@ -91,7 +92,7 @@ docker compose exec postgres createdb -U auxzon_owner auxzon_test
 TEST_DATABASE_URL=postgres://auxzon_owner:dev-owner@localhost:5432/auxzon_test npm test
 ```
 
-To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client, summarise two papers, review the clauses of two, work out a strategy, answer five questions of law on invented judgments and draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
+To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client, summarise two papers, review the clauses of two, work out a strategy, answer five questions of law on invented judgments, check a draft with mistakes put into it, and draft a written statement, an opinion and an agreement, set it up in `.env` and run this. It uses an invented case and costs money:
 
 ```bash
 npm run eval
@@ -479,6 +480,16 @@ Not done yet:
 - Above about 400 KB of text, a word search picks the pages the AI reads, and the answer says how many. A page that uses quite different words can be missed.
 - Search needs every word to be on the same page. It does not correct spelling.
 - Every search decrypts the whole case in memory. 3,000 pages took about a third of a second to look through, during which that API process does nothing else.
+
+## Checking a draft made elsewhere
+
+- The draft is added to the case as a paper. AI gets the draft, the accepted entries and the paper it answers. The file is never changed.
+- **A draft is not evidence.** Once a check is asked for, the paper is marked "Our draft" and stays out of the chronology, the strategy, answers and bulk summaries. An entry that rests on a draft is not used to check one. An advocate can undo the mark.
+- Every point shows the words of the draft and what they were compared with, and each quote is looked for on its page. The judgments are found by the program, not by AI, and all are "Not verified".
+- A check may repeat what other papers say. It is deleted with any paper it was given. The database keeps the list.
+- It compares with accepted entries, not with every page, so a fact that nobody put in the chronology shows as unsupported.
+- An agreement can be drafted from the advocate's instructions alone. Every other kind needs an accepted event.
+- In a legal opinion the law and the opinion itself are left as gaps. No outline names a provision.
 
 ## Known limits of drafts
 

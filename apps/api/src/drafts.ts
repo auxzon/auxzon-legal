@@ -14,7 +14,7 @@ import { Jobs } from "./jobs";
 import { spend } from "./usage";
 import { LOOK } from "./look";
 import { sniff } from "./matters";
-import { ANSWERS, DraftKind, KINDS, LABEL, OUTLINE } from "./outlines";
+import { ALONE, ANSWERS, DraftKind, KINDS, LABEL, OUTLINE, OUTSIDE } from "./outlines";
 import { pdf } from "./pdf";
 import { Plain, Reader } from "./reader";
 import { Scanner } from "./scan";
@@ -32,7 +32,7 @@ export class FormatsController {
   @Get()
   list(@Me() me: Session) {
     return this.db.as(me, async (q) => ({
-      kinds: KINDS.map((k) => ({ kind: k, label: LABEL[k], answers: ANSWERS[k] ?? null, outline: OUTLINE[k] })),
+      kinds: KINDS.map((k) => ({ kind: k, label: LABEL[k], answers: ANSWERS[k] ?? null, outside: OUTSIDE.includes(k), alone: ALONE.includes(k), outline: OUTLINE[k] })),
       formats: (await q("select f.id, f.kind, f.name, f.body, f.rev, f.made_by, f.approved_at, f.created_at, f.look is not null as own, u.name as by, p.name as approved_by from formats f join users u on u.id = f.made_by left join users p on p.id = f.approved_by order by f.name, f.id"))
         .map(({ made_by, body, ...f }) => ({ ...f, mine: made_by === me.userId, text: this.vault.openFormat(me.firmId, f.id, body) })),
     }));
@@ -142,7 +142,8 @@ export class DraftsController {
         drafts: await q(`select d.id, d.kind, d.format_name, d.created_at, u.name as by, d.made_by = ctx_user() as mine, j.status, j.message, v.n, v.origin, v.created_at as saved_at, w.name as saved_by, v.approved_at, p.name as approved_by, exists (select 1 from draft_versions x where x.draft_id = d.id and x.approved_by is not null) as ever
           from drafts d join users u on u.id = d.made_by left join lateral (select status, message from jobs where draft_id = d.id order by created_at desc, id limit 1) j on true
           left join lateral (select * from draft_versions where draft_id = d.id order by n desc limit 1) v on true left join users w on w.id = v.made_by left join users p on p.id = v.approved_by where d.matter_id = $1 order by d.created_at desc`, [m]),
-        documents: await q(`select d.id, d.title, d.do_not_quote, d.no_ai, count(p.n)::int as pages, count(p.n) filter (where p.how in ('scan','font'))::int as unread from documents d left join pages p on p.document_id = d.id where d.matter_id = $1 group by d.id order by d.created_at, d.id`, [m]) };
+        checks: await q(`select r.document_id as doc, d.title, r.state, r.created_at as at, u.name as by from paper_reviews r join documents d on d.id = r.document_id left join users u on u.id = r.checked_by where r.matter_id = $1 and r.kind = 'check' order by r.created_at desc, r.id`, [m]),
+        documents: await q(`select d.id, d.title, d.do_not_quote, d.no_ai, d.own_draft, count(p.n)::int as pages, count(p.n) filter (where p.how in ('scan','font'))::int as unread from documents d left join pages p on p.document_id = d.id where d.matter_id = $1 group by d.id order by d.created_at, d.id`, [m]) };
     });
   }
 
@@ -165,7 +166,8 @@ export class DraftsController {
         if (p.do_not_quote || !p.ok) throw new BadRequestException(`${p.title} is kept from AI or marked “Do not quote”, so it cannot be used.`);
         if (!p.pages || p.unread) throw new BadRequestException(`${p.title} has pages that are not read yet. Read them first.`);
       }
-      if (!(await q("select 1 from findings where matter_id = $1 and kind = 'event' and state = 'accepted' limit 1", [m])).length) throw new BadRequestException("Accept at least one event on the Chronology page first. A draft uses only what your team has accepted.");
+      const alone = ALONE.includes(b.kind); if (alone && !b.note) { if (!(await q("select 1 from findings where matter_id = $1 and kind = 'event' and state = 'accepted' limit 1", [m])).length) throw new BadRequestException("Write the terms in the instructions, or accept events on the Chronology page first."); }
+      else if (!alone && !(await q("select 1 from findings where matter_id = $1 and kind = 'event' and state = 'accepted' limit 1", [m])).length) throw new BadRequestException("Accept at least one event on the Chronology page first. A draft uses only what your team has accepted.");
       const k = await this.findings.key(q, me, m);
       await q("insert into drafts (id, firm_id, matter_id, kind, format_id, standard, format_name, answers_id, note, made_by, look) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [d, me.firmId, m, b.kind, b.format === "standard" ? null : b.format, b.format === "standard", name, need ? b.answers : null, k.sealText(`n/${d}`, b.note), me.userId, look && k.sealText(`l/${d}`, this.vault.openLook(me.firmId, b.format, look))]);
       await q("insert into jobs (firm_id, matter_id, draft_id, kind, requested_by) values ($1,$2,$3,'draft',$4)", [me.firmId, m, d, me.userId]);

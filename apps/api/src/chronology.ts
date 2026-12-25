@@ -23,7 +23,7 @@ export async function standing(q: Q, m: string, kind: "chronology" | "strategy")
   const [job] = await q("select status, done, total, message, created_at, finished_at from jobs where matter_id = $1 and kind = $2 order by created_at desc, id limit 1", [m, kind]);
   const [last] = await q("select max(created_at) as at from jobs where matter_id = $1 and kind = $2 and status = 'done'", [m, kind]);
   const [n] = await q(`select count(*) filter (where p.how not in ('scan','font') and not d.no_ai)::int as ready, count(*) filter (where p.how in ('scan','font'))::int as unread, count(distinct d.id) filter (where d.no_ai)::int as kept,
-    coalesce(bool_or(greatest(p.updated_at, d.created_at) > $2) filter (where not d.no_ai and p.how not in ('scan','font')), false) as changed from pages p join documents d on d.id = p.document_id where d.matter_id = $1`, [m, last.at ?? new Date(8.64e15 / 1000)]);
+    coalesce(bool_or(greatest(p.updated_at, d.created_at) > $2) filter (where not d.no_ai and p.how not in ('scan','font')), false) as changed from pages p join documents d on d.id = p.document_id where d.matter_id = $1 and not d.own_draft`, [m, last.at ?? new Date(8.64e15 / 1000)]);
   return { job: job ?? null, ...n } as { job: any; ready: number; unread: number; kept: number; changed: boolean };
 }
 export function sendWord(res: Response, title: string, file: Buffer) {

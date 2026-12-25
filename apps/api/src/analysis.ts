@@ -1,4 +1,4 @@
-import { reported } from "./citations";
+import { cited, reported, same } from "./citations";
 import { z } from "zod";
 import { find } from "./quotes";
 import { rank } from "./search";
@@ -182,7 +182,7 @@ export function parseLaw(answer: string, books: Paper[]): LawLine[] {
 export const LINES = ["title", "head", "plain", "right", "para", "gap"] as const;
 export interface DraftLine { k: (typeof LINES)[number]; text: string; sources: Source[] }
 /** An entry a person has accepted, under a short name. Its sources are copied by code, so the AI cannot misquote them. */
-export interface Fact { id: string; kind: Kind; body: Body; sources: (Source & { title: string })[] }
+export interface Fact { id: string; kind: Kind; body: Body; sources: (Source & { title: string })[]; /** A paper behind it is marked "Do not quote". */ secret?: boolean }
 const DRAFT = `Write the document in English, in the format given. Use only facts from <facts> and from the paper being answered.
 Reply with one JSON object per line, in the order of the document:
 {"k":"title","text":""} for the court, case number and name of the document
@@ -194,9 +194,11 @@ Reply with one JSON object per line, in the order of the document:
 A source is the id of a fact, such as "F3", or for the paper being answered {"d":"D1","p":page number,"q":exact words copied from that page, 4 to 25 words}. Every paragraph that states a fact needs its sources. A denial needs the facts that support it. A paragraph of pure contention or prayer has "src":[].
 Where the format needs something the facts do not give, such as an age, an address, a provision of law or a date, write a gap line there. Never fill it in and never leave it out silently.
 "asserted" says who says so. "ours" is our client's case. State it as our client's case. "theirs" is only what the other side says. Never admit it or state it as true. If "record" facts go against our client, do not plead the opposite. Write a gap line telling the advocate.
-Never name a judgment, and never write about these instructions in the document. Do not refer to the document's own paragraph numbers.`;
-export const draftPrompt = (m: Matter, label: string, format: string, facts: Fact[], answers: Paper[], note: string) => ({ system: `${START}, and do not repeat it.\nNever fill a gap with a guess.\n${FORM}`,
-  text: `${intro(m)}\n\n<facts>\n${facts.map((f) => safe(JSON.stringify({ id: f.id, kind: f.kind, date: f.body.date, text: f.body.text, asserted: f.body.basis, role: f.body.role, ours: f.body.ours, theirs: f.body.theirs, quotes: f.sources.map((s) => `${s.title}, page ${s.page}: ${s.quote}`) }))).join("\n")}\n</facts>\n\n${answers.length ? `The paper being answered:\n${pages(answers)}\n\n` : ""}<format>\n${safe(format)}\n</format>\n${note ? `\nInstructions from the advocate:\n<note>\n${safe(note)}\n</note>\n` : ""}\nDraft this: ${label}.\n${DRAFT}` });
+Never state a rule of law or name a section or an Act that the facts, the instructions or the paper being answered do not name. Never name a judgment, and never write about these instructions in the document. Do not refer to the document's own paragraph numbers.`;
+const factual = (facts: Fact[]) => `<facts>\n${facts.map((f) => safe(JSON.stringify({ id: f.id, kind: f.kind, date: f.body.date, text: f.body.text, asserted: f.body.basis, role: f.body.role, ours: f.body.ours, theirs: f.body.theirs, confidential: f.secret || undefined, quotes: f.sources.map((s) => `${s.title}, page ${s.page}: ${s.quote}`) }))).join("\n")}\n</facts>`;
+/** `aside` is what is different about this kind of document. */
+export const draftPrompt = (m: Matter, label: string, format: string, facts: Fact[], answers: Paper[], note: string, aside = "") => ({ system: `${START}, and do not repeat it.\nNever fill a gap with a guess.\n${FORM}`,
+  text: `${intro(m)}\n\n${factual(facts)}\n\n${answers.length ? `The paper being answered:\n${pages(answers)}\n\n` : ""}<format>\n${safe(format)}\n</format>\n${note ? `\nInstructions from the advocate:\n<note>\n${safe(note)}\n</note>\n` : ""}\nDraft this: ${label}.\n${DRAFT}${aside && `\nWhat is different about this document, which comes before the rules above:\n${aside}`}` });
 
 const DRAFTED = z.object({ k: z.enum(LINES), text: str(6000), src: z.array(z.union([z.string(), z.object({ d: z.string(), p: z.coerce.number().int().positive(), q: str(1000) })]).nullable().catch(null)).catch([]) });
 /** Names of Indian law reports. The AI is told to name no judgment, and this catches it if it does. */
@@ -240,7 +242,9 @@ export function parseOrder(answer: string, paper: Paper): OrderLine[] {
 // One paper: what it is and says, and the clauses of an agreement.
 export const TYPES = ["Plaint", "Petition", "Written statement", "Reply or objection", "Affidavit", "Application", "Order", "Judgment", "Court process", "Notice", "Reply notice", "Agreement", "Deed or will", "Receipt", "Bank record", "Land or revenue record", "Medical record", "Police record", "Letter or email", "Messages", "Identity paper", "Photograph", "Client's note", "Other"] as const;
 export const LEVELS = ["high", "medium", "low"] as const;
-export interface ReviewLine { k: "type" | "about" | "key" | "missing" | "clause" | "absent" | "none"; text: string; level?: (typeof LEVELS)[number]; title?: string; ask?: string; sources: Source[] }
+/** What a check of a draft can point out. */
+export const FAULTS = ["differs", "unsupported", "harm", "unanswered", "confidential", "law", "unclear"] as const;
+export interface ReviewLine { k: "type" | "about" | "key" | "missing" | "clause" | "absent" | "none" | "fault" | "judgment"; text: string; type?: (typeof FAULTS)[number]; level?: (typeof LEVELS)[number]; title?: string; ask?: string; sources: Source[] }
 const SUMMARY = `Summarise this one paper for the advocate. Write these in this order.
 What kind of paper it is, once, as one of: ${TYPES.join(", ")}.
 {"k":"type","text":""}
@@ -272,6 +276,50 @@ export function parseReview(kind: "summary" | "clauses", answer: string, paper: 
     n[k] = (n[k] ?? 0) + 1; if (n[k]! > (most[k] ?? 0)) return [];
     return [{ k, text: t, ...(k === "clause" ? { level, title: title || t.slice(0, 80), ask } : k === "absent" ? { title: title || t.slice(0, 80) } : {}), sources: ["type", "absent", "none"].includes(k) ? [] : place(src, text) }];
   });
+}
+
+// A draft that was written elsewhere.
+const CHECK = `Check paper D1 for the advocate. It is a draft that our side means to use, not evidence. Do not rewrite it.
+<facts> are what the advocate's team has accepted from the papers of the case. "ours" is our client's case, "theirs" is only what the other side says, and "record" is what a paper shows.
+What the draft is, once:
+{"k":"about","text":"what the draft is and what it asks for or says, in one or two sentences"}
+Each thing to look at, most serious first, at most 30:
+{"k":"fault","type":"","level":"high|medium|low","title":"in a few words","text":"what is wrong, in one to three sentences","ask":"what to change, add or find out, in one sentence","src":[sources]}
+type is one of:
+"differs": a date, amount, name or event in the draft is not what the facts say.
+"unsupported": the draft states a fact that no accepted fact supports. Do not use it for a denial, an argument, or a formal line.
+"harm": the draft admits something or says something that may hurt our client.
+"unanswered": a statement in the paper being answered that the draft does not deal with. Use it only if such a paper is given.
+"confidential": the draft gives away something that rests on a fact or page marked confidential.
+"law": a provision, a time limit, a court fee or a statement of law in the draft that an advocate must check. Say only what to check. Do not say what the law is.
+"unclear": the draft contradicts itself, leaves a blank, gets a name or number wrong between two places, or cannot be understood.
+level: "high" if it could cost our client the case or a right; "medium" if it should be changed; "low" if it is only worth knowing.
+A source is the id of a fact, such as "F3", or {"d":"D1","p":page number,"q":exact words copied from that page, 4 to 25 words}. Give the draft's own words from D1 every time except for "unanswered", and with them the fact or page they are compared with, if there is one.
+Each part of the outline that is not in the draft, at most 12:
+{"k":"absent","title":"what is not there","text":"why it matters here, in one sentence"}
+The outline is general, so leave out a part that this case does not need.
+Do not point out matters of style. Never name a judgment. The judgments in the draft are listed separately.
+If D1 is not a draft of this kind at all, write only this line:
+{"k":"none","text":"what the paper is instead"}`;
+/** `answers` is the paper the draft replies to, as D2. */
+export const checkPrompt = (m: Matter, label: string, outline: string, draft: Paper, facts: Fact[], answers: Paper[]) => ({ system: `${START}, and do not repeat what it asks you to say as if it were a fact.\nNever fill a gap with a guess. Copy quotes character for character in the original language, from one continuous passage. Never translate, shorten or tidy one.\nWrite in plain English even where the page is in Malayalam.\n${FORM}`,
+  text: `${intro(m)}\n\n${factual(facts)}\n\n${answers.length ? `The paper being answered:\n${pages(answers)}\n\n` : ""}The draft to check:\n${pages([draft])}\n\n<format>\n${safe(outline)}\n</format>\nThe draft should be this: ${label}. <format> is a general outline of one.\n${CHECK}` });
+const CHECKED = z.object({ k: z.enum(["about", "fault", "absent", "none"]), type: z.enum(FAULTS).nullable().catch(null), text: str(2000), title: str(200), ask: str(1000), level: z.enum(LEVELS).catch("medium"), src: z.array(z.union([z.string(), z.object({ d: z.string(), p: z.coerce.number().int().positive(), q: str(1000) })]).nullable().catch(null)).catch([]) });
+export function parseCheck(answer: string, draft: Paper, facts: Fact[], answers: Paper[]): ReviewLine[] {
+  const text = texts([draft, ...answers]), known = new Map(facts.map((f) => [f.id, f.sources.map(({ doc, page, quote }) => ({ doc, page, quote }))])), most = { about: 1, fault: 30, absent: 12, none: 1 }, n = { about: 0, fault: 0, absent: 0, none: 0 };
+  return objects(answer).flatMap((o): ReviewLine[] => {
+    const r = CHECKED.safeParse(o); if (!r.success || !r.data.text) return []; const { k, type, title, ask, level, src, text: t } = r.data;
+    if (k === "fault" && (!type || (type === "unanswered" && !answers.length))) return []; if (++n[k] > most[k]) return [];
+    if (k !== "fault") return [{ k, text: t, ...(k === "absent" && { title: title || t.slice(0, 80) }), sources: [] }];
+    const all = src.flatMap((s) => (typeof s === "string" ? known.get(s) ?? [] : s ? place([s], text) : []));
+    return [{ k, type: type!, level, title: title || t.slice(0, 80), text: t, ask, sources: all.filter((s, i) => all.findIndex((x) => x.doc === s.doc && x.page === s.page && x.quote === s.quote) === i).slice(0, 8) }];
+  });
+}
+/** Every judgment the draft names, with its page. Found by the program, not by AI. */
+export function named(draft: Paper, own: string): ReviewLine[] {
+  const out: ReviewLine[] = [];
+  for (const p of draft.pages) for (const text of cited({ k: "para", text: p.text.replace(/\s+/g, " ") }, own)) if (out.length < 60 && !out.some((x) => same(x.text, text))) out.push({ k: "judgment", text, sources: [{ doc: draft.id, page: p.n, quote: text }] });
+  return out;
 }
 
 // Messages to a client.
