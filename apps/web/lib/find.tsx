@@ -1,5 +1,5 @@
 "use client";
-import { Archive, Briefcase, CalendarDays, CircleHelp, Contact, CornerDownLeft, FileText, Gauge, LayoutDashboard, LibraryBig, ListChecks, Plus, ScrollText, Search, Users } from "lucide-react";
+import { Archive, Briefcase, CalendarDays, CircleHelp, Contact, CornerDownLeft, FilePen, FileText, Gauge, LayoutDashboard, LibraryBig, ListChecks, Plus, ScrollText, Search, Sparkles, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { KeyboardEvent, useEffect, useRef, useState } from "react";
 import { api } from "./api";
@@ -16,7 +16,7 @@ export function Find({ onClose }: { onClose: () => void }) {
     let on = true; const t = setTimeout(() => api<Found>("/find", "POST", { words: w }).then((r) => { if (on) { setGot({ words: w, r }); setAt(0); } }, (e) => { if (on) setBad(e.message); }), 180);
     return () => { on = false; clearTimeout(t); };
   }, [w]);
-  const pages: Row[] = ([...(lawyer ? [["New case", Plus, "/cases?new=1"], ["New task", Plus, "/tasks?new=1"]] : []), ["Add a hearing", Plus, "/calendar?new=1"], ["Dashboard", LayoutDashboard, "/"], ["Calendar", CalendarDays, "/calendar"], ["Tasks", ListChecks, "/tasks"], ["Cases", Briefcase, "/cases"], ["Clients", Contact, "/clients"], ["Knowledge base", LibraryBig, "/knowledge"], ["Formats", FileText, "/formats"], ["Team", Users, "/team"],
+  const pages: Row[] = ([...(lawyer ? [["New case", Plus, "/cases?new=1"], ["New task", Plus, "/tasks?new=1"]] : []), ["Add a hearing", Plus, "/calendar?new=1"], ["Dashboard", LayoutDashboard, "/"], ["Calendar", CalendarDays, "/calendar"], ["Tasks", ListChecks, "/tasks"], ["Cases", Briefcase, "/cases"], ["Clients", Contact, "/clients"], ["AI workspace", Sparkles, "/assistant"], ["Drafts", FilePen, "/drafts"], ["Knowledge base", LibraryBig, "/knowledge"], ["Formats", FileText, "/formats"], ["Team", Users, "/team"],
     ...(boss ? [["Plan and usage", Gauge, "/usage"], ["Activity log", ScrollText, "/activity"], ["Data and retention", Archive, "/data"]] : []), ["Help", CircleHelp, "/help"]] as [string, typeof Search, string][]).map(([label, icon, to]) => ({ group: "Go to", label, icon, to }));
   const r = w.length >= 2 ? got?.r : undefined, waiting = w.length >= 2 && got?.words !== w && !bad;
   const rows: Row[] = [...(r ? [

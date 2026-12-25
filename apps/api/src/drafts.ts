@@ -334,3 +334,16 @@ export class DraftsController {
     });
   }
 }
+
+/** Every draft in the cases a person can open, newest work first. */
+@Controller("drafts")
+export class AllDraftsController {
+  constructor(private db: Db) {}
+  @Get()
+  list(@Me() me: Session) {
+    return this.db.as(me, async (q) => (await q(`select d.id, d.kind, d.matter_id, m.title as matter, m.sample, u.name as by, d.made_by = ctx_user() as mine, j.status, v.n, v.origin, coalesce(v.created_at, d.created_at) as saved_at, w.name as saved_by, p.name as approved_by, exists (select 1 from draft_versions x where x.draft_id = d.id and x.approved_by is not null) as ever
+      from drafts d join matters m on m.id = d.matter_id join users u on u.id = d.made_by left join lateral (select status from jobs where draft_id = d.id order by created_at desc, id limit 1) j on true
+      left join lateral (select * from draft_versions where draft_id = d.id order by n desc limit 1) v on true left join users w on w.id = v.made_by left join users p on p.id = v.approved_by
+      order by coalesce(v.created_at, d.created_at) desc, d.id limit 300`)).map((d) => ({ ...d, label: LABEL[d.kind as DraftKind] })));
+  }
+}
