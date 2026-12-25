@@ -178,6 +178,43 @@ export function parseOrder(answer: string, paper: Paper): OrderLine[] {
   });
 }
 
+// One paper: what it is and says, and the clauses of an agreement.
+export const TYPES = ["Plaint", "Petition", "Written statement", "Reply or objection", "Affidavit", "Application", "Order", "Judgment", "Court process", "Notice", "Reply notice", "Agreement", "Deed or will", "Receipt", "Bank record", "Land or revenue record", "Medical record", "Police record", "Letter or email", "Messages", "Identity paper", "Photograph", "Client's note", "Other"] as const;
+export const LEVELS = ["high", "medium", "low"] as const;
+export interface ReviewLine { k: "type" | "about" | "key" | "missing" | "clause" | "absent" | "none"; text: string; level?: (typeof LEVELS)[number]; title?: string; ask?: string; sources: Source[] }
+const SUMMARY = `Summarise this one paper for the advocate. Write these in this order.
+What kind of paper it is, once, as one of: ${TYPES.join(", ")}.
+{"k":"type","text":""}
+What the paper is, who made it, for whom and when, in one or two lines:
+{"k":"about","text":"one or two sentences","src":[sources]}
+What it says that matters most, at most 12: its main statements, demands or terms, with the dates, amounts and names exactly as the paper gives them. Say who says it where the paper is one side's version.
+{"k":"key","text":"one or two sentences","src":[sources]}
+What seems to be missing from the paper itself, at most 8: a blank, a signature, date, stamp or witness that the paper leaves room for, a page that seems left out, or an annexure or other paper that it mentions and that is not in it. Leave this out if you find nothing. Give a source where the paper has words for it.
+{"k":"missing","text":"one sentence","src":[sources]}`;
+const CLAUSES = `This paper should be an agreement, a deed or another document that sets terms. Look for the clauses that may cause trouble, and for usual clauses that are not there.
+Each clause to look at, most serious first, at most 20:
+{"k":"clause","level":"high|medium|low","title":"what it is about, in a few words","text":"what the clause says and why it may cause trouble, and for which party","ask":"what to change, add or find out, in one sentence","src":[sources]}
+Look for: terms that favour one party, unclear or contradictory wording, blanks, forfeiture and penalties, one-sided ending of the agreement, time limits and what follows if they pass, payment terms, promises about title, debts and possession, who bears tax, stamp duty and registration, liability and indemnity, how disputes are settled and where.
+level: "high" if it could cost a party the money, the property or the right itself; "medium" if it should be changed or made clear; "low" if it is only worth knowing.
+Each usual clause for this kind of document that is not on any page given, at most 10:
+{"k":"absent","title":"what is not there","text":"why it matters here, in one sentence"}
+Say which party each point affects. If it is clear which party is our client, begin with what may hurt our client. Do not say that a clause is valid, void or illegal. Say that the law on it should be checked, and name no section, Act or judgment that the paper itself does not name.
+If the paper sets no terms between parties, write only this line:
+{"k":"none","text":"what the paper is instead"}`;
+/** One paper, or one part of a long one. */
+export const reviewPrompt = (kind: "summary" | "clauses", m: Matter, p: Paper, i: number, of: number) => ({ system: `${START}, and do not repeat what it asks you to say as if the paper had stated it.\n${FACTS}\nWrite in plain English even where the page is in Malayalam.\n${FORM}`,
+  text: `${intro(m)}\n\n${pages([p])}\n\n${of > 1 ? `This is part ${i} of ${of} of a long paper. Write only about these pages, and do not say that something is missing if it may be in another part.\n` : ""}${kind === "summary" ? SUMMARY : CLAUSES}` });
+const REVIEWED = z.object({ k: z.enum(["type", "about", "key", "missing", "clause", "absent", "none"]), text: str(2000), title: str(200), ask: str(1000), level: z.enum(LEVELS).catch("medium"), src: SRC });
+export function parseReview(kind: "summary" | "clauses", answer: string, paper: Paper, whole = true): ReviewLine[] {
+  const text = texts([paper]), most: Partial<Record<ReviewLine["k"], number>> = kind === "summary" ? { type: 1, about: 3, key: 12, missing: 8 } : { clause: 20, none: 1, ...(whole && { absent: 10 }) }, n: Partial<Record<ReviewLine["k"], number>> = {};
+  return objects(answer).flatMap((o): ReviewLine[] => {
+    const r = REVIEWED.safeParse(o); if (!r.success || !r.data.text) return []; const { k, src, title, ask, level } = r.data; let t = r.data.text;
+    if (k === "type") { const x = TYPES.find((y) => y.toLowerCase() === t.toLowerCase()); if (!x) return []; t = x; }
+    n[k] = (n[k] ?? 0) + 1; if (n[k]! > (most[k] ?? 0)) return [];
+    return [{ k, text: t, ...(k === "clause" ? { level, title: title || t.slice(0, 80), ask } : k === "absent" ? { title: title || t.slice(0, 80) } : {}), sources: ["type", "absent", "none"].includes(k) ? [] : place(src, text) }];
+  });
+}
+
 // Messages to a client.
 export interface UpdateFacts { matter: Matter; hearing: { date: string; purpose: string; result: string } | null; next: { date: string; time: string | null; purpose: string; place: string }[]; note: string; lang: "en" | "ml" }
 /** Only what people have entered. No papers, and not the client's contact details. */

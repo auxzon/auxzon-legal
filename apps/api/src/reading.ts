@@ -17,7 +17,7 @@ const page = (v: string) => { const n = Number(v); if (!Number.isInteger(n) || n
 export class ReadingController {
   constructor(private db: Db, private vault: Vault, private reader: Reader, private jobs: Jobs, @Optional() @Inject(AI) private ai: Ai | null) {}
   private async doc(q: Q, m: string, d: string) {
-    const [r] = await q("select id, title, filename, mime, file_key, do_not_quote, no_ai from documents where id = $1 and matter_id = $2", [id(d), id(m)]);
+    const [r] = await q("select id, title, type, type_ai, filename, mime, file_key, do_not_quote, no_ai from documents where id = $1 and matter_id = $2", [id(d), id(m)]);
     if (!r) throw new NotFoundException("Not found.");
     return r;
   }
@@ -56,7 +56,7 @@ export class ReadingController {
       return {
         ...r, ai: !!this.ai, ...(await q("select ai_allowed, title as matter from matters where id = $1", [m]))[0],
         pages: await q("select n, how from pages where document_id = $1 order by n", [d]),
-        job: (await q("select kind, status, done, total, message from jobs where document_id = $1 and kind <> 'order' order by created_at desc, id limit 1", [d]))[0] ?? null,
+        job: (await q("select kind, status, done, total, message from jobs where document_id = $1 and kind in ('extract', 'transcribe') order by created_at desc, id limit 1", [d]))[0] ?? null,
       };
     });
   }
@@ -68,7 +68,7 @@ export class ReadingController {
       if (!p) throw new NotFoundException("Not found.");
       await this.viewed(q, me, m, d, r.title, page(n));
       const text = this.vault.openPage(place, r.file_key, page(n), p.body);
-      const [s] = source ? await q("select id, quote from finding_sources where id = $1 and document_id = $2 and n = $3 union all select id, quote from answer_sources where id = $1 and document_id = $2 and n = $3 union all select id, quote from draft_sources where id = $1 and document_id = $2 and n = $3 union all select id, quote from order_sources where id = $1 and document_id = $2 and n = $3", [id(source), d, page(n)]) : [];
+      const [s] = source ? await q("select id, quote from finding_sources where id = $1 and document_id = $2 and n = $3 union all select id, quote from answer_sources where id = $1 and document_id = $2 and n = $3 union all select id, quote from draft_sources where id = $1 and document_id = $2 and n = $3 union all select id, quote from order_sources where id = $1 and document_id = $2 and n = $3 union all select id, quote from review_sources where id = $1 and document_id = $2 and n = $3", [id(source), d, page(n)]) : [];
       return { n: page(n), how: p.how, text, mark: s ? find(text, this.vault.openQuote(place, r.file_key, s.id, s.quote)) : undefined, before: p.before_edit && this.vault.openPage(place, r.file_key, page(n), p.before_edit), by: p.name, at: p.updated_at };
     });
   }

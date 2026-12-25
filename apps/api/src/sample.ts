@@ -8,7 +8,7 @@ import { Findings } from "./findings";
 import { id, Me, Roles, Session } from "./http";
 import { Eraser } from "./keep";
 import { paperPdf } from "./pdf";
-import { DISPUTES, PARTIES, QUESTION, SAMPLE, SUMMARY } from "./sample-case";
+import { DISPUTES, PARTIES, QUESTION, REVIEWS, SAMPLE, SAMPLE_TYPES, SUMMARY } from "./sample-case";
 import { Vault } from "./vault";
 
 /** Adds an invented case with everything already prepared, so that a firm can look around without real papers and without AI. */
@@ -30,7 +30,7 @@ export class SampleController {
         await q("update matters set ai_allowed = true where id = $1", [m]); // the papers are invented, so nobody's agreement is needed
         for (const [i, d] of docs.entries()) {
           const { file, key } = stored[i]!, name = `${d.title.replace(/[\\/]/g, "-")}.pdf`;
-          await q("insert into documents (id, firm_id, matter_id, title, filename, mime, size, sha256, file_key, do_not_quote, uploaded_by, created_at) values ($1,$2,$3,$4,$5,'application/pdf',$6,$7,$8,$9,$10, now() - make_interval(secs => $11))", [d.uuid, me.firmId, m, d.title, name, file.length, sha256(file), key, !!d.priv, me.userId, (docs.length - i) / 1000]);
+          await q("insert into documents (id, firm_id, matter_id, title, filename, mime, size, sha256, file_key, do_not_quote, uploaded_by, type, created_at) values ($1,$2,$3,$4,$5,'application/pdf',$6,$7,$8,$9,$10,$12, now() - make_interval(secs => $11))", [d.uuid, me.firmId, m, d.title, name, file.length, sha256(file), key, !!d.priv, me.userId, (docs.length - i) / 1000, SAMPLE_TYPES[d.id]]);
           for (const [n, t] of d.pages.entries()) await q("insert into pages (document_id, firm_id, n, body, how) values ($1,$2,$3,$4,'file')", [d.uuid, me.firmId, n + 1, this.vault.sealPage(place(d.uuid), key, n + 1, t)]);
         }
 
@@ -44,6 +44,8 @@ export class SampleController {
         const k = await this.findings.key(q, me, m), x = randomUUID(), d = randomUUID(), t = randomUUID(), c = randomUUID(), read = docs.reduce((n, y) => n + y.pages.length, 0);
         await q("insert into questions (id, firm_id, matter_id, body, asked_by) values ($1,$2,$3,$4,$5)", [x, me.firmId, m, k.sealText(`q/${x}`, QUESTION.text), me.userId]);
         await this.findings.answer(q, me, m, x, QUESTION.answer.map((l) => ({ kind: "fact" as const, text: l.text, sources: src(l.src) })), read, read);
+        for (const kind of ["summary", "clauses"] as const) await this.findings.review(q, me, m, at.get(REVIEWS.doc)!, kind, REVIEWS[kind].map(({ src: y, ...l }) => ({ ...l, sources: src(y) })), 0);
+        await q("update paper_reviews set state = 'checked', checked_by = $2, checked_at = now() where matter_id = $1 and kind = 'summary'", [m, me.userId]);
         await q("insert into drafts (id, firm_id, matter_id, kind, standard, format_name, answers_id, note, made_by) values ($1,$2,$3,'written_statement',true,'Standard outline',$4,$5,$6)", [d, me.firmId, m, at.get("D1"), k.sealText(`n/${d}`, ""), me.userId]);
         const as: Record<string, (typeof LINES)[number]> = { title: "title", head: "head", para: "para", gap: "gap" };
         await this.findings.firstDraft(q, me, m, d, SAMPLE.draft.map((l) => l.t === "law" ? { k: "gap" as const, text: `Check before filing: ${l.text}. ${l.why}`, sources: [] }

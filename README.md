@@ -30,6 +30,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
 | Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
 | Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
+| Paper review | A summary and a type for each paper, a review of an agreement's clauses, and a word-for-word comparison of two papers. An advocate marks the AI's work as checked |
 | Storage | 5 GB on trial, 50 GB for a single advocate, 200 GB for a professional plan and 1,000 GB for a firm. Partners see how much is used |
 | Plans | A new firm gets a 30-day trial for 5 people. Our support team sets the plan, last day, places and AI allowance. When a plan ends, the firm keeps everything it has and only new work stops |
 | Payments | Monthly payment, GST invoices, failed payments and cancelling, tried with a stand-in only. No real payment company is connected |
@@ -87,7 +88,7 @@ docker compose exec postgres createdb -U auxzon_owner auxzon_test
 TEST_DATABASE_URL=postgres://auxzon_owner:dev-owner@localhost:5432/auxzon_test npm test
 ```
 
-To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client and draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
+To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client, summarise two papers, review the clauses of two and draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
 
 ```bash
 npm run eval
@@ -122,6 +123,8 @@ apps/api          NestJS API
   src/clients.ts  Clients, parties and the conflict check
   src/hearings.ts Hearings, the calendar and email reminders
   src/orders.ts   Next dates and directions read from orders
+  src/papers.ts   Summaries, clause reviews and comparing two papers
+  src/compare.ts  Finds what differs between two papers, without AI
   src/plans.ts    What still works when a plan is over, and the reminders
   src/billing.ts  Choosing and paying for a plan, and the stand-in for the payment company
   src/gst.ts      States, the tax rate and the check of a GSTIN
@@ -277,6 +280,17 @@ The check opens every file and key and verifies every activity log. After a rest
 
 - Dates are entered by hand. The app does not read the court's website or cause list.
 - One email goes out from 18:00 India time to each person on a case that is listed the next day or a week later. It has the number of hearings and the first time, never the case. If the server was down in the evening, it is sent before 09:00.
+
+## Summaries, clause reviews and comparing papers
+
+- A partner, senior or junior asks for a **Summary** or a **Clause review** on the paper itself, or summarises every paper of a case from its Documents page. AI must be on for the case, and the paper must not be kept from AI. Only that paper and the case details are sent.
+- A summary says what the paper is, what it says and what seems to be missing from it. AI also suggests its type. A type that a person chose is never changed by AI.
+- A clause review lists clauses to look at and usual clauses that are not there. It does not check the law on any clause.
+- Every quote is looked for on its page each time. If the text of the paper changes later, the screen says so.
+- An advocate marks each one as checked, in their own name. A new one replaces the last and has to be checked again. None of it is used in a draft.
+- **Compare** finds every change of words between two papers of one case, with its page. It uses no AI and works for everyone on the case. Capitals, spacing and page numbers are ignored. A passage that was moved shows as taken out and added. Mistakes in reading a scan show as differences, and the screen says when pages are not read or not checked.
+- A very long paper is read in parts. AI is then not asked which clauses are absent.
+- Summaries and clause reviews have only been tested with a stand-in AI.
 
 ## Reading orders
 

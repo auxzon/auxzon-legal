@@ -200,3 +200,7 @@ dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
 }
 .slim { min-height: 30px; padding: 0 10px; font-size: 13px; gap: 6px; }
 @media (max-width: 640px) { .dots a { flex: 1 1 100%; min-height: 32px; } .dots a::before { content: none !important; } .head .acts { width: 100%; } .head .acts > :is(button, .button, a):not(.icon) { flex: 1; } .seg button { min-height: 40px; } .pager select { min-height: 44px; } .slim { min-height: 40px; } }
+.pair .body { display: flex; gap: 12px; align-items: flex-end; } .pair .body > .icon { margin-bottom: 2px; flex: none; } .pair .body > :not(.icon) { flex: 1; min-width: 0; margin: 0; } .change .near { font-size: 13px; margin-bottom: 6px; } .change :is(ins, del) { border-radius: 3px; padding: 0 2px; } .panel > header :is(ins, del) { padding: 1px 6px; border-radius: 4px; } .todo { margin-top: 8px; } .bar > .quiet { align-self: center; } .entry .src { margin-top: 8px; }
+@media (max-width: 640px) { .pair .body { flex-direction: column; align-items: stretch; } .pair .body > .icon { align-self: center; transform: rotate(90deg); margin: 0; } }
+.foot-note { margin-top: 12px; }
+.panel > header .review { width: auto; }
