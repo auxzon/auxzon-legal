@@ -1,7 +1,8 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDeclined, AiDown, type Attempt, cost } from "./ai";
-import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, parseStrategy, reviewPrompt, ReviewLine, strategyPrompt, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
+import { askPrompt, Book, bytes, draftPrompt, Fact, Found, joinPrompt, lawPrompt, lawTermsPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseLaw, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, parseStrategy, reviewPrompt, ReviewLine, strategyPrompt, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
 import { Alerts } from "./alerts";
+import { Authorities, line } from "./authorities";
 import { audit, Db, Q, Who } from "./db";
 import { Findings, Item } from "./findings";
 import { ANSWERS, DraftKind, LABEL, OUTLINE } from "./outlines";
@@ -9,15 +10,17 @@ import { Plain, Reader } from "./reader";
 import { hearingFacts, Lang, letter } from "./letters";
 import { CONFIG, Config } from "./config";
 import { Mail } from "./mail";
+import type { Kept } from "./research";
+import { Tally } from "./search";
 import { SPENT } from "./usage";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "strategy"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; authority_id: string | null; research_id: string | null; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "strategy" | "research"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number; attempts?: Attempt[] }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
 /** Up to this much text, the whole case goes with a question. Above it, the pages that match best. */
-const WHOLE = 400_000;
+const WHOLE = 400_000, LIBRARY = 160_000;
 const AT_ONCE = 3, PAGES_AT_ONCE = 4;
 
 /** Reads documents in the background. Each job runs with the rights of the person who asked for it, checked again as it goes. */
@@ -26,7 +29,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private stop = new AbortController();
   private running = new Set<Promise<void>>();
   private timer?: NodeJS.Timeout;
-  constructor(private db: Db, private vault: Vault, private reader: Reader, private findings: Findings, private alerts: Alerts, private mail: Mail, @Inject(CONFIG) private c: Config, @Optional() @Inject(AI) private ai: Ai | null) {}
+  constructor(private db: Db, private vault: Vault, private reader: Reader, private findings: Findings, private shelf: Authorities, private alerts: Alerts, private mail: Mail, @Inject(CONFIG) private c: Config, @Optional() @Inject(AI) private ai: Ai | null) {}
 
   onApplicationBootstrap() { this.timer = setInterval(() => this.kick(), 5000); this.timer.unref(); this.kick(); }
   async beforeApplicationShutdown() { clearInterval(this.timer); this.stop.abort(); await Promise.allSettled(this.running); }
@@ -52,7 +55,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
       if (j.kind !== "extract") await this.within(who);
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : this.draft(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "research" ? this.research(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -71,19 +74,24 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
       `${n.level === 100 ? SPENT : "When it is used up, AI work stops until next month, or until Auxzon raises the allowance. Everything else keeps working."}\n\nSee what was used:\n${this.mail.page("/usage")}`);
   }
 
+  /** The file a job reads: a paper of a case, or a file of the library. */
   private async load(j: Job, who: Who) {
+    if (j.authority_id) {
+      const [x] = await this.db.as(who, (q) => this.shelf.list(q, who, j.authority_id!)); if (!x) throw new Plain("The person who asked for this no longer has access.");
+      const place = this.shelf.place(j.firm_id, x.id); return { place, id: x.id, title: x.checker ? x.title : "a library file", mime: x.mime, key: x.key, data: await this.vault.get(place, x.key), pages: "authority_pages", of: "authority_id", may: "may_edit_authority" };
+    }
     const [d] = await this.db.as(who, (q) => q("select title, mime, file_key from documents where id = $1 and matter_id = $2", [j.document_id, j.matter_id]));
     if (!d) throw new Plain("The person who asked for this no longer has access.");
     const place = { firm: j.firm_id, matter: j.matter_id, doc: j.document_id };
-    return { place, title: d.title as string, mime: d.mime as string, key: d.file_key as string, data: await this.vault.get(place, d.file_key) };
+    return { place, id: j.document_id, title: d.title as string, mime: d.mime as string, key: d.file_key as string, data: await this.vault.get(place, d.file_key), pages: "pages", of: "document_id", may: "ai_may_read" };
   }
 
   /** The file's own text. Nothing leaves our servers. */
   private async extract(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
     const f = await this.load(j, who), pages = await this.reader.text(f.mime, f.data);
     // PostgreSQL has no trouble with these pages one by one, but one statement keeps a half-read document from ever showing.
-    await this.db.as(who, (q) => q(`insert into pages (document_id, firm_id, n, body, how) select $1, $2, * from unnest($3::int[], $4::bytea[], $5::page_source[]) on conflict do nothing`,
-      [j.document_id, j.firm_id, pages.map((_, i) => i + 1), pages.map((p, i) => this.vault.sealPage(f.place, f.key, i + 1, p.text)), pages.map((p) => p.how)]));
+    await this.db.as(who, (q) => q(`insert into ${f.pages} (${f.of}, firm_id, n, body, how) select $1, $2, * from unnest($3::int[], $4::bytea[], $5::page_source[]) on conflict do nothing`,
+      [f.id, j.firm_id, pages.map((_, i) => i + 1), pages.map((p, i) => this.vault.sealPage(f.place, f.key, i + 1, p.text)), pages.map((p) => p.how)]));
     await mark("running", { done: pages.length, total: pages.length });
     return "";
   }
@@ -92,12 +100,12 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private async transcribe(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
     const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
     const f = await this.load(j, who);
-    const allowed = async () => { const [r] = await this.db.as(who, (q) => q("select ai_may_read($1) as ok", [j.document_id])); if (!r.ok) throw new Stopped("Stopped: AI is no longer allowed for this paper."); };
+    const allowed = async () => { const [r] = await this.db.as(who, (q) => q(`select ${f.may}($1) as ok`, [f.id])); if (!r.ok) throw new Stopped("Stopped: AI is no longer allowed for this paper."); };
     await allowed();
     // On a retry, pages already read by this job are not sent and paid for again.
     const list = await this.db.as(who, async (q) => {
-      const rows = await q<{ n: number }>("select n from pages where document_id = $1 and (($2::int[] is null and how in ('scan', 'font')) or (n = any($2) and updated_at < $3)) order by n", [j.document_id, j.only_pages, j.created_at]);
-      if (rows.length) await audit(q, who, "ai.pages_sent", { matterId: j.matter_id, entityId: j.document_id, detail: { title: f.title, pages: rows.map((r) => r.n), model: ai.model } });
+      const rows = await q<{ n: number }>(`select n from ${f.pages} where ${f.of} = $1 and (($2::int[] is null and how in ('scan', 'font')) or (n = any($2) and updated_at < $3)) order by n`, [f.id, j.only_pages, j.created_at]);
+      if (rows.length) await audit(q, who, "ai.pages_sent", { matterId: j.matter_id ?? undefined, entityId: f.id, detail: { title: f.title, pages: rows.map((r) => r.n), model: ai.model } });
       return rows.map((r) => r.n);
     });
     const missed: number[] = [], left = [...list]; let done = 0, down: unknown;
@@ -110,7 +118,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
         else {
           const text = r.text === "[blank page]" ? "" : r.text, body = this.vault.sealPage(f.place, f.key, n, text);
           // A person's correction made in the meantime is kept.
-          await this.db.as(who, (q) => q("update pages set body = $3, how = 'ai', updated_at = now() where document_id = $1 and n = $2 and (how in ('scan', 'font') or (n = any($4) and updated_at < $5))", [j.document_id, n, body, j.only_pages, j.created_at]));
+          await this.db.as(who, (q) => q(`update ${f.pages} set body = $3, how = 'ai', updated_at = now() where ${f.of} = $1 and n = $2 and (how in ('scan', 'font') or (n = any($4) and updated_at < $5))`, [f.id, n, body, j.only_pages, j.created_at]));
         }
         await mark("running", { done: ++done, model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, attempts: r.attempts });
       } catch (e) {
@@ -226,6 +234,39 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const r = await send(papers, askPrompt(c.matter, papers, body, some)), lines = parseAnswer(r.text, papers);
     if (!lines.length) throw new Plain("The AI gave no usable answer. Please try again.");
     await this.db.as(who, async (q) => { await c.allowed(q); await this.findings.answer(q, who, j.matter_id, question, lines.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: c.ids.get(s.doc)! })) })), count(papers), count(c.papers)); });
+    return r.cut ? "The answer was cut short, so something may be missing." : "";
+  }
+
+  /** Answers a question of law from the pages of the library that match it best. No case has any part in it. */
+  private async research(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const x = j.research_id!, look = async () => {
+      const r = await this.db.as(who, async (q) => ({ row: (await q("select body, is_lawyer() as ok from research where id = $1", [x]))[0], items: await this.shelf.list(q, who) }));
+      if (!r.row) throw new Plain("This question was deleted."); if (!r.row.ok) throw new Stopped("Stopped: you can no longer ask questions."); return r;
+    };
+    const { row, items } = await look(), question = this.vault.openResearch(j.firm_id, x, row.body), ready = items.filter((i) => i.pages > i.unread), total = ready.reduce((n, i) => n + i.pages - i.unread, 0);
+    if (!total) throw new Plain("The library has no text to answer from yet. Add judgments and Acts first.");
+    const send = async (books: Book[], ask: { system: string; text: string }) => {
+      // The files must still be there, and still be open to the person who asked.
+      const open = new Set((await look()).items.map((i) => i.id)); if (books.some((b) => !open.has(ids.get(b.id)!))) throw new Stopped("Stopped: a file was taken out of the library while this was running. Please ask again.");
+      if (books.length) await this.db.as(who, (q) => audit(q, who, "ai.library_sent", { entityId: x, detail: { files: books.length, count: books.reduce((n, b) => n + b.pages.length, 0), model: ai.model } }));
+      const r = await this.write(ai, who, ask); await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, attempts: r.attempts }); return r;
+    };
+    const ids = new Map(ready.map((i, n) => [`D${n + 1}`, i.id])), short = new Map([...ids].map(([d, i]) => [i, d])), size = (t: string) => Buffer.byteLength(t) + 100;
+    const save = (lines: Kept[], read: number) => this.db.as(who, (q) => q("update research set answer = $2, pages_read = $3, pages_total = $4, answered_at = now() where id = $1", [x, this.vault.sealResearch(j.firm_id, x, JSON.stringify(lines), true), read, total]));
+    let all: { doc: string; n: number; text: string }[] | null = [], bytes = 0; const use = new Map<string, Set<number>>();
+    for await (const p of this.shelf.read(who, ready)) { bytes += size(p.text); if (bytes > LIBRARY) { all = null; break; } all!.push({ doc: p.item.id, n: p.n, text: p.text }); }
+    if (!all) {
+      const t = new Tally<{ doc: string; n: number; size: number }>([question, ...parseTerms((await send([], lawTermsPrompt(question))).text)]);
+      for await (const p of this.shelf.read(who, ready)) t.add({ doc: p.item.id, n: p.n, size: size(p.text) }, `${p.item.title} ${p.item.citation} ${p.item.subject}\n${p.text}`);
+      let left = LIBRARY; for (const { page } of t.ranked()) { if (page.size > left) continue; left -= page.size; use.set(page.doc, (use.get(page.doc) ?? new Set()).add(page.n)); }
+      if (!use.size) { await save([{ kind: "none", text: "No page of the library matched the words of this question. Try other words, or add the judgment or Act you have in mind.", sources: [] }], 0); return ""; }
+      all = []; for await (const p of this.shelf.read(who, ready.filter((i) => use.has(i.id)), use)) all.push({ doc: p.item.id, n: p.n, text: p.text });
+    }
+    const some = use.size > 0, books = ready.flatMap((i): Book[] => { const pages = all!.filter((p) => p.doc === i.id); return pages.length ? [{ id: short.get(i.id)!, title: i.title, about: line(i), restricted: false, pages }] : []; });
+    const r = await send(books, lawPrompt(books, question, some)), lines = parseLaw(r.text, books); if (!lines.length) throw new Plain("The AI gave no usable answer. Please try again.");
+    await look();
+    await save(lines.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: ids.get(s.doc)!, title: books.find((b) => b.id === s.doc)!.title })) })), all.length);
     return r.cut ? "The answer was cut short, so something may be missing." : "";
   }
 

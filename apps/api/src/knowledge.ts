@@ -14,6 +14,12 @@ const MOST = 2000, REV = z.number().int().positive();
 const FIELDS = { title: z.string().trim().min(1, "Give it a title.").max(160), source: z.string().trim().max(500).default(""), text: z.string().trim().min(1, "Write or paste the text.").max(60_000, "This is too long. Split it into parts."), clear: z.literal(true, "Confirm that no client's details are in it.") };
 const sourced = (kind: string, source: string) => { if (kind === "judgment" && source.length < 5) throw new BadRequestException("Say where this judgment is reported, so that others can check it."); };
 
+/** Names and numbers from cases this person can open that stand in a text. It finds only what is spelled the same way. */
+export async function namesIn(q: Q, text: string) {
+  const clean = (s: string) => flat(s).out.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim(), t = ` ${clean(text)} `;
+  return (await q("select name as v from clients union select name from parties where name <> '' union select case_number from matters where case_number <> ''")).map((r) => r.v as string).filter((v) => clean(v).length > 3 && t.includes(` ${clean(v)} `)).sort().slice(0, 20);
+}
+
 /** The firm's own reference material. It belongs to no case, and none of it is given to AI. */
 @Controller("knowledge")
 export class KnowledgeController {
@@ -57,10 +63,7 @@ export class KnowledgeController {
   get(@Me() me: Session, @Param("k") x: string) {
     return this.db.as(me, async (q) => {
       await this.one(q, x); const k = (await this.all(q)).find((r) => r.id === x)!, e = this.open(me, k);
-      // Names and numbers from cases this person can open. It finds only what is spelled the same way.
-      const t = k.approved_by ? "" : ` ${flat(`${e.title} ${e.source} ${e.text}`).out.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")} `, clean = (s: string) => flat(s).out.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
-      const known = t ? (await q("select name as v from clients union select name from parties where name <> '' union select case_number from matters where case_number <> ''")).map((r) => r.v as string) : [];
-      return { ...this.show(me, k), ...e, rev: k.rev, found: known.filter((v) => clean(v).length > 3 && t.includes(` ${clean(v)} `)).sort().slice(0, 20) };
+      return { ...this.show(me, k), ...e, rev: k.rev, found: k.approved_by ? [] : await namesIn(q, `${e.title} ${e.source} ${e.text}`) };
     });
   }
   @Throttle({ default: { limit: 60, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Patch(":k")

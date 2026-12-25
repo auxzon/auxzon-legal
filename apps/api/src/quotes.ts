@@ -20,6 +20,10 @@ export function flat(s: string) {
   return { out, at };
 }
 
+const ODD = new RegExp(`[${Object.keys(SAME).join("")}]`, "g"), GONE = new RegExp(DROP.source, "g");
+/** The same text without the places, many times faster. For counting words on a great many pages. */
+export const smooth = (s: string) => s.replace(GONE, "").replace(ODD, (c) => SAME[c]!).normalize("NFD").toLowerCase().replace(/\s+/g, " ").trim();
+
 /** Where the quote stands on the page, or null. Half a word or half a number does not count: “5,00,000” is not in “15,00,000”. */
 export function find(page: string, quote: string): [number, number] | null {
   const q = flat(quote).out; if (q.length < SHORTEST) return null;

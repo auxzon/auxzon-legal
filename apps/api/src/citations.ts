@@ -29,7 +29,7 @@ function names(text: string) {
   });
   return out;
 }
-const plain = (s: string) => s.toLowerCase().replace(/\b(versus|vs)\b/g, "v").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+export const plain = (s: string) => s.toLowerCase().replace(/\b(versus|vs)\b/g, "v").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 
 /** `own` is the title of the case itself, which is not a citation. */
 export function cited(line: { k: string; text: string }, own: string): string[] {
@@ -60,3 +60,21 @@ export function standing(lines: { id: string; k: string; text: string }[], own: 
   }));
 }
 export const cites = (list: Cited[], line: string) => list.filter((c) => c.line === line).map((c) => (c.state === "verified" ? `Judgment: ${c.text}. Verified by ${c.by}, read in: ${c.source}` : `Judgment: ${c.text}. NOT VERIFIED`));
+
+/** Does the firm's library hold this judgment? It says only that. Whether the judgment supports the point is for an advocate to read.
+    `same`: the same report. `name`: the same names, and no report to compare. `differs`: the same names, another report. `other`: the same report, under other names. */
+export type Match = "same" | "name" | "differs" | "other";
+const reports = (text: string) => [...text.matchAll(REPORTED)].map((m) => plain(m[0]));
+function sides(text: string) { const [n] = names(text); if (!n) return null; const [a, b] = text.slice(...n).split(/\s(?:v|vs|versus)\.?\s/i).map((s) => plain(s.replace(/\b(and|&)\s+(others?|another|ors|anr)\b\.?/gi, ""))); return a && b ? [a, b] as const : null; }
+const near = (a: string, b: string) => Math.min(a.length, b.length) >= 4 ? a.includes(b) || b.includes(a) : a === b;
+export function inLibrary<T extends { title: string; citation: string }>(cite: string, items: T[]): { state: Match; item: T } | null {
+  const mine = reports(cite), who = sides(cite); let best: { state: Match; item: T } | null = null; const order: Match[] = ["same", "other", "name", "differs"];
+  for (const item of items) {
+    const has = reports(item.citation), its = sides(item.title), hit = mine.some((r) => has.includes(r)), named = !!who && !!its && near(who[0], its[0]) && near(who[1], its[1]);
+    const state: Match | null = hit ? (!who || !its || named ? "same" : "other") : named ? (mine.length && has.length ? "differs" : "name") : null;
+    if (state && (!best || order.indexOf(state) < order.indexOf(best.state))) best = { state, item };
+  }
+  return best;
+}
+/** Words that a paragraph gives as a quotation. Short ones are usually a name or a term. */
+export const quoted = (text: string) => [...text.matchAll(/[“"]([^“”"]{20,1000})[”"]/g)].map((m) => m[1]!.trim());

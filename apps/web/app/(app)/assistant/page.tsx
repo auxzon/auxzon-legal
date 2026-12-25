@@ -33,7 +33,7 @@ export default function Assistant() {
         {(why || !lawyer) && <p className="note plain bar" role="status"><span>{!lawyer ? "Advocates can ask questions. You can read the answers in the case." : why}</span>{lawyer && why && c?.ai && <Link className="button slim" href={`/cases/${id}`}>Open the case</Link>}</p>}{a.note}
       </form></section>
       <ul className="cards">{TOOLS.map(([name, say, Icon, to, tile]) => <li key={name}><Link href={`/cases/${id}/${to}`}><span className={`tile ${tile}`} aria-hidden="true"><Icon size={19} /></span><span><b>{name}</b><span className="soft">{say}</span></span></Link></li>)}</ul>
-      <p className="soft"><ShieldCheck size={15} aria-hidden="true" style={{ verticalAlign: "-3px", marginRight: 6 }} />Every statement names its page. AI can be wrong or miss something, so nothing is used until an advocate accepts it. It does not look up judgments or the law.</p>
+      <p className="soft"><ShieldCheck size={15} aria-hidden="true" style={{ verticalAlign: "-3px", marginRight: 6 }} />Every statement names its page. AI can be wrong or miss something, so nothing is used until an advocate accepts it. For a question of law, use <Link href="/research">Legal research</Link>.</p>
     </>}
   </>;
 }

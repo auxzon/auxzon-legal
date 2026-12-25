@@ -1,9 +1,11 @@
 "use client";
 import { ArrowDown, ArrowUp, BadgeCheck, Check, Scale, Download, FileText, GitCompareArrows, MessageSquare, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { day, plural, ROLE, Role, useApi, working } from "@/lib/api";
 import { Compare } from "@/lib/compare";
+import { InLibrary, Match, useMatches } from "@/lib/library";
 import { Source, Sources } from "@/lib/sources";
 import { api, Badge, Dialog, Field, Form, Head, Loading, Menu, Problem, Select, Switch, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 
@@ -53,7 +55,7 @@ export default function Draft() {
       <aside><section className="panel"><header><h2>Versions</h2></header><div className="body"><ul className="vers">{versions.map((x) => <li key={x.n}><button aria-current={x.n === d.n ? "true" : undefined} disabled={!!edit} onClick={() => { setAgainst(0); setV(x.n === last ? 0 : x.n); }}><span><b>Version {x.n}</b><small>{who(x)}<br />{day(x.created_at)}</small></span>{x.approved_by && <Badge tone="good">Approved</Badge>}</button></li>)}</ul>
         {versions.length > 1 && !edit && <Select label="Compare with" value={against} onChange={(e) => setAgainst(Number(e.target.value))}><option value={0}>Do not compare</option>{versions.filter((x) => x.n !== d.n).map((x) => <option key={x.n} value={x.n}>Version {x.n}</option>)}</Select>}
         {against > 0 && <p className="soft key"><GitCompareArrows size={14} /> <ins>Added</ins> and <del>removed</del> since version {against}</p>}</div></section>
-        {!edit && !against && <section className="panel"><header><h2>Judgments cited</h2></header><div className="body">{judged.length ? <Judged list={judged} n={d.n} base={base} lawyer={lawyer && newest} numbers={numbers} reload={reload} /> : <p className="soft">None found.</p>}
+        {!edit && !against && <section className="panel"><header><h2>Judgments cited</h2></header><div className="body">{judged.length ? <Judged list={judged} lines={lines} n={d.n} base={base} lawyer={lawyer && newest} numbers={numbers} reload={reload} /> : <p className="soft">None found.</p>}
           <p className="soft key">Found by the way reports are usually cited. One written another way can be missed, so read the draft too.</p></div></section>}
         <section className="panel"><header><h2>Comments</h2></header><div className="body"><p className="soft">{left ? `${plural(left, "comment")} not resolved` : comments.length ? "All comments are resolved." : newest ? "None yet. Use the comment button beside a paragraph." : "None yet."}</p>
           {comments.length > left && <Switch label="Show resolved" checked={closed} onChange={setClosed} />}{gone.length > 0 && <><p className="soft key">On paragraphs not in this version:</p>{talk(gone)}</>}</div></section>
@@ -70,16 +72,18 @@ function Shown({ id, l }: { id: string; l: Line }) {
   return <details open={bad}><summary>{l.sources.length === 1 ? "1 source" : `${l.sources.length} sources`}</summary>{l.lost > 0 && <p><Badge tone="bad">A paper it rested on was deleted</Badge></p>}<Sources id={id} list={l.sources} none={false} /></details>;
 }
 
-/** Only an advocate who opened the judgment can mark it. The app has no way to look one up. */
-function Judged({ list, n, base, lawyer, numbers, reload }: { list: Cited[]; n: number; base: string; lawyer: boolean; numbers: Map<string, number>; reload: () => Promise<unknown> }) {
-  const { toast, confirm } = useTools(), [on, setOn] = useState<Cited | null>(null), what = (x: Cited) => ({ n, line: x.line, cite: x.text });
-  return <><ul className="talk">{list.map((x) => <li key={x.line + x.text}><p className="long">{x.text}</p><small>{numbers.has(x.line) ? `Paragraph ${numbers.get(x.line)}. ` : ""}{x.state === "verified" ? `Verified by ${x.by}, ${day(x.at!)}. Read in: ${x.source}` : x.state === "changed" ? "The paragraph changed after this was verified. Check it again." : "No advocate has verified this yet."}</small>
+/** Only an advocate who opened the judgment can mark it. The app says what the firm's library holds, and no more. */
+function Judged({ list, lines, n, base, lawyer, numbers, reload }: { list: Cited[]; lines: Line[]; n: number; base: string; lawyer: boolean; numbers: Map<string, number>; reload: () => Promise<unknown> }) {
+  const { toast, confirm } = useTools(), [on, setOn] = useState<Cited | null>(null), what = (x: Cited) => ({ n, line: x.line, cite: x.text }), text = new Map(lines.map((l) => [l.id, l.text])), got = useMatches(list.map((x) => ({ cite: x.text, text: text.get(x.line) }))), here = on && got?.[list.indexOf(on)];
+  return <><ul className="talk">{list.map((x, i) => <li key={x.line + x.text}><p className="long">{x.text}</p><small>{numbers.has(x.line) ? `Paragraph ${numbers.get(x.line)}. ` : ""}{x.state === "verified" ? `Verified by ${x.by}, ${day(x.at!)}. Read in: ${x.source}` : x.state === "changed" ? "The paragraph changed after this was verified. Check it again." : "No advocate has verified this yet."}</small>{got?.[i] && <small className="lib"><InLibrary m={got[i]!} /><Quotes m={got[i]!} /></small>}
     <span style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>{x.state === "verified" ? <Badge tone="good">Verified</Badge> : <Badge tone="warn">Not verified</Badge>}{lawyer && (x.state !== "verified" ? <button className="quiet" onClick={() => setOn(x)}><Scale size={14} />Verify</button>
       : <button className="quiet" onClick={() => confirm({ title: "Mark as not verified?", body: x.text, action: "Mark as not verified", run: async () => { await api(`${base}/judgments/undo`, "POST", what(x)); await reload(); } })}>Undo</button>)}</span></li>)}</ul>
     {on && <Dialog title="Verify this judgment" onClose={() => setOn(null)}><Form label="Mark as verified" onCancel={() => setOn(null)} submit={async (v) => { await api(`${base}/judgments`, "POST", { ...what(on), source: v.source }); setOn(null); await reload(); toast("Marked as verified"); }}>
       <p className="long"><b>{on.text}</b></p><p>Do this only if you have opened the judgment itself, and it says what this paragraph says it does. Your name is recorded.</p>
-      <Field label="Where did you read it?" name="source" maxLength={500} autoFocus hint="For example the court’s website, or the report and page." /></Form></Dialog>}</>;
+      {here && <p className="soft"><InLibrary m={here} /></p>}<Field label="Where did you read it?" name="source" maxLength={500} autoFocus defaultValue={here?.state === "same" ? `Our library: ${[here.title, here.line].filter(Boolean).join(", ")}`.slice(0, 500) : undefined} hint="For example the court’s website, or the report and page." /></Form></Dialog>}</>;
 }
+/** Words the paragraph puts in quotation marks, looked for in the judgment itself. */
+const Quotes = ({ m }: { m: Match }) => <>{m.quotes?.map((q, i) => { const short = q.words.length > 70 ? `${q.words.slice(0, 70)}…` : q.words; return <span key={i} className={q.page ? undefined : "bad-line"}>{q.page ? <>“{short}” is on <Link href={`/library/${m.id}?page=${q.page}`}>page {q.page}</Link>.</> : <>“{short}” was not found in it{m.unread ? `. ${plural(m.unread, "page")} of it not read yet` : ""}.</>}</span>; })}</>;
 function Talk({ list, base, lawyer, reload }: { list: Comment[]; base: string; lawyer: boolean; reload: () => Promise<unknown> }) {
   const a = useAction(), { confirm } = useTools();
   return <ul className="talk">{list.map((c) => <li key={c.id}><p className="long">{c.text}</p><small>{c.by}, {day(c.at)}{c.resolved_at && `. Resolved${c.resolved_by ? ` by ${c.resolved_by}` : ""}`}</small>

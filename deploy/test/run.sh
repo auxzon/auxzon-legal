@@ -7,9 +7,11 @@ export COMPOSE_PROJECT_NAME=auxzon-test AUXZON_ENV=test/run/server.env AUXZON_ST
 export NODE_TLS_REJECT_UNAUTHORIZED=0 NODE_NO_WARNINGS=1 # the certificate for localhost is Caddy's own; this script only talks to this computer
 down() { TAG=x docker compose --env-file "$AUXZON_ENV" -f compose.yml -f test/compose.yml --profile tool down -v --remove-orphans >/dev/null 2>&1 || true; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
+# After a failure: what listens on the ports this needs, or is still closing on them.
+holders() { echo "== ports 80, 443 and 8025"; { sudo -n ss -Hanptu || ss -Hanptu; } 2>/dev/null | grep -E ":(80|443|8025) " | awk '$5 ~ /:(80|443|8025)$/' || true; }
 [ -f "$AUXZON_ENV" ] && down
 rm -rf test/run; mkdir -p test/run/tls
-[ "${1:-}" = keep ] || trap 'c=$?; [ $c = 0 ] || TAG=x docker compose --env-file "$AUXZON_ENV" -f compose.yml -f test/compose.yml logs --tail 40 api reader web caddy backup 2>&1 | tail -120; down; exit $c' EXIT
+[ "${1:-}" = keep ] || trap 'c=$?; [ $c = 0 ] || TAG=x docker compose --env-file "$AUXZON_ENV" -f compose.yml -f test/compose.yml logs --tail 40 api reader web caddy backup 2>&1 | tail -120; [ $c = 0 ] || holders; down; exit $c' EXIT
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=mail -addext subjectAltName=DNS:mail -keyout test/run/tls/mail.key -out test/run/tls/mail.crt 2>/dev/null; chmod 644 test/run/tls/*
 age-keygen -o test/run/backup.key 2>/dev/null; age-keygen -o test/run/wrong.key 2>/dev/null
 part() { echo "== $((SECONDS))s  $*"; }

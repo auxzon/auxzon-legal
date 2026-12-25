@@ -17,7 +17,7 @@ import { Vault } from "./vault";
 const text = (n: number) => z.string().trim().max(n);
 const fields = z.object({ title: text(300).min(1), caseNumber: text(100), court: text(200), side: text(100), about: text(5000) });
 export const FULL = "This is the sample case. Create a case of your own to add papers and people from real work.";
-const LIMIT = 25 * 1024 * 1024;
+export const LIMIT = 25 * 1024 * 1024;
 
 // A case someone may not see looks exactly like one that does not exist.
 async function visible(q: Q, m: string) {
@@ -141,9 +141,13 @@ export function sniff(b: Buffer): string | null {
   return null;
 }
 
+/** Multer reads names as Latin-1, which breaks Malayalam file names. */
+export const nameOf = (f: Express.Multer.File) => Buffer.from(f.originalname, "latin1").toString("utf8").replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 200) || "document";
+export const WRONG_TYPE = "This type of file is not accepted. Use PDF, Word (.docx), text, JPEG, PNG or WebP.", NO_ROOM = "Your firm's storage is full, so this was not added. Delete papers you no longer need, or contact Auxzon for more.";
+
 /** A file is held in memory while it is checked and locked, so each person adds only a few at the same time. */
 @Injectable()
-class Few implements NestInterceptor {
+export class Few implements NestInterceptor {
   private now = new Map<string, number>();
   intercept(c: ExecutionContext, next: CallHandler) {
     const u = c.switchToHttp().getRequest<{ session: Session }>().session.userId, n = this.now.get(u) ?? 0;
@@ -162,9 +166,8 @@ export class DocumentsController {
     if (!f) throw new BadRequestException("Choose a file.");
     if ((await this.db.as(me, (q) => visible(q, m))).sample) throw new BadRequestException(FULL);
     const mime = sniff(f.buffer);
-    if (!mime) throw new BadRequestException("This type of file is not accepted. Use PDF, Word (.docx), text, JPEG, PNG or WebP.");
-    // Multer reads names as Latin-1, which breaks Malayalam file names.
-    const name = Buffer.from(f.originalname, "latin1").toString("utf8").replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 200) || "document";
+    if (!mime) throw new BadRequestException(WRONG_TYPE);
+    const name = nameOf(f);
     await this.scanner.check(me, f.buffer, name, m);
     const d = randomUUID(), place = { firm: me.firmId, matter: m, doc: d }, key = await this.vault.put(place, f.buffer);
     try {
@@ -176,7 +179,7 @@ export class DocumentsController {
       });
     } catch (e: any) {
       await this.vault.remove(place).catch(() => {});
-      throw e?.code === "AX002" ? new BadRequestException("Your firm's storage is full, so this was not added. Delete papers you no longer need, or contact Auxzon for more.") : e;
+      throw e?.code === "AX002" ? new BadRequestException(NO_ROOM) : e;
     }
     this.jobs.kick();
     return { id: d };
