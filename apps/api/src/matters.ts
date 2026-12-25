@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { finalize } from "rxjs";
 import { z } from "zod";
 import { Ai, AI } from "./ai";
+import { TYPES } from "./analysis";
 import { sha256 } from "./crypto";
 import { audit, Db, Q } from "./db";
 import { id, Me, parse, Roles, Session } from "./http";
@@ -38,7 +39,7 @@ export class MattersController {
       (select count(*)::int from pages p join documents d on d.id = p.document_id where d.matter_id = m.id and p.how in ('scan', 'font')) as unread,
       (select count(*)::int from pages p join documents d on d.id = p.document_id where d.matter_id = m.id and p.how = 'ai') as unchecked,
       (select count(*)::int from documents d where d.matter_id = m.id and not exists (select 1 from pages p where p.document_id = d.id)
-        and (select j.status from jobs j where j.document_id = d.id and j.kind <> 'order' order by j.created_at desc, j.id limit 1) = 'failed') as failed,
+        and (select j.status from jobs j where j.document_id = d.id and j.kind in ('extract', 'transcribe') order by j.created_at desc, j.id limit 1) = 'failed') as failed,
       (select count(*)::int from findings f where f.matter_id = m.id and f.kind = 'event' and f.state = 'accepted') as events,
       (select count(*)::int from findings f where f.matter_id = m.id and f.kind in ('event', 'party', 'dispute') and f.state = 'new') as fresh,
       (select count(*)::int from drafts d where d.matter_id = m.id) as drafts,
@@ -74,10 +75,10 @@ export class MattersController {
           (select count(*)::int from drafts d where d.matter_id = $1 and (select v.approved_by is not null from draft_versions v where v.draft_id = d.id order by v.n desc limit 1)) as approved`, [m]))[0],
         people: await q("select u.id, u.name, u.role, u.active from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
         parties: await q("select p.id, p.client_id, coalesce(c.name, p.name) as name, c.phone from parties p left join clients c on c.id = p.client_id where p.matter_id = $1 order by p.client_id is null, p.created_at, p.id", [m]),
-        documents: await q(`select d.id, d.title, d.filename, d.mime, d.size, d.do_not_quote, d.no_ai, d.created_at, u.name as uploaded_by,
+        documents: await q(`select d.id, d.title, d.type, d.type_ai, exists (select 1 from paper_reviews r where r.document_id = d.id and r.kind = 'summary') as summary, exists (select 1 from jobs j where j.document_id = d.id and j.kind in ('summary', 'clauses') and j.status in ('queued', 'running')) as thinking, d.filename, d.mime, d.size, d.do_not_quote, d.no_ai, d.created_at, u.name as uploaded_by,
           (select count(*)::int from pages p where p.document_id = d.id) as pages, (select count(*)::int from pages p where p.document_id = d.id and p.how in ('scan', 'font')) as unread,
           (select count(*)::int from pages p where p.document_id = d.id and p.how = 'ai') as unchecked,
-          (select jsonb_build_object('kind', j.kind, 'status', j.status, 'done', j.done, 'total', j.total, 'message', j.message) from jobs j where j.document_id = d.id and j.kind <> 'order' order by j.created_at desc, j.id limit 1) as job
+          (select jsonb_build_object('kind', j.kind, 'status', j.status, 'done', j.done, 'total', j.total, 'message', j.message) from jobs j where j.document_id = d.id and j.kind in ('extract', 'transcribe') order by j.created_at desc, j.id limit 1) as job
           from documents d join users u on u.id = d.uploaded_by where d.matter_id = $1 order by d.created_at, d.id`, [m]),
       };
     });
@@ -194,9 +195,9 @@ export class DocumentsController {
 
   @Roles("partner", "senior", "junior") @Patch(":doc")
   update(@Me() me: Session, @Param("id") m: string, @Param("doc") d: string, @Body() body: unknown) {
-    const b = parse(z.object({ title: text(300).min(1), doNotQuote: z.boolean(), noAi: z.boolean() }).partial(), body);
+    const b = parse(z.object({ title: text(300).min(1), type: z.union([z.enum(TYPES), z.literal("")]), doNotQuote: z.boolean(), noAi: z.boolean() }).partial(), body);
     return this.db.as(me, async (q) => {
-      const r = await q("update documents set title = coalesce($3, title), do_not_quote = coalesce($4, do_not_quote), no_ai = coalesce($5, no_ai) where id = $1 and matter_id = $2 returning 1", [id(d), id(m), b.title, b.doNotQuote, b.noAi]);
+      const r = await q("update documents set title = coalesce($3, title), do_not_quote = coalesce($4, do_not_quote), no_ai = coalesce($5, no_ai), type = coalesce($6, type), type_ai = type_ai and $6::text is null where id = $1 and matter_id = $2 returning 1", [id(d), id(m), b.title, b.doNotQuote, b.noAi, b.type]);
       if (!r.length) throw new NotFoundException("Not found.");
       await audit(q, me, "document.changed", { matterId: m, entityId: d, detail: b });
       return {};

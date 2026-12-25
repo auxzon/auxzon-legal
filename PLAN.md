@@ -59,7 +59,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 | Case intelligence | Upload, chronology, parties, disputes, points to check, questions with sources | Type of case |
 | Drafting | 6 kinds, own formats, versions, comments, approval, list of all drafts | More kinds (bail, maintenance, divorce, agreements, legal opinion, written submissions), analysis of a draft made elsewhere |
 | Legal research | List of judgments a draft names | Library of judgments and Acts, search, research answers with three labels, citation check |
-| Document intelligence | Reading scans, text beside the page, search | Summary and type of each paper, comparing two papers, clause review of agreements |
+| Document intelligence | Reading scans, text beside the page, search, summary and type of each paper, comparing two papers, clause review of agreements | |
 | Case strategy | Points to check, contradictions, missing papers | Strengths and weaknesses, evidence gaps, likely arguments against, questions for witnesses |
 | Clients | Contacts, conflict check, updates | Consultation notes, record of calls and messages, fee notes and time |
 | Courts and hearings | Calendar, results, reminders, reading orders | Filing deadlines, cause list from a permitted source |
@@ -71,7 +71,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 **Build order**
 
 - [x] New design, notifications, AI workspace, list of all drafts, progress of each case
-- [ ] Summary and type of each paper, comparing two papers, clause review
+- [x] Summary and type of each paper, comparing two papers, clause review
 - [ ] Case strategy
 - [ ] Legal research library and citation check
 - [ ] More kinds of draft, and analysis of an existing draft

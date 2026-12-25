@@ -1,9 +1,11 @@
 "use client";
-import { CalendarSearch, ChevronLeft, ChevronRight, Download, RotateCcw, Sparkles, LoaderCircle } from "lucide-react";
+import { BookOpenText, CalendarSearch, ChevronLeft, ChevronRight, Download, FileSearch, GitCompareArrows, ListChecks, Tag, RotateCcw, Sparkles, LoaderCircle } from "lucide-react";
+import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { day, plural, reading, Tone, useApi, working } from "@/lib/api";
-import { api, Badge, Head, Loading, Problem, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
+import { Kind, Review, TYPES } from "@/lib/papers";
+import { api, Badge, Dialog, Form, Head, Loading, Problem, Select, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 
 const HOW: Record<string, [Tone, string, string]> = {
   file: ["good", "From the file", "This text was stored in the file itself."], ai: ["info", "Read by AI", "Compare it with the page before relying on it."],
@@ -15,8 +17,8 @@ const blank = (how: string) => how === "scan" || how === "font";
 export default function Page() { return <Suspense><Paper /></Suspense>; }
 function Paper() {
   const { id, doc } = useParams<{ id: string; doc: string }>(), me = useMe(), router = useRouter(), base = `/matters/${id}/documents/${doc}`;
-  const { data: d, error, reload } = useApi(base), a = useAction(), [editing, setEditing] = useState(false), lawyer = ["partner", "senior", "junior"].includes(me.role), busy = working(d?.job);
-  const n = Math.min(Math.max(1, Math.trunc(Number(useSearchParams().get("page"))) || 1), d?.pages.length || 1), here = d?.pages[n - 1], source = useSearchParams().get("source");
+  const { data: d, error, reload } = useApi(base), a = useAction(), [editing, setEditing] = useState(false), [typing, setTyping] = useState(false), { toast } = useTools(), lawyer = ["partner", "senior", "junior"].includes(me.role), busy = working(d?.job);
+  const n = Math.min(Math.max(1, Math.trunc(Number(useSearchParams().get("page"))) || 1), d?.pages.length || 1), here = d?.pages[n - 1], source = useSearchParams().get("source"), asked = useSearchParams().get("view"), view = asked === "summary" || asked === "clauses" ? asked : "pages";
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
   if (error && !d) return <Problem>{error === "Not found." ? "This document does not exist, or you are not assigned to its case." : error}</Problem>;
   if (!d) return <Loading />;
@@ -25,14 +27,19 @@ function Paper() {
   const count = (f: (how: string) => boolean) => d.pages.filter((p: any) => f(p.how)).length, unread = count(blank), ai = d.ai && d.ai_allowed && !d.no_ai && lawyer && picture;
   const r = reading({ pages: d.pages.length, unread, unchecked: count((h) => h === "ai"), job: d.job });
   return <>
-    <Head title={d.title} crumbs={[["/cases", "Cases"], [`/cases/${id}`, d.matter]]} tags={<><Badge tone={r.tone} busy={busy}>{r.label}</Badge>{d.do_not_quote && <Badge>Do not quote</Badge>}{d.no_ai && <Badge>Kept from AI</Badge>}</>} sub={r.note}>
-      {d.ai && d.ai_allowed && !d.no_ai && lawyer && !me.supportUntil && d.pages.length > unread && <button className="ai" disabled={busy || a.busy} title="AI looks for the next date and directions in this order" onClick={() => a.run(async () => { await api(base + "/order", "POST"); router.push(`/cases/${id}/hearings`); })}><CalendarSearch size={16} />Read as an order</button>}
+    <Head title={d.title} crumbs={[["/cases", "Cases"], [`/cases/${id}`, d.matter]]} tags={<>{d.type && <Badge>{d.type}</Badge>}<Badge tone={r.tone} busy={busy}>{r.label}</Badge>{d.do_not_quote && <Badge>Do not quote</Badge>}{d.no_ai && <Badge>Kept from AI</Badge>}</>} sub={r.note}>
+      {d.ai && d.ai_allowed && !d.no_ai && lawyer && !me.supportUntil && d.pages.length > unread && ["", "Order", "Judgment", "Court process", "Other"].includes(d.type) && <button className="ai" disabled={busy || a.busy} title="AI looks for the next date and directions in this order" onClick={() => a.run(async () => { await api(base + "/order", "POST"); router.push(`/cases/${id}/hearings`); })}><CalendarSearch size={16} />Read as an order</button>}
+      <Link className="button" href={`/cases/${id}/documents/compare?a=${doc}&b=`}><GitCompareArrows size={16} />Compare</Link>
       <a className="button" href={`/api${base}/file`}><Download size={16} />Download</a>
       {ai && unread > 0 && <button className="ai" disabled={busy || a.busy} onClick={() => a.run(() => read())}><Sparkles size={16} />Read {plural(unread, "page")} with AI</button>}
     </Head>
     {a.note}
-    {!d.pages.length && (busy ? <Loading rows={3} /> : <button onClick={() => a.run(() => api(base + "/retry", "POST").then(reload))}><RotateCcw size={16} />Try reading it again</button>)}
-    {here && <div className={picture ? "viewer" : "viewer one"}>
+    <div className="bar"><nav className="seg" aria-label="Parts of this paper">{([["pages", "Pages", BookOpenText], ["summary", "Summary", FileSearch], ["clauses", "Clause review", ListChecks]] as const).map(([k, l, Icon]) => <button key={k} aria-pressed={view === k} disabled={editing && k !== "pages"} onClick={() => router.replace(`/cases/${id}/documents/${doc}${k === "pages" ? "" : `?view=${k}`}`, { scroll: false })}><Icon size={15} aria-hidden="true" />{l}</button>)}</nav>
+      {lawyer && !me.supportUntil && <button className="quiet" onClick={() => setTyping(true)}><Tag size={15} />{d.type ? d.type_ai ? "Type chosen by AI. Check it" : "Change the type" : "Set the type"}</button>}</div>
+    {typing && <Dialog title="What kind of paper is this?" onClose={() => setTyping(false)}><Form label="Save" onCancel={() => setTyping(false)} submit={async ({ type }) => { await api(base, "PATCH", { type }); await reload(); setTyping(false); toast("Type saved"); }}><Select label="Type" name="type" defaultValue={d.type}><option value="">Not set</option>{TYPES.map((t) => <option key={t}>{t}</option>)}</Select><p className="soft">What you choose stays, also when AI reads the paper again.</p></Form></Dialog>}
+    {view !== "pages" && <Review key={view} id={id} doc={doc} kind={view as Kind} done={reload} off={!d.ai ? "AI is not set up on this server." : !d.ai_allowed ? "AI is off for this case. A partner or senior advocate can allow it on the case’s Overview page." : d.no_ai ? "This paper is kept from AI." : d.pages.length === unread ? "No page of this paper has been read yet. Read it first." : ""} />}
+    {view === "pages" && !d.pages.length && (busy ? <Loading rows={3} /> : <button onClick={() => a.run(() => api(base + "/retry", "POST").then(reload))}><RotateCcw size={16} />Try reading it again</button>)}
+    {view === "pages" && here && <div className={picture ? "viewer" : "viewer one"}>
       <div className="tools"><nav className="pager" aria-label="Pages"><button className="icon" aria-label="Previous page" disabled={editing || n <= 1} onClick={() => go(n - 1)}><ChevronLeft size={18} /></button>
         <label>Page <select aria-label="Page" disabled={editing} value={n} onChange={(e) => go(Number(e.target.value))}>{d.pages.map((p: any) => <option key={p.n} value={p.n}>{p.n}{blank(p.how) ? ", not read" : p.how === "ai" ? ", to check" : ""}</option>)}</select> of {d.pages.length}</label>
         <button className="icon" aria-label="Next page" disabled={editing || n >= d.pages.length} onClick={() => go(n + 1)}><ChevronRight size={18} /></button></nav></div>

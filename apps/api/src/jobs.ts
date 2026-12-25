@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDeclined, AiDown, type Attempt, cost } from "./ai";
-import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseOrder, parseTerms, parseUpdate, partPrompt, parts, pick, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
+import { askPrompt, bytes, draftPrompt, Fact, Found, joinPrompt, Matter, orderPrompt, Paper, parse, parseAnswer, parseDraft, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, reviewPrompt, ReviewLine, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
 import { Alerts } from "./alerts";
 import { audit, Db, Q, Who } from "./db";
 import { Findings } from "./findings";
@@ -12,7 +12,7 @@ import { Mail } from "./mail";
 import { SPENT } from "./usage";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number; attempts?: Attempt[] }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
@@ -52,7 +52,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
       if (j.kind !== "extract") await this.within(who);
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : this.draft(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -136,7 +136,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     return { matter: matter as Matter, papers, ids, allowed, skipped: open.reduce((n, d) => n + d.unread, 0), kept: docs.length - open.length };
   }
   private log(q: Q, who: Who, j: Job, papers: Paper[], model: string) {
-    return audit(q, who, j.kind === "answer" ? "ai.question_sent" : j.kind === "order" ? "ai.order_sent" : "ai.case_sent", { matterId: j.matter_id, detail: { papers: papers.map((p) => p.title), count: papers.reduce((n, p) => n + p.pages.length, 0), model } });
+    return audit(q, who, j.kind === "answer" ? "ai.question_sent" : j.kind === "order" ? "ai.order_sent" : j.kind === "summary" || j.kind === "clauses" ? "ai.paper_sent" : "ai.case_sent", { matterId: j.matter_id, detail: { papers: papers.map((p) => p.title), count: papers.reduce((n, p) => n + p.pages.length, 0), model } });
   }
 
   /** Finds the next date and the directions in one order. Only that paper is sent. */
@@ -144,7 +144,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
     const allowed = async (q: Q) => { const [r] = await q("select ai_may_read($1) as ok", [j.document_id]); if (!r.ok) throw new Stopped("Stopped: AI is no longer allowed for this paper."); };
     const { paper, unread } = await this.db.as(who, async (q) => {
-      await allowed(q); const d = (await this.findings.papers(q, who, j.matter_id)).find((x) => x.id === j.document_id); if (!d) throw new Plain("The person who asked for this no longer has access.");
+      await allowed(q); const d = (await this.findings.papers(q, who, j.matter_id, [j.document_id]))[0]; if (!d) throw new Plain("The person who asked for this no longer has access.");
       if (!d.pages.length) throw new Plain("There is no text to read in this paper yet. Read its pages first.");
       const paper: Paper = { id: "D1", title: d.title, restricted: d.restricted, pages: d.pages }; if (bytes([paper]) > WHOLE) throw new Plain("This paper is too long to be read as one order. Add the order as a paper of its own.");
       await this.log(q, who, j, [paper], ai.model); return { paper, unread: d.unread };
@@ -154,6 +154,29 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, attempts: r.attempts });
     if (!lines.length || r.cut) throw new Plain("The AI gave no usable answer. Please try again.");
     await this.db.as(who, async (q) => { await allowed(q); await this.findings.order(q, who, j.matter_id, j.document_id, lines.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: j.document_id })) })), unread); });
+    return "";
+  }
+
+  /** Summarises one paper, or looks at the clauses of an agreement. Only that paper is sent. A long one goes in parts. */
+  private async paper(j: Job, kind: "summary" | "clauses", who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const allowed = async (q: Q) => { const [r] = await q("select ai_may_read($1) as ok", [j.document_id]); if (!r.ok) throw new Stopped("Stopped: AI is no longer allowed for this paper."); };
+    const { matter, paper, unread } = await this.db.as(who, async (q) => {
+      await allowed(q); const [matter] = await q("select title, case_number, court, side, about from matters where id = $1", [j.matter_id]), [d] = await this.findings.papers(q, who, j.matter_id, [j.document_id]); if (!d || !matter) throw new Plain("The person who asked for this no longer has access.");
+      if (!d.pages.length) throw new Plain("There is no text to read in this paper yet. Read its pages first.");
+      const paper: Paper = { id: "D1", title: d.title, restricted: d.restricted, pages: d.pages }; await this.log(q, who, j, [paper], ai.model); return { matter: matter as Matter, paper, unread: d.unread };
+    });
+    const list = parts([paper]), lines: ReviewLine[] = [];
+    for (const [i, [p]] of list.entries()) {
+      await mark("running", { done: i, total: list.length }); if (i) await this.db.as(who, allowed);
+      const r = await this.write(ai, who, reviewPrompt(kind, matter, p!, i + 1, list.length)), got = parseReview(kind, r.text, p!, list.length === 1);
+      await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, attempts: r.attempts });
+      if (!got.length || r.cut) throw new Plain("The AI gave no usable answer. Please try again.");
+      lines.push(...got.filter((l) => l.k !== "type" || !i));
+    }
+    const kept = lines.some((l) => l.k === "clause" || l.k === "absent") ? lines.filter((l) => l.k !== "none") : lines.filter((l, i) => l.k !== "none" || lines.findIndex((x) => x.k === "none") === i); // one part of a long agreement may set no terms
+    await this.db.as(who, async (q) => { await allowed(q); await this.findings.review(q, who, j.matter_id, j.document_id, kind, kept.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: j.document_id })) })), unread); });
+    await mark("running", { done: list.length, total: list.length });
     return "";
   }
 

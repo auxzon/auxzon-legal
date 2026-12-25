@@ -1,3 +1,4 @@
+import type { ReviewLine, TYPES } from "./analysis";
 type Src = { d: string; p: number; q: string };
 export interface SampleCase {
   matter: { title: string; number: string; court: string; side: string; about: string };
@@ -332,4 +333,26 @@ export const QUESTION: { text: string; answer: { text: string; src: Src[] }[] } 
   { text: "On 08.09.2025 he wrote that he could not arrange the balance by the 12th.", src: [{ d: "D7", p: 1, q: "I cannot arrange 52 lakhs by 12th." }] },
   { text: "On the night of 12.09.2025 he apologised that the money was not ready.", src: [{ d: "D7", p: 2, q: "സോറി ടീച്ചറേ, പണം ശരിയായില്ല" }] },
   { text: "His lawyer's notice also says that his housing loan was delayed.", src: [{ d: "D9", p: 1, q: "my client's housing loan was delayed" }] },
+] };
+
+/** What kind of paper each one is, in the words of the app's own list. */
+export const SAMPLE_TYPES: Record<string, (typeof TYPES)[number]> = { D1: "Plaint", D2: "Agreement", D3: "Receipt", D4: "Receipt", D5: "Bank record", D6: "Medical record", D7: "Messages", D8: "Land or revenue record", D9: "Notice", D10: "Reply notice", D11: "Client's note", D12: "Letter or email", D13: "Court process" };
+type Line = Omit<ReviewLine, "sources"> & { src?: Src[] };
+/** The agreement of the sample case, summarised and looked at clause by clause. */
+export const REVIEWS: { doc: string; summary: Line[]; clauses: Line[] } = { doc: "D2", summary: [
+  { k: "type", text: "Agreement" },
+  { k: "about", text: "An agreement of 14 March 2025 by which Suma Devi K.R. agrees to sell 12.40 cents of land at Puthenkavala to Biju Mathew.", src: [{ d: "D2", p: 1, q: "This agreement is executed at Puthenkavala on this the 14th day of March, 2025" }] },
+  { k: "key", text: "The price is Rs. 5,00,000 a cent, Rs. 62,00,000 in all.", src: [{ d: "D2", p: 1, q: "for a total sale consideration of Rs. 62,00,000/-" }] },
+  { k: "key", text: "Rs. 2,00,000 was paid in cash that day. The other Rs. 8,00,000 of the advance was to come by RTGS within three working days.", src: [{ d: "D2", p: 2, q: "The Purchaser has this day paid Rs. 2,00,000/- in cash as part of the advance." }] },
+  { k: "key", text: "The sale deed was to be registered on or before 12 September 2025, and time is the essence.", src: [{ d: "D2", p: 2, q: "The sale deed shall be executed and registered on or before 12.09.2025." }] },
+  { k: "key", text: "The seller had to clear the mortgage and obtain a release within 120 days.", src: [{ d: "D2", p: 2, q: "obtain a release within 120 days from this date" }] },
+  { k: "key", text: "Only the payment of Rs. 8,00,000 on 17 March 2025 is endorsed on the back.", src: [{ d: "D2", p: 3, q: "17.03.2025 - Received Rs. 8,00,000/- by RTGS." }] },
+  { k: "missing", text: "There is no schedule describing the property by its boundaries. It is named only by its survey number and extent.", src: [{ d: "D2", p: 1, q: "12.40 cents of land in Re-Survey No. 218/4 of Puthenkavala Village" }] },
+], clauses: [
+  { k: "clause", level: "high", title: "The whole advance can be forfeited", text: "If the buyer does not pay in time, the seller may keep the advance of Rs. 10,00,000. This helps our client, but it is a large part of the price and the buyer may say that it is a penalty.", ask: "Check the law on forfeiting an advance, and collect proof of the loss that the seller suffered.", src: [{ d: "D2", p: 2, q: "the Vendor shall be entitled to forfeit the advance amount and this agreement shall stand cancelled" }] },
+  { k: "clause", level: "high", title: "The seller must clear the mortgage within 120 days", text: "The seller had her own time limit. If she missed it, the buyer may say that she was the first to fail.", ask: "Compare the date of the release with this limit before relying on the buyer’s delay.", src: [{ d: "D2", p: 2, q: "obtain a release within 120 days from this date" }] },
+  { k: "clause", level: "medium", title: "Later payments must be endorsed", text: "Every later payment has to be written on the back and signed by both. This helps the seller against any payment that is not endorsed there.", ask: "Inspect the original and its reverse.", src: [{ d: "D2", p: 3, q: "shall be endorsed on the reverse of this agreement and signed by both parties" }] },
+  { k: "clause", level: "medium", title: "Time is the essence", text: "The last date is made a strict one for both sides. It affects the buyer if the money was late, and the seller if she was not ready to register.", ask: "Find out what each side did in the last week before the date.", src: [{ d: "D2", p: 2, q: "Time is the essence of this agreement." }] },
+  { k: "absent", title: "Return of the advance if the seller fails", text: "The agreement lets the buyer go to court, but does not say what happens to the advance if the sale fails through the seller." },
+  { k: "absent", title: "Who holds the land until the sale", text: "Nothing is said about possession, so the buyer may not claim it from this paper." },
 ] };

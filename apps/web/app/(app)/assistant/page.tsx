@@ -1,5 +1,5 @@
 "use client";
-import { CalendarCheck, FilePen, ListOrdered, MessageSquareText, ScanText, Send, ShieldCheck, Sparkles } from "lucide-react";
+import { CalendarCheck, FilePen, FileSearch, GitCompareArrows, ListChecks, ListOrdered, MessageSquareText, ScanText, Send, ShieldCheck, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -11,6 +11,9 @@ const TOOLS: [string, string, typeof Send, string, string][] = [
   ["Draft a document", "Written statements, plaints, notices, affidavits and applications in your format.", FilePen, "drafts", "teal"],
   ["Read a court order", "The next date and what must be done, for you to confirm.", CalendarCheck, "hearings", "amber"],
   ["Read scanned pages", "Scans and old Malayalam fonts turned into text beside the page.", ScanText, "documents", ""],
+  ["Summarise papers", "What each paper is, what it says and what seems to be missing from it.", FileSearch, "documents", "teal"],
+  ["Review an agreement", "Open the agreement, then Clause review: clauses to look at and what is not there.", ListChecks, "documents", "amber"],
+  ["Compare two papers", "Every change of words between two versions. This works without AI.", GitCompareArrows, "documents/compare", "grey"],
   ["Write to a client", "An update in plain English or Malayalam. An advocate approves it before it goes.", Send, "updates", "teal"],
   ["Earlier answers", "Questions already asked in this case, with their sources.", MessageSquareText, "ask", "grey"]];
 /** One place for all AI work. A case is chosen first, because AI only ever sees one case. */
@@ -28,7 +31,7 @@ export default function Assistant() {
         <div className="row"><Select label="Case" value={id} onChange={(e) => setPick(e.target.value)}>{open.map((m) => <option key={m.id} value={m.id}>{m.title}{m.sample ? " (sample)" : m.case_number && `, ${m.case_number}`}</option>)}</Select><button className="primary" disabled={a.busy || !ready || !lawyer || !text.trim()}><Send size={16} />{a.busy ? "Please wait…" : "Ask"}</button></div>
         {(why || !lawyer) && <p className="note plain bar" role="status"><span>{!lawyer ? "Advocates can ask questions. You can read the answers in the case." : why}</span>{lawyer && why && c?.ai && <Link className="button slim" href={`/cases/${id}`}>Open the case</Link>}</p>}{a.note}
       </form></section>
-      <ul className="cards">{TOOLS.map(([name, say, Icon, to, tile]) => <li key={to}><Link href={`/cases/${id}/${to}`}><span className={`tile ${tile}`} aria-hidden="true"><Icon size={19} /></span><span><b>{name}</b><span className="soft">{say}</span></span></Link></li>)}</ul>
+      <ul className="cards">{TOOLS.map(([name, say, Icon, to, tile]) => <li key={name}><Link href={`/cases/${id}/${to}`}><span className={`tile ${tile}`} aria-hidden="true"><Icon size={19} /></span><span><b>{name}</b><span className="soft">{say}</span></span></Link></li>)}</ul>
       <p className="soft"><ShieldCheck size={15} aria-hidden="true" style={{ verticalAlign: "-3px", marginRight: 6 }} />Every statement names its page. AI can be wrong or miss something, so nothing is used until an advocate accepts it. It does not look up judgments or the law.</p>
     </>}
   </>;
