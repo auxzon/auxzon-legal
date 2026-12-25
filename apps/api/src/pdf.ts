@@ -132,3 +132,39 @@ export async function invoicePdf(v: Invoice) {
   y += 14; put(`${v.payment.startsWith("test_") ? "Not paid" : "Paid"}. Payment reference: ${v.payment}`, L, y, { size: 9.5, soft: true }); put("Made by computer, so it is not signed.", L, y + 14, { size: 9.5, soft: true });
   doc.endPage(); return doc.close();
 }
+
+const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"], TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+const said = (n: number): string => n < 20 ? ONES[n]! : n < 100 ? [TENS[Math.floor(n / 10)], ONES[n % 10]].filter(Boolean).join(" ") : ([[10_000_000, "Crore"], [100_000, "Lakh"], [1000, "Thousand"], [100, "Hundred"]] as const).flatMap(([v, w]) => { const k = Math.floor(n / v); n %= v; return k ? [`${said(k)} ${w}`] : []; }).concat(n ? [said(n)] : []).join(" ");
+/** An amount in paise, in words, the Indian way. */
+export const inWords = (paise: number) => { const r = Math.floor(paise / 100), p = paise % 100; return [r && `Rupees ${said(r)}`, p && `${said(p)} Paise`].filter(Boolean).join(" and ") + " Only"; };
+
+export interface FeePage { number: string | null; status: string; date: string | null; due: string | null; total: number; matter: string; note: string; lines: { text: string; amount: number }[]; to: { name: string; address: string }; from: { name: string; text: string; pay: string; foot: string } }
+/** A firm's fee note to its client, on as many pages as it needs. */
+export async function feePdf(v: FeePage) {
+  fonts(); const doc = new PDFDocument({ title: v.number ? `Fee note ${v.number}` : "Fee note, draft", creator: "Auxzon Legal" }), L = 56, R = 539, FLOOR = 780;
+  const day = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }), rs = (n: number) => (n / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 });
+  const mark = v.status === "draft" ? "DRAFT. Not issued." : v.status === "cancelled" ? "CANCELLED. Nothing is to be paid on this fee note." : ""; let c!: Ctx, y = 0, page = 0;
+  const put = (s: string, x: number, o: { size?: number; bold?: boolean; soft?: boolean; right?: boolean; red?: boolean } = {}) => { c.font = font(o.size ?? 11, o.bold); c.fillStyle = o.red ? "#b3261e" : o.soft ? "#566070" : "#000"; c.fillText(s, o.right ? x - c.measureText(s).width : x, y); };
+  const rule = () => { c.fillStyle = "#c3c9d4"; c.fillRect(L, y, R - L, 0.7); };
+  const start = () => { if (page) doc.endPage(); c = doc.beginPage(595, 842) as unknown as Ctx; page++; y = 48; if (mark) put(mark, L, { bold: true, red: true, size: 10 }); if (page > 1) put(`${v.number ?? "Draft"}, page ${page}`, R, { soft: true, size: 9, right: true }); y = 78; };
+  const room = (h: number) => { if (y + h > FLOOR) start(); };
+  const wrap = (s: string, w: number, o: { size?: number; bold?: boolean } = {}) => s.split("\n").flatMap((part) => {
+    c.font = font(o.size ?? 11, o.bold); const out: string[] = []; let now = "";
+    for (const word of part.split(/\s+/).filter(Boolean)) {
+      const bits = c.measureText(word).width <= w ? [word] : [...letters.segment(word)].reduce<string[]>((a, { segment }) => { if (c.measureText(a.at(-1)! + segment).width > w) a.push(""); a[a.length - 1] += segment; return a; }, [""]);
+      for (const bit of bits) { if (now && c.measureText(`${now} ${bit}`).width > w) { out.push(now); now = bit; } else now = now ? `${now} ${bit}` : bit; }
+    }
+    return [...out, now];
+  });
+  const write = (s: string, x: number, w: number, o: { size?: number; bold?: boolean; soft?: boolean } = {}) => { for (const l of wrap(s, w, o)) { room(0); put(l, x, o); y += (o.size ?? 11) * 1.4; } };
+  start();
+  write(v.from.name, L, 300, { size: 16, bold: true }); if (v.from.text) write(v.from.text, L, 300, { size: 10, soft: true }); const left = y;
+  y = 78; put("FEE NOTE", R, { bold: true, size: 13, right: true }); y += 18; put(v.number ?? "No number yet", R, { bold: true, right: true }); if (v.date) { y += 16; put(day(v.date), R, { right: true }); } if (v.due) { y += 16; put(`Pay by ${day(v.due)}`, R, { right: true }); }
+  y = Math.max(left, y) + 14; rule(); y += 22; put("To", L, { size: 9, soft: true }); y += 15; write(v.to.name, L, 300, { bold: true }); if (v.to.address) write(v.to.address, L, 300); y += 8; write(`Case: ${v.matter}`, L, R - L); y += 10;
+  const head = () => { rule(); y += 16; put("For", L, { size: 9, soft: true }); put("Amount (Rs.)", R, { size: 9, soft: true, right: true }); y += 8; rule(); y += 19; };
+  room(60); head();
+  for (const l of v.lines) { const t = wrap(l.text, 370), h = t.length * 15.4; if (y + Math.min(h, 600) > FLOOR) { start(); head(); } put(rs(l.amount), R, { right: true }); for (const s of t) { if (y > FLOOR) { start(); head(); } put(s, L); y += 15.4; } y += 5; }
+  room(70); rule(); y += 20; put("Total (Rs.)", 330, { bold: true }); put(rs(v.total), R, { bold: true, right: true }); y += 20; write(inWords(v.total), L, R - L, { size: 10, soft: true });
+  for (const [title, s] of [["", v.note], ["How to pay", v.from.pay], ["", v.from.foot]] as const) if (s) { y += 12; room(40); if (title) { put(title, L, { size: 9, soft: true }); y += 15; } write(s, L, R - L); }
+  room(70); y += 40; put(`For ${v.from.name}`, R, { right: true }); doc.endPage(); return doc.close();
+}

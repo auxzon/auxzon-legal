@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDeclined, AiDown, type Attempt, cost } from "./ai";
-import { askPrompt, Book, bytes, checkPrompt, draftPrompt, Fact, Found, joinPrompt, lawPrompt, lawTermsPrompt, Matter, named, orderPrompt, Paper, parse, parseCheck, parseAnswer, parseDraft, parseLaw, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, parseStrategy, reviewPrompt, ReviewLine, strategyPrompt, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
+import { askPrompt, Book, bytes, checkPrompt, draftPrompt, Fact, Found, joinPrompt, lawPrompt, lawTermsPrompt, Matter, named, notesPrompt, orderPrompt, Paper, parse, parseCheck, parseAnswer, parseDraft, parseLaw, parseNotes, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, parseStrategy, reviewPrompt, ReviewLine, strategyPrompt, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
 import { Alerts } from "./alerts";
 import { Authorities, line } from "./authorities";
 import { audit, Db, Q, Who } from "./db";
@@ -15,7 +15,7 @@ import { Tally } from "./search";
 import { SPENT } from "./usage";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; authority_id: string | null; research_id: string | null; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "check" | "strategy" | "research"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; authority_id: string | null; research_id: string | null; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "check" | "strategy" | "research" | "notes"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number; attempts?: Attempt[] }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
@@ -55,7 +55,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
       if (j.kind !== "extract") await this.within(who);
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "research" ? this.research(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : j.kind === "check" ? this.check(j, who, mark) : this.draft(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "research" ? this.research(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "notes" ? this.notes(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : j.kind === "check" ? this.check(j, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -213,6 +213,28 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const place = new Map([["D1", j.document_id], ["D2", c.answered]]), other = lines.find((l) => l.k === "none"), kept = other ? [other] : [...lines, ...named(c.draft, c.matter.title)];
     await this.db.as(who, async (q) => { await c.allowed(q); await this.findings.review(q, who, j.matter_id, j.document_id, "check", kept.map((l) => ({ ...l, sources: l.sources.map((s) => ({ doc: place.get(s.doc) ?? s.doc, page: s.page, quote: s.quote })) })), c.unread, c.look, c.used); });
     return c.left ? `${c.left} accepted ${c.left === 1 ? "entry was" : "entries were"} left out, because a paper behind ${c.left === 1 ? "it is" : "them is"} kept from AI, was deleted, or is itself a draft.` : "";
+  }
+
+  /** Puts the notes of one talk in order. Only those notes and the case's details are sent. */
+  private async notes(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const load = async (q: Q) => {
+      const [matter] = await q("select title, case_number, court, side, about, ai_on_matter(id) as ok from matters where id = $1", [j.matter_id]); if (!matter) throw new Plain("The person who asked for this no longer has access.");
+      if (!matter.ok) throw new Stopped("Stopped: AI is not allowed for this case.");
+      const [x] = await q("select x.id, x.kind, x.on_date::text as date, x.body, x.rev from contacts x join jobs j on j.contact_id = x.id where j.id = $1 and x.matter_id = $2", [j.id, j.matter_id]); if (!x) throw new Plain("These notes were deleted, or are no longer open to the person who asked.");
+      return { x, matter: matter as Matter, k: await this.findings.key(q, who, j.matter_id) };
+    };
+    const { ask, rev } = await this.db.as(who, async (q) => {
+      const { x, matter, k } = await load(q), b = JSON.parse(k.openText(`ct/${x.id}`, x.body)) as { subject: string; text: string };
+      await audit(q, who, "ai.notes_sent", { matterId: j.matter_id, entityId: x.id, detail: { model: ai.model } });
+      return { ask: notesPrompt({ matter, date: x.date, kind: x.kind, subject: b.subject, notes: b.text }), rev: x.rev as number };
+    });
+    this.stop.signal.throwIfAborted();
+    const r = await this.write(ai, who, ask), lines = parseNotes(r.text);
+    await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, attempts: r.attempts });
+    if (!lines.length || r.cut) throw new Plain("The AI gave no usable summary. Please try again.");
+    await this.db.as(who, async (q) => { const { x, k } = await load(q); if (!(await q("update contacts set summary = $2 where id = $1 and rev = $3 returning id", [x.id, k.sealText(`cs/${x.id}`, JSON.stringify(lines)), rev])).length) throw new Plain("The notes were changed meanwhile. Ask again."); });
+    return "";
   }
 
   /** Drafts a message to the client from what people have entered about the hearing. No paper is sent, and nothing goes to the client from here. */

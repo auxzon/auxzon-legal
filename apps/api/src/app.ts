@@ -10,6 +10,8 @@ import { Auth, AuthController } from "./auth";
 import { Billing, BillingController, PAY, Pay, StandInPay } from "./billing";
 import { ChronologyController } from "./chronology";
 import { CONFIG, Config } from "./config";
+import { ContactsController } from "./contacts";
+import { Fees, FeesController } from "./fees";
 import { ClientsController } from "./clients";
 import { Db } from "./db";
 import { ExportController, Exporter } from "./export";
@@ -47,8 +49,8 @@ import { HealthController, TeamHealthController, Watch } from "./watch";
 export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null, pay: Pay | null = config.PAYMENTS === "test" ? new StandInPay(config.WEB_ORIGIN) : null) {
   @Module({
     imports: [ThrottlerModule.forRoot([{ limit: USUAL, ttl: 60_000 }])],
-    controllers: [HealthController, TeamHealthController, FindController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, StrategyController, QuestionsController, AllDraftsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, HearingsController, TasksController, OrdersController, PapersController, UpdatesController, KnowledgeController, LibraryController, ResearchController, SampleController, UsageController, FirmsController, BillingController, MattersController],
-    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Reminders, Plans, Exporter, Storage, Vault, Scanner, Reader, Findings, Authorities, Jobs, Auth, Billing, { provide: PAY, useValue: pay }, { provide: AI, useValue: ai },
+    controllers: [HealthController, TeamHealthController, FindController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, StrategyController, QuestionsController, AllDraftsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, ContactsController, FeesController, HearingsController, TasksController, OrdersController, PapersController, UpdatesController, KnowledgeController, LibraryController, ResearchController, SampleController, UsageController, FirmsController, BillingController, MattersController],
+    providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Reminders, Plans, Fees, Exporter, Storage, Vault, Scanner, Reader, Findings, Authorities, Jobs, Auth, Billing, { provide: PAY, useValue: pay }, { provide: AI, useValue: ai },
       Limits, { provide: ThrottlerStorage, useExisting: Limits }, { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })
   class AppModule {}
