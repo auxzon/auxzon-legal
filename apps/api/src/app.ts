@@ -2,7 +2,7 @@ import "reflect-metadata";
 import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD, NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
-import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { ThrottlerGuard, ThrottlerModule, ThrottlerStorage } from "@nestjs/throttler";
 import helmet from "helmet";
 import { Ai, AI, claude } from "./ai";
 import { Alerts } from "./alerts";
@@ -19,6 +19,7 @@ import { HearingsController, Reminders } from "./hearings";
 import { Errors, Gate } from "./http";
 import { Jobs } from "./jobs";
 import { Eraser, KeepController } from "./keep";
+import { Limits, USUAL } from "./limits";
 import { Mail } from "./mail";
 import { DocumentsController, FindController, MattersController } from "./matters";
 import { QuestionsController } from "./questions";
@@ -40,10 +41,10 @@ import { HealthController, TeamHealthController, Watch } from "./watch";
 
 export async function createApp(config: Config, ai: Ai | null = config.AI_PROVIDER === "claude" ? claude(config) : null, pay: Pay | null = config.PAYMENTS === "test" ? new StandInPay(config.WEB_ORIGIN) : null) {
   @Module({
-    imports: [ThrottlerModule.forRoot([{ limit: 300, ttl: 60_000 }])],
+    imports: [ThrottlerModule.forRoot([{ limit: USUAL, ttl: 60_000 }])],
     controllers: [HealthController, TeamHealthController, FindController, AuthController, TeamController, ActivityController, DocumentsController, ReadingController, ChronologyController, QuestionsController, DraftsController, FormatsController, KeepController, ExportController, SupportGrantController, SupportController, ClientsController, HearingsController, TasksController, OrdersController, UpdatesController, KnowledgeController, SampleController, UsageController, FirmsController, BillingController, MattersController],
     providers: [{ provide: CONFIG, useValue: config }, Db, Mail, Alerts, Watch, Eraser, Reminders, Plans, Exporter, Storage, Vault, Scanner, Reader, Findings, Jobs, Auth, Billing, { provide: PAY, useValue: pay }, { provide: AI, useValue: ai },
-      { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
+      Limits, { provide: ThrottlerStorage, useExisting: Limits }, { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: Gate }, { provide: APP_FILTER, useClass: Errors }],
   })
   class AppModule {}
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], abortOnError: false, rawBody: true });

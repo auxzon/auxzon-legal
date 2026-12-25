@@ -36,6 +36,7 @@ x-api: &api
   AI_MODEL: ${AI_MODEL-}
   AI_PRICE_IN: ${AI_PRICE_IN-}
   AI_PRICE_OUT: ${AI_PRICE_OUT-}
+  AI_PRICES_OTHER: ${AI_PRICES_OTHER-}
 x-owner: &owner
   DATABASE_OWNER_URL: postgres://auxzon_owner:${DB_OWNER_PASSWORD}@postgres:5432/auxzon_legal?sslmode=verify-full&sslrootcert=/certs/ca.crt
   BACKUP_PUBLIC_KEY: ${BACKUP_PUBLIC_KEY}

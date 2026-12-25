@@ -131,7 +131,7 @@ before(async () => {
   settings = { NODE_ENV: "test", DATABASE_APP_URL: as("auxzon_app"), DATABASE_AUTH_URL: as("auxzon_auth"), MASTER_KEY: MASTER, PAYMENTS: "test", PRICE_SOLO: "1000", PRICE_PROFESSIONAL: "2500", PRICE_FIRM: "7000", SELLER_NAME: "Seller Test", SELLER_ADDRESS: "1 Test Road, Kochi", SELLER_GSTIN: KERALA, SELLER_SAC: "997331", WEB_ORIGIN: ORIGIN, LOCAL_STORAGE_DIR: files, TRUST_PROXY: "1", CLAMAV_HOST: "127.0.0.1", CLAMAV_PORT: String(await clamd()), AI_PRICE_IN: "2", AI_PRICE_OUT: "10" };
   app = await createApp(loadConfig(settings), fakeAi);
   // The per-minute limits would stop the tests themselves. They have their own test below.
-  const { ThrottlerStorage } = await import("@nestjs/throttler"); const st: any = app.get(ThrottlerStorage), inc = st.increment.bind(st);
+  const { Limits } = await import("../src/limits"); const st: any = app.get(Limits), inc = st.increment.bind(st);
   let limited = false; (globalThis as any).limit = (v: boolean) => (limited = v);
   st.increment = async (...a: any[]) => (limited ? inc(...a) : { totalHits: 1, timeToExpire: 60, isBlocked: false, timeToBlockExpire: 0 });
   await app.listen(0, "127.0.0.1"); base = (await app.getUrl()) + "/api"; mail = app.get(Mail);
@@ -232,7 +232,7 @@ test("guessing is stopped", async () => {
   const p = new Person("intern@firm-a.test"); for (let i = 0; i < 5; i++) assert.equal((await p.call("POST", "/auth/login", { email: p.email, password: "wrong" })).status, 401);
   const right = await p.call("POST", "/auth/login", { email: p.email, password: PW }), unknown = await p.call("POST", "/auth/login", { email: "nobody@x.test", password: PW });
   assert.equal(right.status, 401, "locked"); assert.equal(right.json.message, unknown.json.message, "the answer does not reveal who has an account");
-  (globalThis as any).limit(true); let last = 0; for (let i = 0; i < 22; i++) last = (await p.call("POST", "/auth/login", { email: "n@x.test", password: "x" })).status; (globalThis as any).limit(false); assert.equal(last, 429);
+  (globalThis as any).limit(true); let last = 0; for (let i = 0; i < 22; i++) last = (await p.call("POST", "/auth/login", { email: "n@x.test", password: "x" })).status; (globalThis as any).limit(false); assert.equal(last, 429); assert.ok((await owner.query("select 1 from request_counts where n >= 20")).rowCount, "counted in the database"); await owner.query("delete from request_counts"); // other copies of the app in these tests share the count
 });
 
 test("requests from another site are refused", async () => {
@@ -1354,4 +1354,25 @@ test("our team sees what works and what does not, and nobody else does", async (
   const row = (await owner.query("select id from jobs order by created_at desc limit 1")).rows[0].id, old = (await owner.query("select status, created_at from jobs where id = $1", [row])).rows[0]; const before = r.work.failed; await owner.query("update jobs set status = 'failed', created_at = now() where id = $1", [row]); assert.equal((await see()).work.failed, before + (old.status === "failed" ? 0 : 1)); await owner.query("update jobs set status = $2, created_at = $3 where id = $1", [row, old.status, old.created_at]);
   scan = () => null; try { r = await see(); const c = r.checks.find((x: any) => x.name === "malware scanner"); assert.equal(c.ok, false); assert.ok(c.why); const since = c.since; r = await see(); assert.equal(r.checks.find((x: any) => x.name === "malware scanner").since, since, "since it began"); } finally { scan = was; } assert.ok((await see()).checks.every((c: any) => c.ok));
   assert.ok(!/Periyar|@|Kept/.test(JSON.stringify(r))); assert.equal((await raw(A, firmA, "select 1")).length, 1); await assert.rejects(raw(A, firmA, "select * from work_health($1)", [A.id]), /permission denied/);
+});
+
+test("limits hold over a restart and between processes, and a lost database does not stop them", async () => {
+  const { Limits } = await import("../src/limits"), { Db } = await import("../src/db"), told: string[] = [], db = app.get(Db), one = () => new Limits(db, { raise: (k: string) => told.push(k) } as any), a = one(), b = one(), hit = (l: any, key = "shared", ttl = 60_000, limit = 5) => l.increment(key, ttl, limit, ttl, "default");
+  const all = await Promise.all(Array.from({ length: 12 }, (_, i) => hit(i % 2 ? a : b))); assert.equal(all.filter((r) => !r.isBlocked).length, 5, "together"); const again = await hit(one()); assert.ok(again.isBlocked && again.timeToBlockExpire > 0 && again.timeToBlockExpire <= 60, "after a restart"); assert.ok(!(await hit(one(), "another")).isBlocked);
+  for (let i = 0; i < 6; i++) await hit(one(), "short", 200); assert.ok((await hit(one(), "short", 200)).isBlocked); await new Promise((r) => setTimeout(r, 250)); assert.ok(!(await hit(one(), "short", 200)).isBlocked, "it ends");
+  const usual = one(); await hit(usual, "page", 60_000, 300); assert.equal((await owner.query("select 1 from request_counts where key = 'page'")).rowCount, 0, "reading pages does not write to the database");
+  await owner.query("update request_counts set ends_at = now() - interval '1 second' where key = 'shared'"); await app.get(Eraser).run(); assert.equal((await owner.query("select 1 from request_counts where key = 'shared'")).rowCount, 0);
+  const c = new Limits({ anyone: async () => { throw new Error("gone"); } } as any, { raise: (k: string) => told.push(k) } as any); const alone = []; for (let i = 0; i < 7; i++) alone.push((await hit(c)).isBlocked); assert.deepEqual(alone, [false, false, false, false, false, true, true]); assert.ok(told.includes("request limits"));
+  await assert.rejects(raw(A, firmA, "select * from request_counts"), /permission denied/); a.onApplicationShutdown(); b.onApplicationShutdown();
+});
+
+test("each AI attempt is counted at the price of the model that ran it", async () => {
+  const { charged, cost } = await import("../src/ai"), it_ = (type: string, model: string, i: number, o: number) => ({ type, model, input_tokens: i, output_tokens: o, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }), stop = (from: string, category: string | null) => ({ type: "fallback", from: { model: from }, to: { model: "second" }, trigger: { type: "refusal", category } });
+  const reply = (o: any): any => ({ model: "second", stop_reason: "end_turn", stop_details: null, content: [], ...o, usage: { input_tokens: 400, output_tokens: 50, iterations: null, ...o.usage } }), both = (o: number, category: string | null, more = {}) => reply({ content: [stop("first", category)], usage: { iterations: [it_("message", "first", 500, o), it_("fallback_message", "second", 400, 50)] }, ...more });
+  const base = { NODE_ENV: "test", DATABASE_APP_URL: "x", DATABASE_AUTH_URL: "x", MASTER_KEY: MASTER, AI_MODEL: "first", AI_PRICE_IN: "2", AI_PRICE_OUT: "10" }, set = loadConfig({ ...settings, ...base, AI_PRICES_OTHER: "second=5/25, third = 1/2.5" }), told: string[] = [], price = (r: any, c = set) => cost(c, charged(r), { raise: (_: string, t: string) => told.push(t) } as any);
+  assert.equal(price(reply({ model: "first" })), 400 * 2 + 50 * 10); assert.equal(price(reply({ model: "first-20261001" })), 1300, "the dated name of the same model"); assert.equal(price(reply({})), 400 * 5 + 50 * 25, "the second model from the start");
+  assert.equal(price(both(30, "cyber")), 500 * 2 + 30 * 10 + 3250, "stopped part of the way: both are paid"); assert.equal(price(both(0, "bio")), 1000 + 3250); for (const free of ["cyber", "cryptanalysis", "general_harms", null]) assert.equal(price(both(0, free)), 3250, String(free)); assert.equal(price(both(0, "cyber", { content: [] })), 4250, "no reason given, so it is counted");
+  const no = (category: string | null) => reply({ model: "first", stop_reason: "refusal", stop_details: { type: "refusal", category }, usage: { output_tokens: 0 } }); assert.equal(price(no("bio")), 800); assert.equal(price(no("cyber")), 0); assert.deepEqual(told, []);
+  assert.equal(price(reply({ model: "unknown" })), 3250, "the highest price we know"); assert.equal(told.length, 1); assert.match(told[0]!, /unknown.*AI_PRICES_OTHER/); assert.equal(price(reply({ model: "first" }), loadConfig({ ...settings, ...base })), 1300);
+  for (const bad of ["second", "second=5", "second=0/5", "second=5/x", "a=1/2 b=1/2"]) assert.throws(() => loadConfig({ ...settings, ...base, AI_PRICES_OTHER: bad }), /AI_PRICES_OTHER/, bad);
 });
