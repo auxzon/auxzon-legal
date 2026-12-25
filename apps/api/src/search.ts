@@ -1,4 +1,4 @@
-import { flat } from "./quotes";
+import { flat, smooth } from "./quotes";
 
 /** Search over pages held in memory. There is no index on disk, since one would be a readable copy of encrypted papers. */
 export interface Page { doc: string; n: number; text: string }
@@ -13,17 +13,19 @@ function places(t: string, w: string, most = 50) {
   return out;
 }
 
-/** Pages in order of how well they match, best first. Rare words count for more, and long pages for less. */
-export function rank<P extends Page>(pages: P[], terms: string[]): { page: P; score: number }[] {
-  const all = words(terms.join(" ")), list = all.filter((w) => !COMMON.has(w) && (w.length > 1 || LETTER.test(w))), use = list.length ? list : all;
-  const text = pages.map((p) => flat(p.text).out), mean = text.reduce((n, t) => n + t.length, 0) / (text.length || 1) || 1, score = new Float64Array(pages.length);
-  for (const w of use) {
-    const hits = text.map((t) => places(t, w).length), df = hits.filter(Boolean).length; if (!df) continue;
-    const rare = Math.log(1 + (pages.length - df + 0.5) / (df + 0.5));
-    hits.forEach((h, i) => { if (h) score[i]! += (rare * h * 2.2) / (h + 1.2 * (0.25 + (0.75 * text[i]!.length) / mean)); });
+/** Counts words page by page, and keeps the counts and not the text, so that a large library can be ranked a few files at a time. */
+export class Tally<P> {
+  private use: string[]; private rows: { page: P; size: number; hits: number[] }[] = [];
+  constructor(terms: string[]) { const all = words(terms.join(" ")), list = all.filter((w) => !COMMON.has(w) && (w.length > 1 || LETTER.test(w))); this.use = list.length ? list : all; }
+  add(page: P, text: string) { const t = smooth(text); this.rows.push({ page, size: t.length, hits: this.use.map((w) => places(t, w).length) }); }
+  /** Best first. Rare words count for more, and long pages for less. */
+  ranked(): { page: P; score: number }[] {
+    const all = this.rows.length, mean = this.rows.reduce((n, r) => n + r.size, 0) / (all || 1) || 1;
+    const rare = this.use.map((_, w) => { const df = this.rows.reduce((n, r) => n + Number(r.hits[w]! > 0), 0); return Math.log(1 + (all - df + 0.5) / (df + 0.5)); });
+    return this.rows.map(({ page, size, hits }) => ({ page, score: hits.reduce((n, h, w) => (h ? n + (rare[w]! * h * 2.2) / (h + 1.2 * (0.25 + (0.75 * size) / mean)) : n), 0) })).filter((r) => r.score > 0).sort((a, b) => b.score - a.score);
   }
-  return pages.map((page, i) => ({ page, score: score[i]! })).filter((r) => r.score > 0).sort((a, b) => b.score - a.score);
 }
+export function rank<P extends Page>(pages: P[], terms: string[]): { page: P; score: number }[] { const t = new Tally<P>(terms); for (const p of pages) t.add(p, p.text); return t.ranked(); }
 
 export interface Hit { doc: string; n: number; before: string; hit: string; after: string }
 /** For a person searching: pages holding every word, with a little of the text around the first match. */
@@ -31,6 +33,7 @@ export function search(pages: Page[], query: string, most = 50): { hits: Hit[]; 
   const need = words(query); if (!need.length) return { hits: [], total: 0 };
   const phrase = flat(query).out.trim();
   const found = pages.flatMap((page) => {
+    const quick = smooth(page.text); if (need.some((w) => !places(quick, w, 1).length)) return [];
     const f = flat(page.text), at = need.map((w) => [places(f.out, w, 1)[0] ?? -1, w.length] as const);
     if (at.some(([i]) => i < 0)) return [];
     const whole = places(f.out, phrase, 1)[0], [i, len] = whole !== undefined ? [whole, phrase.length] : at.reduce((a, b) => (b[1] > a[1] ? b : a));

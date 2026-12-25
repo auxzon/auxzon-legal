@@ -9,6 +9,9 @@ export const HELD: { table: string; column: string; text: boolean; context: stri
   { table: "formats", column: "body", text: false, context: "firm_id || '#format/' || id" },
   { table: "formats", column: "look", text: false, context: "firm_id || '#look/' || id" },
   { table: "knowledge", column: "body", text: false, context: "firm_id || '#knowledge/' || id" },
+  { table: "authorities", column: "file_key", text: true, context: "firm_id || '/library/' || id" },
+  { table: "research", column: "body", text: false, context: "firm_id || '#research/' || id" },
+  { table: "research", column: "answer", text: false, context: "firm_id || '#research/' || id || '/answer'" },
 ];
 
 /** Encrypts each value again with the current key. It can run while the app is in use, and be stopped and run again. */

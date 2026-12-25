@@ -34,7 +34,8 @@ Auxzon Legal should **know the case**. The advocate uploads the bundle once. Aft
 | Real AI test, advocates' ratings | Not done |
 | Hosting, lawyer's review, outside security test | Not done |
 | Payments and GST invoices | Built. Tested only with a stand-in payment company |
-| Legal research, real users | Not started |
+| Legal research | The firm's own library, research answers and citation check are built and tested with a stand-in. No licensed judgment source |
+| Real users | Not started |
 
 ## The whole product
 
@@ -58,7 +59,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 | --- | --- | --- |
 | Case intelligence | Upload, chronology, parties, disputes, points to check, questions with sources | Type of case |
 | Drafting | 6 kinds, own formats, versions, comments, approval, list of all drafts | More kinds (bail, maintenance, divorce, agreements, legal opinion, written submissions), analysis of a draft made elsewhere |
-| Legal research | List of judgments a draft names | Library of judgments and Acts, search, research answers with three labels, citation check |
+| Legal research | Library of judgments and Acts, search, research answers with three labels, citation check, list of judgments a draft names | A licensed source of judgments, search by meaning, old and new criminal laws side by side |
 | Document intelligence | Reading scans, text beside the page, search, summary and type of each paper, comparing two papers, clause review of agreements | |
 | Case strategy | Points to check, contradictions, missing papers, strengths and weaknesses, evidence gaps, likely arguments against, questions for witnesses, points of law to check | |
 | Clients | Contacts, conflict check, updates | Consultation notes, record of calls and messages, fee notes and time |
@@ -73,7 +74,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 - [x] New design, notifications, AI workspace, list of all drafts, progress of each case
 - [x] Summary and type of each paper, comparing two papers, clause review
 - [x] Case strategy
-- [ ] Legal research library and citation check
+- [x] Legal research library and citation check
 - [ ] More kinds of draft, and analysis of an existing draft
 - [ ] Consultation notes, record of contact, fee notes and time
 - [ ] Translation and dictation
@@ -186,10 +187,11 @@ No real client paper goes in before this is complete.
 - [ ] Acts and rules, with the date each version applied. Old and new criminal laws side by side
 - [ ] Supreme Court and Kerala High Court judgments first, then other High Courts
 - [ ] Search by words and by meaning, paragraph links to the source
-- [ ] Three labels that never mix: **verified authority**, **AI analysis**, **unverified lead**
+- [x] Three labels that never mix: **verified authority**, **AI analysis**, **unverified lead**
 - [x] List of the judgments a draft names, each unverified until an advocate confirms it
-- [ ] Citation check for any draft: does the judgment exist, and does the quoted paragraph say that?
-- [ ] "No binding authority found" as a normal answer
+- [x] Citation check for any draft, against the firm's own library: does the judgment exist, and does the quoted paragraph say that?
+- [x] "No binding authority found" as a normal answer
+- [x] The firm's own note on later treatment, shown wherever the judgment is used
 - [ ] Later-treatment warnings (overruled, distinguished) only with a reliable source
 
 **Done when:** advocates have scored a fixed set of research questions, and no invented judgment is ever shown as verified.

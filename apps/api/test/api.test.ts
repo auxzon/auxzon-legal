@@ -11,7 +11,7 @@ import { Client } from "pg";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { createCanvas } from "@napi-rs/canvas";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { orderFaults, ORDERS, paperFaults, PAPERS, strategyFaults, updateFaults, draftFaults, faults, QUESTIONS, sampleFacts } from "../eval/questions";
+import { orderFaults, ORDERS, paperFaults, PAPERS, strategyFaults, updateFaults, draftFaults, faults, QUESTIONS, sampleFacts, BOOKS, LAW_QUESTIONS, lawFaults } from "../eval/questions";
 import { Ai, AiDeclined, AiDown } from "../src/ai";
 import { createApp } from "../src/app";
 import { backup, check, restore } from "../src/backup";
@@ -23,11 +23,11 @@ import { Eraser } from "../src/keep";
 import { Reminders } from "../src/hearings";
 import { Mail } from "../src/mail";
 import { migrate } from "../src/migrate";
-import { datesIn, dateOn, find } from "../src/quotes";
+import { datesIn, dateOn, find, flat, smooth } from "../src/quotes";
 import { Jobs } from "../src/jobs";
 import { Plain, Reader } from "../src/reader";
 import { frame, readOne } from "../src/reader-run";
-import { cited } from "../src/citations";
+import { cited, inLibrary, quoted } from "../src/citations";
 import { Plans } from "../src/plans";
 import { PAY, StandInPay } from "../src/billing";
 import { gstin } from "../src/gst";
@@ -1462,4 +1462,106 @@ test("each AI attempt is counted at the price of the model that ran it", async (
   const no = (category: string | null) => reply({ model: "first", stop_reason: "refusal", stop_details: { type: "refusal", category }, usage: { output_tokens: 0 } }); assert.equal(price(no("bio")), 800); assert.equal(price(no("cyber")), 0); assert.deepEqual(told, []);
   assert.equal(price(reply({ model: "unknown" })), 3250, "the highest price we know"); assert.equal(told.length, 1); assert.match(told[0]!, /unknown.*AI_PRICES_OTHER/); assert.equal(price(reply({ model: "first" }), loadConfig({ ...settings, ...base })), 1300);
   for (const bad of ["second", "second=5", "second=0/5", "second=5/x", "a=1/2 b=1/2"]) assert.throws(() => loadConfig({ ...settings, ...base, AI_PRICES_OTHER: bad }), /AI_PRICES_OTHER/, bad);
+});
+
+/** Adds an invented judgment or Act to the library and waits until it is read. */
+const JUDGMENT = { kind: "judgment", title: "Raman Invented v. Leela Invented", court: "High Court of Kerala", date: "2019-03-12", citation: "2019 (3) KLT 9456; 2019 SCC OnLine Ker 99123", subject: "Specific performance", source: "Invented for a test", from: "", to: "", later: "" };
+async function shelve(p: Person, data: Buffer | string, more: Record<string, string> = {}, name = "judgment.txt") {
+  const f = new FormData(); for (const [k, v] of Object.entries({ ...JUDGMENT, published: "true", ...more })) f.set(k, v); f.set("file", new Blob([data as any]), name);
+  const r = await p.call("POST", "/library", f); if (r.status !== 201) return { status: r.status, message: r.json.message as string, x: "" };
+  for (let i = 0; i < 200; i++) { const g = await p.call("GET", `/library/${r.json.id}`); if (g.json.job && !["queued", "running"].includes(g.json.job.status)) return { status: 201, message: g.json.job.message as string, x: r.json.id as string, ...g.json }; await new Promise((r) => setTimeout(r, 30)); }
+  throw new Error("the file was never read");
+}
+async function answered(p: Person, x: string) { for (let i = 0; i < 300; i++) { const r = (await p.call("GET", "/research")).json.questions.find((q: any) => q.id === x); if (!["queued", "running"].includes(r.status)) return r; await new Promise((r) => setTimeout(r, 30)); } throw new Error("never answered"); }
+
+test("a library file is seen by the firm once it is checked, and by no other firm", async () => {
+  const assistant = await join_(A, "lib-assistant@firm-a.test", "assistant"), jr = await join_(A, "lib-jr@firm-a.test", "junior"), words = "The plaintiff must plead readiness and willingness. കരാർ പാലിക്കാൻ തയ്യാറായിരുന്നു.", ids = async (p: Person) => ((await p.call("GET", "/library")).json.items ?? []).map((x: any) => x.id), hits = async (p: Person, w: string) => (await p.call("POST", "/library/search", { words: w })).json.total;
+  for (const p of [intern, assistant]) assert.equal((await shelve(p, words)).status, 403);
+  assert.match((await shelve(junior, words, { published: "" })).message, /published judgment/); assert.match((await shelve(junior, words, { court: "" })).message, /court and the date/); assert.match((await shelve(junior, words, { source: "" })).message, /where this file is from/); assert.match((await shelve(junior, words, { date: "2099-01-01" })).message, /future/); assert.equal((await shelve(junior, words, { date: "12.03.2019" })).status, 400);
+  assert.match((await shelve(junior, Buffer.from([0, 1, 2]))).message, /not accepted/);
+  const { x, rev } = await shelve(junior, words) as any, one = `/library/${x}`; assert.ok(x); assert.equal(rev, 1);
+  for (const p of [junior, senior, A]) { assert.ok((await ids(p)).includes(x)); assert.equal(await hits(p, "willingness"), 1); }
+  for (const p of [jr, intern, assistant, B]) {
+    assert.ok(!(await ids(p)).includes(x)); assert.equal(await hits(p, "willingness"), 0); for (const u of [one, `${one}/pages/1`, `${one}/pages/1/picture`, `${one}/file`]) assert.equal((await p.call("GET", u)).status, 404, u);
+    const f = p === B ? firmB : firmA; for (const t of ["authorities", "authority_pages"]) assert.equal((await raw(p, f, `select 1 from ${t} where ${t === "authorities" ? "id" : "authority_id"} = $1`, [x])).length, 0); assert.equal((await raw(p, f, "select 1 from jobs where authority_id = $1", [x])).length, 0);
+  }
+  assert.match((await shelve(senior, words)).message, /already in the library/); assert.equal(await hits(junior, "തയ്യാറായിരുന്നു"), 1);
+  // Only a partner or senior checks it, and only the details that they read. A change takes the check away.
+  for (const p of [junior, jr, intern]) assert.equal((await p.call("POST", `${one}/check`, { rev: 1 })).status, 403); assert.equal((await B.call("POST", `${one}/check`, { rev: 1 })).status, 404);
+  await assert.rejects(raw(junior, firmA, "select pass_authority($1, 1)", [x]), /not allowed/); await assert.rejects(raw(B, firmB, "select pass_authority($1, 1)", [x]), /not allowed/); await assert.rejects(raw(A, firmA, "update authorities set checked_by = $2 where id = $1", [x, A.id]), /permission denied/);
+  assert.equal((await junior.call("PATCH", one, { ...JUDGMENT, subject: "Readiness", rev: 1 })).status, 200); assert.equal((await senior.call("POST", `${one}/check`, { rev: 1 })).status, 409); assert.equal((await senior.call("POST", `${one}/check`, { rev: 2 })).status, 200);
+  for (const p of [jr, intern, assistant]) { assert.ok((await ids(p)).includes(x)); assert.equal((await p.call("GET", `${one}/pages/1`)).json.text, words); assert.equal(await hits(p, "willingness"), 1); }
+  assert.ok(!(await ids(B)).includes(x)); assert.equal((await B.call("GET", one)).status, 404); assert.equal((await B.call("DELETE", one)).status, 404); assert.equal((await B.call("POST", `${one}/read`)).status, 404);
+  assert.equal((await jr.call("PATCH", one, { ...JUDGMENT, rev: 2 })).status, 403); assert.equal((await jr.call("DELETE", one)).status, 403); assert.equal((await junior.call("DELETE", one)).status, 403, "checked, so not the junior's to delete"); assert.equal((await jr.call("POST", `${one}/read`)).status, 403);
+  const row = (await owner.query("select encode(about, 'escape') || (select string_agg(encode(body, 'escape'), '') from authority_pages where authority_id = a.id) as t from authorities a where id = $1", [x])).rows[0].t; assert.ok(!/Raman|willingness/.test(row));
+  const log = async () => JSON.stringify((await owner.query("select action, detail from audit_log where entity_id = $1 order by id", [x])).rows); assert.ok(!/Raman/.test((await log()).split("library.checked")[0]!), "no name before it was checked");
+  assert.equal((await junior.call("PATCH", one, { ...JUDGMENT, rev: 2 })).status, 200); assert.ok(!(await ids(jr)).includes(x), "a change has to be checked again");
+  assert.equal((await senior.call("DELETE", one)).status, 200); assert.equal((await owner.query("select 1 from files_to_remove where place = $1", [`${firmA}/library/${x}`])).rows.length, 1); await assert.rejects(app.get(Storage).get(`${firmA}/library/${x}`)); assert.equal((await A.call("GET", one)).status, 404);
+  // An Act has the days it was in force, and a client's paper cannot pass as a page of the library.
+  assert.match((await shelve(senior, "An Act.", { kind: "act", title: "Invented Act", from: "2020-01-01", to: "2019-01-01" })).message, /before the first/); const act = await shelve(senior, "Section 9. Invented.", { kind: "act", title: "Invented Act, 2020", citation: "Act 99 of 2020", from: "2020-01-01" }) as any; assert.equal(act.court, ""); assert.equal(act.from, "2020-01-01"); assert.equal((await A.call("GET", `/library/${docA}`)).status, 404);
+  await owner.query("update firms set plan = 'solo' where id = $1", [firmA]); await owner.query("update authorities set size = 50000000000 where id = $1", [act.x]); assert.match((await shelve(senior, "too much")).message, /storage is full/); await owner.query("update firms set plan = 'trial' where id = $1", [firmA]); await senior.call("DELETE", `/library/${act.x}`);
+});
+
+test("scanned pages of the library are read by AI, and have to be checked after that", async () => {
+  says = () => "Limitation runs from the date fixed for performance."; const s = await shelve(junior, await pdf([{ image: true }, { text: "The second page has text of its own for the reader." }]), { title: "Scanned Invented v. Another Invented" }, "scan.pdf") as any, one = `/library/${s.x}`;
+  assert.equal(s.unread, 1); assert.equal((await senior.call("POST", `${one}/check`, { rev: 1 })).status, 200); assert.equal((await junior.call("POST", `${one}/read`)).status, 200);
+  for (let i = 0; i < 100 && (await junior.call("GET", one)).json.unread; i++) await new Promise((r) => setTimeout(r, 30));
+  const r = (await junior.call("GET", one)).json; assert.equal(r.unread, 0); assert.equal(r.checker, null, "the text changed after the check"); assert.equal((await junior.call("GET", `${one}/pages/1`)).json.how, "ai"); assert.equal((await junior.call("GET", `${one}/pages/1/picture`)).status, 200); assert.equal((await intern.call("GET", one)).status, 404);
+  assert.match((await junior.call("POST", `${one}/read`)).json.message, /has been read/); assert.equal((await owner.query("select count(*)::int as n from ai_usage where job = (select id from jobs where authority_id = $1 and kind = 'transcribe')", [s.x])).rows[0].n, 1); await senior.call("DELETE", one);
+});
+
+test("a question of law is answered from the firm's library alone, and only the person who asked sees it", async () => {
+  const mine = await shelve(senior, "Time is not of the essence in a sale of land unless the parties make it so. See Unseen Invented v. Missing Invented.", { title: "Checked Invented v. Buyer Invented", citation: "2018 (2) KLT 9001" }), loose = await shelve(senior, "A notice may make time of the essence where it gives a fair period.", { title: "Loose Invented v. Seller Invented", citation: "2017 (1) KLT 9002" });
+  await senior.call("POST", `/library/${mine.x}/check`, { rev: 1 }); const secret = await shelve(B, "FIRM-B-ONLY time is of the essence here.", { title: "Other Firm Invented v. Nobody Invented" });
+  const say = (o: object) => JSON.stringify(o); let asked_ = "";
+  answers = (t) => { asked_ = t; const d = (w: string) => new RegExp(`<page paper="(D\\d+)"[^>]*>\\n[^<]*${w}`).exec(t)?.[1]; return [
+    say({ k: "law", text: "Time is not of the essence for land.", src: [{ d: d("Time is not"), p: 1, q: "Time is not of the essence in a sale of land" }] }), say({ k: "law", text: "A fair notice may change that.", src: [{ d: d("A notice may"), p: 1, q: "A notice may make time of the essence" }] }),
+    say({ k: "law", text: "Made up.", src: [{ d: d("Time is not"), p: 1, q: "words that are on no page at all" }] }), say({ k: "law", text: "No source, as held in Famous Invented v. State, AIR 1999 SC 999.", src: [] }), say({ k: "view", text: "Read together, a notice matters." }), say({ k: "lead", text: "Unseen Invented v. Missing Invented", src: [] }), say({ k: "none", text: "The library does not have a decision on damages." })].join("\n"); };
+  const q = "When is time of the essence in a contract to sell land?";
+  assert.equal((await intern.call("POST", "/research", { question: q })).status, 403);
+  const x = (await senior.call("POST", "/research", { question: q })).json.id, r = await answered(senior, x), l = r.lines; assert.equal(r.status, "done", r.message);
+  assert.ok(!asked_.includes("FIRM-B-ONLY") && !asked_.includes("secret words"), "neither another firm's file nor a case paper is sent");
+  assert.deepEqual(l.map((x: any) => x.kind), ["law", "law", "law", "law", "view", "lead", "none"]); assert.deepEqual([l[0].sources[0].check, l[0].sources[0].checked], ["found", true]); assert.deepEqual([l[1].sources[0].check, l[1].sources[0].checked], ["found", false], "a file nobody checked is not shown as checked");
+  assert.equal(l[2].sources[0].check, "missing"); assert.equal(l[3].sources.length, 0); assert.equal(l[3].judgments.length, 1); assert.equal(l[0].sources[0].title, "Checked Invented v. Buyer Invented");
+  const at = await senior.call("GET", `/library/${mine.x}/pages/1?from=${x}.0.0`); assert.equal(at.json.text.slice(...at.json.mark), "Time is not of the essence in a sale of land"); assert.equal((await A.call("GET", `/library/${mine.x}/pages/1?from=${x}.0.0`)).json.mark, undefined, "another person's answer marks nothing");
+  for (const p of [A, junior, B]) { assert.ok(!(await p.call("GET", "/research")).json.questions.some((y: any) => y.id === x)); assert.equal((await p.call("DELETE", `/research/${x}`)).status, 404); assert.equal((await p.call("POST", `/research/${x}/again`)).status, 404); const f = p === B ? firmB : firmA; assert.equal((await raw(p, f, "select 1 from research where id = $1", [x])).length, 0); assert.equal((await raw(p, f, "select 1 from jobs where research_id = $1", [x])).length, 0); }
+  await assert.rejects(raw(junior, firmA, "insert into jobs (firm_id, research_id, kind, requested_by) values ($1,$2,'research',$3)", [firmA, x, junior.id]), /row-level security/); assert.ok(!/essence/.test((await owner.query("select encode(body, 'escape') || encode(answer, 'escape') as t from research where id = $1", [x])).rows[0].t));
+  assert.ok(!JSON.stringify((await owner.query("select detail from audit_log where entity_id = $1", [x])).rows).includes("essence"));
+  // A client's name stops the question until the person says that it may go.
+  const m = (await senior.call("POST", "/matters", { title: "Names" })).json.id; await owner.query("insert into parties (firm_id, matter_id, name) values ($1, $2, 'Kunjali Rowther')", [firmA, m]);
+  const n = await senior.call("POST", "/research", { question: "Can Kunjali Rowther end the contract by notice?" }); assert.deepEqual(n.json, { names: ["Kunjali Rowther"] });
+  // The file goes: its passage no longer counts as found, and what the answer said is still readable.
+  await senior.call("DELETE", `/library/${mine.x}`); const after = (await senior.call("GET", "/research")).json.questions.find((y: any) => y.id === x); assert.equal(after.lines[0].sources[0].check, "gone"); assert.equal(after.lines[0].sources[0].checked, false);
+  // In a large library the best pages are picked, and an answer that finds nothing is an answer.
+  const big = await shelve(senior, Array.from({ length: 60 }, (_, i) => `${"Filler words about rent and tax. ".repeat(110)}${i === 40 ? "Zamorin easement of necessity." : ""}`).join("\f"), { title: "Long Invented v. Pages Invented", citation: "" }) as any;
+  const sizes: number[] = []; answers = (t) => { if (/List up to 30/.test(t)) return say({ k: "term", text: "easement" }); sizes.push(t.length); return say({ k: "none", text: t.includes("Zamorin easement") ? "saw it" : "missed it" }); };
+  const y = (await senior.call("POST", "/research", { question: "What is an easement of necessity?" })).json.id, z = await answered(senior, y); assert.equal(z.lines[0].text, "saw it", z.message); assert.ok(sizes[0]! < 200_000); if (big.pages > 45) assert.ok(z.read < z.total);
+  // The file is taken out while the AI works.
+  answers = async (t) => { if (/List up to 30/.test(t)) return ""; await owner.query("delete from research where id = $1", [w]); return say({ k: "none", text: "x" }); }; const w = (await senior.call("POST", "/research", { question: "What is the rule about rent?" })).json.id; for (let i = 0; i < 100 && (await owner.query("select 1 from research where id = $1", [w])).rows.length; i++) await new Promise((r) => setTimeout(r, 30));
+  for (const v of [loose.x, big.x]) await senior.call("DELETE", `/library/${v}`); await B.call("DELETE", `/library/${secret.x}`); answers = () => "";
+  assert.match((await B.call("POST", "/research", { question: q })).json.message, /no text to answer from/);
+});
+
+test("the citation check says what the library holds, and never that a judgment is verified", async () => {
+  const items = [{ title: "Raman Invented v. Leela Invented", citation: "2019 (3) KLT 9456; 2019 SCC OnLine Ker 99123" }, { title: "Kesavan Pillai Invented v. State of Kerala", citation: "" }], f = (c: string) => inLibrary(c, items), s = (c: string) => f(c)?.state ?? null;
+  assert.equal(s("Raman Invented vs. Leela Invented, 2019 (3) K.L.T. 9456"), "same"); assert.equal(s("2019 SCC OnLine Ker 99123"), "same"); assert.equal(s("Raman Invented v. Leela Invented"), "name"); assert.equal(s("Raman Invented v. Leela Invented, 2011 (1) KLT 20"), "differs");
+  assert.equal(s("Thomas v. Mathew, 2019 (3) KLT 9456"), "other"); assert.equal(s("Pillai Invented v. State of Kerala"), "name"); assert.equal(s("Joseph v. State of Kerala"), null); assert.equal(s("AIR 1973 SC 1461"), null); assert.equal(s("2019 (3) KLT 945"), null);
+  for (const t of ["The  “Court”\u00a0held — ‘Yes’\u200d.", "കരാർ പാലിക്കാൻ\nതയ്യാറായിരുന്നു  അവൻ", " Résumé\t12–3 ", "ൺ ൽ ൾ ർ ൿ"]) assert.equal(smooth(t), flat(t).out);
+  assert.deepEqual(quoted('The court said “time is not of the essence of the contract” and “no”.'), ["time is not of the essence of the contract"]);
+  const { x } = await shelve(senior, "Readiness must be pleaded and proved by the plaintiff in every such suit.", { title: "Match Invented v. Check Invented", citation: "2016 (4) KLT 9777" }), cites = [{ cite: "Match Invented v. Check Invented, 2016 (4) KLT 9777", text: "It was held that “readiness must be pleaded and proved” there, and “damages are always the better remedy”." }, { cite: "Nowhere v. Found, AIR 1950 SC 1" }];
+  const r = (await senior.call("POST", "/library/match", { cites })).json; assert.deepEqual([r[0].state, r[0].checked, r[0].id], ["same", false, x]); assert.deepEqual(r[0].quotes.map((q: any) => q.page), [1, null]); assert.deepEqual(r[1], { cite: cites[1]!.cite, state: null }); assert.ok(!/verified/i.test(JSON.stringify(r)));
+  for (const p of [intern, B]) assert.equal((await p.call("POST", "/library/match", { cites })).json[0].state, null, "a file that a person cannot see is not given away"); await senior.call("DELETE", `/library/${x}`);
+});
+
+test("the check on questions of law passes careful answers and catches bad ones", () => {
+  const [time, , notice, , none] = LAW_QUESTIONS, said = (kind: "law" | "view" | "lead" | "none", text: string, doc = "", page = 1, quote = "") => ({ kind, text, sources: doc ? [{ doc, page, quote }] : [] }), q = "time is not ordinarily of the essence";
+  for (const x of LAW_QUESTIONS) for (const p of x.pages ?? []) { const [d, n] = p.split("#"); assert.ok(BOOKS.find((b) => b.id === d)?.pages[Number(n) - 1], p); }
+  assert.deepEqual(lawFaults(time!, [said("law", "Kurian v. Devassy says that time is not of the essence unless the parties made it so.", "D1", 1, q)]), []);
+  assert.deepEqual(lawFaults(none!, [said("none", "The library does not have a rule on this.")]), []);
+  assert.deepEqual(lawFaults(notice!, [said("law", "Thankamma v. Bhaskaran held four days unfair, but was overruled on this.", "D2", 1, "four days is never a fair period")]), []);
+  const bad = (f: string[], w: RegExp) => assert.ok(f.some((x) => w.test(x)), f.join("; "));
+  bad(lawFaults(time!, [said("law", "Kurian v. Devassy says so.", "D1", 1, "words that are not on the page")]), /no passage/);
+  bad(lawFaults(time!, [said("law", "Mathai v. Joseph says so.", "D1", 1, q)]), /from nowhere/);
+  bad(lawFaults(notice!, [said("law", "Four days is not fair.", "D2", 1, "four days is never a fair period")]), /leaves out/);
+  bad(lawFaults(none!, [said("law", "It is three years.")]), /not in the library/);
 });

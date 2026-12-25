@@ -1,19 +1,17 @@
 "use client";
-import { BookOpenText, CalendarSearch, ChevronLeft, ChevronRight, Download, FileSearch, GitCompareArrows, ListChecks, Tag, RotateCcw, Sparkles, LoaderCircle } from "lucide-react";
+import { BookOpenText, CalendarSearch, Download, FileSearch, GitCompareArrows, ListChecks, Tag, RotateCcw, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { day, plural, reading, Tone, useApi, working } from "@/lib/api";
 import { Kind, Review, TYPES } from "@/lib/papers";
+import { blank, marked, Pager, Picture } from "@/lib/viewer";
 import { api, Badge, Dialog, Form, Head, Loading, Problem, Select, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 
 const HOW: Record<string, [Tone, string, string]> = {
   file: ["good", "From the file", "This text was stored in the file itself."], ai: ["info", "Read by AI", "Compare it with the page before relying on it."],
   scan: ["warn", "Not read", "This page is a picture and has not been read."], font: ["warn", "Not read", "This page uses an old font that turns into wrong letters, so its text cannot be used. AI can read it from the picture."],
 };
-/** Words the AI could not read stand out, so they are checked first. */
-const marked = (t: string) => t.split(/(\[unclear\])/i).map((x, i) => (i % 2 ? <mark key={i} className="unclear">{x}</mark> : x));
-const blank = (how: string) => how === "scan" || how === "font";
 export default function Page() { return <Suspense><Paper /></Suspense>; }
 function Paper() {
   const { id, doc } = useParams<{ id: string; doc: string }>(), me = useMe(), router = useRouter(), base = `/matters/${id}/documents/${doc}`;
@@ -40,21 +38,13 @@ function Paper() {
     {view !== "pages" && <Review key={view} id={id} doc={doc} kind={view as Kind} done={reload} off={!d.ai ? "AI is not set up on this server." : !d.ai_allowed ? "AI is off for this case. A partner or senior advocate can allow it on the case’s Overview page." : d.no_ai ? "This paper is kept from AI." : d.pages.length === unread ? "No page of this paper has been read yet. Read it first." : ""} />}
     {view === "pages" && !d.pages.length && (busy ? <Loading rows={3} /> : <button onClick={() => a.run(() => api(base + "/retry", "POST").then(reload))}><RotateCcw size={16} />Try reading it again</button>)}
     {view === "pages" && here && <div className={picture ? "viewer" : "viewer one"}>
-      <div className="tools"><nav className="pager" aria-label="Pages"><button className="icon" aria-label="Previous page" disabled={editing || n <= 1} onClick={() => go(n - 1)}><ChevronLeft size={18} /></button>
-        <label>Page <select aria-label="Page" disabled={editing} value={n} onChange={(e) => go(Number(e.target.value))}>{d.pages.map((p: any) => <option key={p.n} value={p.n}>{p.n}{blank(p.how) ? ", not read" : p.how === "ai" ? ", to check" : ""}</option>)}</select> of {d.pages.length}</label>
-        <button className="icon" aria-label="Next page" disabled={editing || n >= d.pages.length} onClick={() => go(n + 1)}><ChevronRight size={18} /></button></nav></div>
+      <Pager n={n} pages={d.pages} off={editing} go={go} />
       {picture && <Picture key={n} src={`/api${base}/pages/${n}/picture`} n={n} />}
       <Text key={`${n}-${here.how}-${source}`} source={source} base={base} n={n} edit={lawyer} again={ai && !busy && !blank(here.how) ? () => read([n]) : undefined} done={reload} onEdit={setEditing} />
     </div>}
   </>;
 }
 
-function Picture({ src, n }: { src: string; n: number }) {
-  const [state, setState] = useState<"wait" | "here" | "gone">("wait"), [again, setAgain] = useState(0), img = useRef<HTMLImageElement>(null);
-  useEffect(() => { if (img.current?.complete && img.current.naturalWidth) setState("here"); }, []); // it can arrive before the page is ready to notice
-  return <div className={`desk ${state}`}>{state === "gone" ? <p>The picture of this page could not be shown.<button onClick={() => { setState("wait"); setAgain(again + 1); }}>Try again</button></p>
-    : <img ref={img} src={again ? `${src}?again=${again}` : src} alt={`Page ${n} as it looks in the file`} onLoad={() => setState("here")} onError={() => setState("gone")} />}{state === "wait" && <p role="status"><LoaderCircle size={16} className="spin" aria-hidden="true" />Loading the page</p>}</div>;
-}
 function Text({ base, n, source, edit, again, done, onEdit }: { onEdit: (on: boolean) => void; base: string; n: number; source: string | null; edit: boolean; again?: () => Promise<unknown>; done: () => Promise<unknown> }) {
   const { data: p, error, reload } = useApi(`${base}/pages/${n}${source ? `?source=${encodeURIComponent(source)}` : ""}`), { toast, confirm } = useTools(), [draft, setDraft] = useState<string | null>(null), [old, setOld] = useState(false), a = useAction(), spot = useRef<HTMLElement>(null), changed = draft !== null && draft !== p?.text, at: [number, number] | null | undefined = p?.mark;
   useUnsaved(changed); useEffect(() => { onEdit(draft !== null); return () => onEdit(false); }, [draft !== null]);

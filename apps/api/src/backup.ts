@@ -82,7 +82,7 @@ export async function check(url: string, store: Storage, keys: MasterKey) {
     for (const h of HELD) for (const r of (await c.query(`select id, ${h.context} as context, ${h.column} as v from ${h.table} where ${h.column} is not null`)).rows) {
       try { keys.open(h.text ? Buffer.from(r.v, "base64") : r.v, r.context); held++; } catch { wrong.push(`${h.table}.${h.column} ${r.id}: cannot be opened with the master key`); }
     }
-    for (const d of (await c.query("select id, sha256, file_key, firm_id || '/' || matter_id || '/' || id as place from documents order by id")).rows) {
+    for (const d of (await c.query("select id, sha256, file_key, firm_id || '/' || matter_id || '/' || id as place from documents union all select id, sha256, file_key, firm_id || '/library/' || id from authorities order by id")).rows) {
       let body; try { body = await store.get(d.place); } catch { wrong.push(`document ${d.id}: the stored file is missing`); continue; }
       try { if (createHash("sha256").update(open(keys.open(Buffer.from(d.file_key, "base64"), d.place), body, d.place)).digest("hex") !== d.sha256) throw 0; files++; } catch { wrong.push(`document ${d.id}: the stored file is damaged or cannot be opened`); }
     }

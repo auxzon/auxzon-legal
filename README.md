@@ -37,7 +37,9 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Payments | Monthly payment, GST invoices, failed payments and cancelling, tried with a stand-in only. No real payment company is connected |
 | AI usage | Partners see what the firm used each month. A monthly allowance stops new AI work when it is used up, with a warning at 80%. Our support team sees the cost for each firm and can change its allowance |
 | Sample case | An invented case with papers, chronology, answer, draft, dates and a task, to look around without real papers or AI. Added in one click and deleted at once |
-| Judgments cited | Each draft lists the judgments it names. All are "Not verified" until an advocate says where they read them. Answers and chronology entries that name one carry the same mark. The app does not look judgments up |
+| Judgments cited | Each draft lists the judgments it names. All are "Not verified" until an advocate says where they read them. Answers and chronology entries that name one carry the same mark. Beside each, the app says whether the firm's library has it, and on which page the quoted words are |
+| Judgments and Acts | The firm's own law library: files with court, date, citation, subject and later treatment, checked against their source by a partner or senior. Search by name, court, year, citation or the words inside, in English or Malayalam. It starts empty |
+| Legal research | Questions of law answered by AI only from that library, with the passage and page for each point and three labels: verified authority, AI analysis, unverified lead |
 | Knowledge base | Standard paragraphs, checklists, research, judgments and sample drafts for the whole firm. A partner approves each entry before others see it |
 | Client updates | A message to the client after a hearing, in English or Malayalam, drafted by AI or by hand, and sent by email only after a partner or senior approves it |
 | Tasks | Work given to someone on a case, handed in, then approved or returned with comments |
@@ -89,7 +91,7 @@ docker compose exec postgres createdb -U auxzon_owner auxzon_test
 TEST_DATABASE_URL=postgres://auxzon_owner:dev-owner@localhost:5432/auxzon_test npm test
 ```
 
-To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client, summarise two papers, review the clauses of two, work out a strategy and draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
+To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client, summarise two papers, review the clauses of two, work out a strategy, answer five questions of law on invented judgments and draft one written statement, set it up in `.env` and run this. It uses an invented case and costs money:
 
 ```bash
 npm run eval
@@ -142,6 +144,8 @@ apps/api          NestJS API
   src/look.ts     What is taken from a firm's Word file besides its text
   src/pdf.ts      Drafts as PDF
   src/outlines.ts The standard outlines, for firms with no format of their own yet
+  src/authorities.ts, library.ts  Judgments and Acts, search, and what the library has of a cited judgment
+  src/research.ts Questions of law, answered from the library
   src/strategy.ts Strengths, weaknesses, gaps, arguments, questions and points of law
   src/chronology.ts, word.ts  Running, reviewing and exporting
 apps/web          Next.js web app. It passes /api to the API, so the browser sees one site.
@@ -448,6 +452,17 @@ Not done yet:
 - `Findings.load` leaves strategy out unless it is asked for by name, so it does not reach a draft, a message to a client, the list of dates or the case note.
 - AI is told not to predict the result, not to state the law and not to name judgments. A judgment that it names anyway is marked as not verified. A prediction is not caught by the app, only by `npm run eval`.
 - It has only been tested with a stand-in AI. No advocate has judged the quality of a real one.
+
+## Law library and research
+
+- The library belongs to the firm, not to a case. The product comes with no judgments, and it looks none up on the internet. Until there is a licensed source, it knows only what the firm adds.
+- A partner, senior or junior adds a file and confirms that it is a published judgment or Act. Until a partner or senior marks it as checked against its source, only they and the person who added it can see it. Changing its details, or a new AI reading of a page, takes the mark away.
+- A question of law sends the question and pages of library files to the AI. In a large library a word search picks the pages, and the answer says how many were read. Nothing from a case is sent. A question that holds the name of a client or party, or a case number, is held until the person confirms it. This finds only names spelled the same way.
+- Every passage is looked for on its page each time an answer is shown. "Verified authority" appears only on a passage found in a checked file, never on a sentence that AI wrote. A point with no passage found, a file nobody has checked, and a judgment that is only mentioned are "Unverified lead".
+- Only the person who asked sees a question and its answer.
+- The citation check compares names and citations with the library. "Not in the library" does not mean that a judgment is wrong, and "In the library" does not mean that it is verified. An advocate still marks that.
+- Whether a judgment was later overruled is known only if the firm wrote it down.
+- It has only been tested with a stand-in AI and invented judgments. No advocate has judged the quality of a real answer.
 
 ## Known limits of the chronology
 
