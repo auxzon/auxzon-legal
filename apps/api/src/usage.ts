@@ -8,7 +8,7 @@ export const SPENT = "Your firm has used this month's AI allowance. AI work star
 /** Asked before AI work is added. The database refuses it too. */
 export async function spend(q: Q) { if (!(await q("select ai_open() as ok"))[0].ok) throw new ForbiddenException(SPENT); }
 
-const KINDS = ["transcribe", "chronology", "answer", "draft", "order", "update", "summary", "clauses", "check", "strategy", "research", "notes"] as const;
+const KINDS = ["transcribe", "chronology", "answer", "draft", "order", "update", "summary", "clauses", "check", "strategy", "research", "notes", "translate", "dictate"] as const;
 type Month = { month: string } & Record<(typeof KINDS)[number], number>;
 
 /** What the firm's partners see of their own use. */

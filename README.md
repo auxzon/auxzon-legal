@@ -41,6 +41,8 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Judgments cited | Each draft lists the judgments it names. All are "Not verified" until an advocate says where they read them. Answers and chronology entries that name one carry the same mark. Beside each, the app says whether the firm's library has it, and on which page the quoted words are |
 | Judgments and Acts | The firm's own law library: files with court, date, citation, subject and later treatment, checked against their source by a partner or senior. Search by name, court, year, citation or the words inside, in English or Malayalam. It starts empty |
 | Legal research | Questions of law answered by AI only from that library, with the passage and page for each point and three labels: verified authority, AI analysis, unverified lead |
+| Translation | A paper from Malayalam to English or back, page by page beside the original. The app points out figures that differ, and an advocate checks each page. Unofficial, and marked so |
+| Dictation | Speaking into the notes of a meeting, a hearing result, a task or the instructions for a draft. **No speech service is connected yet**, so the button is hidden |
 | Knowledge base | Standard paragraphs, checklists, research, judgments and sample drafts for the whole firm. A partner approves each entry before others see it |
 | Client updates | A message to the client after a hearing, in English or Malayalam, drafted by AI or by hand, and sent by email only after a partner or senior approves it |
 | Calls and meetings | Notes of every call, meeting and message with a client, some for lawyers only. AI can put rough notes in order, with the words each line rests on, and an advocate checks it |
@@ -336,6 +338,24 @@ The check opens every file and key and verifies every activity log. After a rest
 - An advocate marks the summary as checked, in their own name. If the notes change, the summary goes.
 - It has only been tested with a stand-in AI.
 
+## Translation
+
+- A translation helps with reading. It is not certified, says so at the top of every page of its file, and is never used as a source for an answer, a chronology or a draft. The paper itself stays as it is.
+- Each page goes to AI alone, with the edges of the pages around it for the sense, and those words of the firm's own list that are on it. Pages already in the wanted language are not sent.
+- The app compares figures, places that could not be read, length and the firm's own words, and says what differs. **It cannot tell whether the meaning is right**, and does not compare numbers written in words. That is for the advocate who checks the page.
+- When the text of the original page changes, its translation is marked, also if it was checked before.
+- What a person corrects while AI is at work is kept. Translating a page again replaces the correction, after a question.
+- The firm's list of words belongs to no case, so names and client details must stay out of it. The app cannot check this.
+- To translate a draft, download it and add it to the case as a paper.
+- This has only been tested with a stand-in AI. Run `npm run eval`, and have someone who reads both languages judge the result, before relying on it.
+
+## Dictation
+
+- **No speech service is connected.** The part of the app that would talk to one is `Speech` in `apps/api/src/speech-kind.ts`, given to `createApp`. Until then the button is not shown.
+- The browser's own speech recognition is not used, because it can send the voice to another company without the firm's say.
+- The recording goes through the server to the service and is not stored. The activity log says that speech was sent, and for which case. AI must be allowed on the case, and the cost counts against the firm's allowance.
+- Before connecting a service, look at where it runs, what it keeps and how well it hears Malayalam.
+
 ## Time, expenses and fee notes
 
 - Everyone enters their own time and expenses. Partners and seniors on the case see everyone's, others only their own. Fee notes and payments are for partners and seniors on the case.
@@ -392,7 +412,7 @@ A real payment company goes in as one class with three methods, `Pay` in `src/bi
 - Partners, seniors and juniors add entries. Until a partner approves one, only the person who added it and the partners can see it. Any change takes the approval away, and hides it from everyone else again. The database enforces this.
 - An entry belongs to no case. Whoever adds one confirms that no client's details are in it, and so does the partner who approves it. The app points out client names, opponents' names and case numbers that it knows from cases the reader can open, but only when they are spelled the same way. It cannot find other details, so read each entry.
 - A judgment must say where it is reported. It is shown as "Not checked" until an advocate says that they have compared it with the judgment itself. The app does not look judgments up.
-- Nothing in the knowledge base is given to AI.
+- Entries of the knowledge base are not given to AI. The list of words for translation, on a page of its own, is.
 - Entries are encrypted in the database, titles included. Once an entry is approved, its title is written to the activity log, which cannot be changed.
 - A firm can keep 2,000 entries. They are in the firm's copy, and are deleted with the firm.
 

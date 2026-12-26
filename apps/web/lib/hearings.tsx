@@ -1,4 +1,5 @@
 "use client";
+import { Dictate } from "./dictate";
 import { useState } from "react";
 import { api, Dialog, Field, Form, Select } from "./ui";
 
@@ -31,6 +32,7 @@ export function ResultDialog({ h, onClose }: { h: Hearing; onClose: (said?: stri
   }}>
     <p className="soft">{h.title && <>{h.title}. </>}{long(h.date)}{h.purpose && `, ${h.purpose}`}</p>
     <label className="field"><span>What happened, and what the court directed</span><textarea name="result" rows={4} maxLength={4000} required autoFocus /></label>
+    <Dictate id={h.matter_id} />
     <label className="switch"><input type="checkbox" role="switch" checked={next} onChange={(e) => setNext(e.target.checked)} /><span>Next date given<small>If not, the case is listed as having no date until you add one.</small></span></label>
     {next && <div className="two"><When p="n_" min={plus(h.date, 1)} /></div>}
   </Form></Dialog>;

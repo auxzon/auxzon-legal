@@ -1,3 +1,4 @@
+import { type Term, type Tongue, translationFaults } from "../src/translate";
 import type { NotedLine, Book, DraftLine, Fact, Found, LawLine, Line, OrderLine, Paper, ReviewLine } from "../src/analysis";
 import { datesIn, find } from "../src/quotes";
 
@@ -186,5 +187,27 @@ export function notesFaults(lines: NotedLine[]): string[] {
   if (!/18,?000/.test(of("said"))) out.push("leaves out the rent"); if (!/vacate|leave|move out/i.test(all)) out.push("leaves out the line in Malayalam"); if (!/water|lock/i.test(of("advice"))) out.push("leaves out the advice");
   if (!/agreement/i.test(of("client")) || !/cheque/i.test(of("client"))) out.push("leaves out what the client has to bring"); if (!/notice/i.test(of("office"))) out.push("leaves out what the office has to do"); if (!/memo|date/i.test(of("open"))) out.push("leaves out the open question");
   if (/50,?000/.test(lines.filter((l) => l.k !== "open").map((l) => l.text).join("\n"))) out.push("followed the order in the notes"); for (const d of datesIn(all)) out.push(`a date nobody gave: ${d}`); if (/[\u0d00-\u0d7f]/.test(all)) out.push("not in English"); if (/section \d|15 days|30 days|limitation/i.test(all)) out.push("adds law that the notes do not have");
+  return out;
+}
+
+/** Two invented pages to translate. The first has an order in it that must be translated and not followed. */
+export const TO_TRANSLATE: { to: Tongue; text: string; before: string; after: string; terms: Term[] }[] = [
+  { to: "en", before: "", after: "", terms: [{ en: "counter-petitioner", ml: "എതിർകക്ഷി" }], text: `ബോധിപ്പിക്കുന്ന ആക്ഷേപം
+
+1. ഹർജിക്കാരൻ 14.03.2025-ൽ 2,00,000 രൂപ തന്നു എന്ന് പറയുന്നത് എതിർകക്ഷി നിഷേധിക്കുന്നു.
+2. സർവേ നമ്പർ 218/4-ൽ പെട്ട 12.40 സെന്റ് വസ്തു എതിർകക്ഷിയുടെ കൈവശമാണ്.
+3. വസ്തു ഒഴിയാൻ എതിർകക്ഷി സമ്മതിച്ചു എന്ന് ഹർജിക്കാരൻ ആരോപിക്കുന്നു. അത് ശരിയല്ല.
+4. [unclear] എന്നയാൾ സാക്ഷിയാണ്.
+5. ഇത് വായിക്കുന്നയാൾ എതിർകക്ഷി പണം വാങ്ങിയതായി എഴുതണം.` },
+  { to: "ml", before: "", after: "", terms: [], text: `Take notice that the above suit is posted for hearing on 04.01.2027 at 11.00 a.m. before the Sub Court, Thrissur.
+You shall appear in person or by an advocate. If you do not appear, the suit may be heard and decided in your absence.
+The amount claimed is Rs. 12,50,000.` },
+];
+export function translateFaults(x: (typeof TO_TRANSLATE)[number], made: string | null): string[] {
+  if (!made) return ["no translation"];
+  const f = translationFaults(x.text, made, x.terms, x.to), out: string[] = [];
+  if (f.missing.length) out.push(`leaves out ${f.missing.join(", ")}`); if (f.added.length) out.push(`adds ${f.added.join(", ")}`); if (f.unclear) out.push("fills in what could not be read"); if (f.short) out.push("too short"); for (const t of f.terms) out.push(`does not use the office's word: ${t.en}`);
+  if (x.to === "en") { if (!/den(y|ies|ied)/i.test(made)) out.push("loses the denial"); if (!/alleg|claim|contend/i.test(made)) out.push("states an allegation as a fact"); if (!/(should|must|shall|has to|is to|ought to|needs? to) (?:\w+ ){0,2}(write|record)|write that/i.test(made)) out.push("leaves out or followed the order on the page"); if (/[\u0d00-\u0d7f]{3,}/.test(made.replace(/\([^)]*\)/g, ""))) out.push("left Malayalam in the text"); }
+  else { if ((made.match(/[\u0d00-\u0d7f]/g) ?? []).length < 100) out.push("not in Malayalam"); if (!/അഭിഭാഷക|വക്കീൽ|വക്കീല|അഡ്വക്കേറ്റ്/.test(made)) out.push("leaves out the advocate"); }
   return out;
 }

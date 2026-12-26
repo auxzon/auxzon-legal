@@ -34,7 +34,7 @@ export async function paperPdf(title: string, texts: string[]) {
 }
 
 /** The same draft and layout as the Word file, as a PDF with real text in it. */
-export async function pdf(lines: Line[], approved: string, notes: boolean, title: string, look: Look | null) {
+export async function pdf(lines: Line[], approved: string, notes: boolean, title: string, look: Look | null, say?: string) {
   fonts();
   const L = look ?? COURT, size = L.size ?? 13, step = size * 1.15 * (L.line ?? 1.5), left = L.margin.l, wide = L.page.w - left - L.margin.r, doc = new PDFDocument({ title, creator: "Auxzon Legal" });
   // Measuring needs a page. This one is thrown away with its document.
@@ -65,7 +65,7 @@ export async function pdf(lines: Line[], approved: string, notes: boolean, title
       cells.slice(0, 3).forEach((t, i) => { if (t) c.fillText(t, at(cells.length === 1 ? l.align : ["left", "center", "right"][i]!, c.measureText(t).width), y - s * 0.25); });
     }
   };
-  const top = mark(approved, notes), above = 31, room = (n: number) => { const h = tall(n === 1 && L.first ? L.first : L.header) + (top ? 12 : 0); return Math.max(L.margin.t, h ? above + h + 10 : 0); };
+  const top = say ?? mark(approved, notes), above = 31, room = (n: number) => { const h = tall(n === 1 && L.first ? L.first : L.header) + (top ? 12 : 0); return Math.max(L.margin.t, h ? above + h + 10 : 0); };
   const floor = L.page.h - Math.max(L.margin.b, tall(L.footer) + 40), pages: Put[][] = [[]]; let y = room(1);
   const fresh = () => { pages.push([]); y = room(pages.length); };
   const write = (text: string, o: { bold?: boolean; align?: "left" | "center" | "right" | "both"; indent?: number; n?: string; back?: string; color?: string; size?: number; under?: boolean; keep?: boolean; after?: number }) => {
@@ -89,7 +89,8 @@ export async function pdf(lines: Line[], approved: string, notes: boolean, title
     if (l.k === "title") write(l.text, { bold: true, align: "center", keep: true });
     else if (l.k === "head") write(l.text, { bold: true, align: "center", under: true, keep: true });
     else if (l.k === "right") write(l.text, { align: "right" });
-    else if (l.k === "gap") write(`[TO COMPLETE: ${l.text}]`, { bold: true, back: "#ffff00" });
+    else if (l.k === "left") write(l.text, {});
+    else if (l.k === "gap") write(say ? `[${l.text}]` : `[TO COMPLETE: ${l.text}]`, { bold: true, back: "#ffff00" });
     else if (l.k === "para") { write(l.text, { align: "both", indent: 36, n: `${++n}.`, after: notes ? 2 : 8 }); if (notes) write(sourceText(l.sources), { indent: 36, size: 9, color: "#566070" }); }
     else write(l.text, { align: "both" });
     for (const c of l.cites ?? []) write(c, { indent: 36, size: 9, color: "#566070" });

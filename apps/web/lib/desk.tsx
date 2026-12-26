@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Tone } from "./api";
+import { Dictate } from "./dictate";
 import { iso } from "./hearings";
 import { api, Badge, Dialog, Field, Form, Select, Switch, useMe, useUnsaved } from "./ui";
 
@@ -22,6 +23,7 @@ export function ContactDialog({ id, clients, old, onClose }: { id: string; clien
       <Select label="Client" name="clientId" value={client} onChange={(e) => setClient(e.target.value)}>{old?.client_id && !clients.some((c) => c.id === old.client_id) && <option value={old.client_id}>{old.client}</option>}{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="">Someone else</option></Select><Field label={client ? "Who else was there" : "With whom"} name="who" optional={!!client} maxLength={200} defaultValue={old?.who} placeholder={client ? "Her sister" : "The client’s brother"} /></div>
     <Field label="About" name="subject" maxLength={200} defaultValue={old?.subject} placeholder="First meeting after the summons" />
     <label className="field"><span>Notes<em> (optional)</em></span><textarea name="text" rows={9} maxLength={20000} defaultValue={old?.text} placeholder="What was said, what you advised, and what each side has to do. Rough notes are fine, in English or Malayalam." /></label>
+    <Dictate id={id} />
     {lawyer && <Switch label="For lawyers only" checked={only} onChange={(v) => setOnly(v)} hint="Interns and legal assistants on this case do not see it." />}
     {old?.summary && <p className="soft">If you change the notes, the AI summary is taken away, because it no longer matches.</p>}
   </Form></div></Dialog>;

@@ -66,7 +66,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 | Courts and hearings | Calendar, results, reminders, reading orders | Filing deadlines, cause list from a permitted source |
 | Juniors and interns | Tasks, handing in, review | Case brief and judgment summary as a starting point |
 | Knowledge base | Paragraphs, checklists, research, judgments, approval | |
-| Malayalam and English | Reads both, writes to clients in both | Translation, dictation, Malayalam help and interface |
+| Malayalam and English | Reads both, writes to clients in both, translates papers for reading, dictation without a service behind it | A speech service, translations judged by advocates, Malayalam help and interface |
 | Platform | Roles, activity log, export, deletion, plans, health page, notifications | Signed-in devices, profile, passkeys, download permission |
 
 **Build order**
@@ -77,7 +77,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 - [x] Legal research library and citation check
 - [x] More kinds of draft, and analysis of an existing draft
 - [x] Consultation notes, record of contact, fee notes and time
-- [ ] Translation and dictation
+- [x] Translation and dictation (a speech service still has to be chosen)
 - [ ] Signed-in devices, profile, download permission
 
 ## Steps
@@ -219,8 +219,8 @@ No real client paper goes in before this is complete.
 
 ### Step 9. Grow
 
-- [ ] Malayalam and English translation, marked as unofficial
-- [ ] Malayalam dictation
+- [x] Malayalam and English translation, marked as unofficial
+- [ ] Malayalam dictation: the app is ready for it, and a speech service has to be chosen and connected
 - [x] Scanning paper with a phone camera, and the app on the phone's home screen
 - [ ] Test on real phones, find the edges of the page, work without a connection
 - [ ] Case-status and cause-list alerts, only through a permitted source

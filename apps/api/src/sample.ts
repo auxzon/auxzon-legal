@@ -8,13 +8,14 @@ import { Findings } from "./findings";
 import { id, Me, Roles, Session } from "./http";
 import { Eraser } from "./keep";
 import { paperPdf } from "./pdf";
-import { DISPUTES, PARTIES, QUESTION, REVIEWS, SAMPLE, SAMPLE_TYPES, STRATEGY_POINTS, SUMMARY, TALK_NOTE, WORKED } from "./sample-case";
+import { DISPUTES, PARTIES, QUESTION, REVIEWS, SAMPLE, SAMPLE_TYPES, STRATEGY_POINTS, SUMMARY, TALK_NOTE, TRANSLATED, WORKED } from "./sample-case";
+import { print, Translations } from "./translate";
 import { Vault } from "./vault";
 
 /** Adds an invented case with everything already prepared, so that a firm can look around without real papers and without AI. */
 @Controller()
 export class SampleController {
-  constructor(private db: Db, private vault: Vault, private findings: Findings, private eraser: Eraser) {}
+  constructor(private db: Db, private vault: Vault, private findings: Findings, private eraser: Eraser, private translations: Translations) {}
 
   @Throttle({ default: { limit: 5, ttl: 60_000 } }) @Roles("partner", "senior") @Post("sample-case")
   async add(@Me() me: Session) {
@@ -61,6 +62,9 @@ export class SampleController {
         await q("insert into hearings (firm_id, matter_id, on_date, at, purpose, place, result, created_by) values ($1,$2,$3,'11:00','First appearance','',$4,$5)", [me.firmId, m, first, today > first ? "Appearance entered for the defendant. Time granted to file the written statement." : "", me.userId]);
         if (today > first) await q("insert into hearings (firm_id, matter_id, on_date, at, purpose, place, created_by) values ($1,$2,$3,'11:00','Written statement','',$4)", [me.firmId, m, next.toISOString().slice(0, 10), me.userId]);
         await q("insert into tasks (id, firm_id, matter_id, title, body, assignee, given_by, due) values ($1,$2,$3,'Get the hospital admission register',$4,$5,$5,$6::date + 7)", [t, me.firmId, m, k.sealText(`t/${t}`, "Ask Marygiri Hospital for a certified copy covering 30.05.2025 to 06.06.2025. It answers the June receipt."), me.userId, today]);
+        const tr = randomUUID(), td = docs.find((y) => y.id === TRANSLATED.doc)!, tk = stored[docs.indexOf(td)]!.key;
+        await q("insert into translations (id, firm_id, matter_id, document_id, lang, asked_by) values ($1,$2,$3,$4,'en',$5)", [tr, me.firmId, m, td.uuid, me.userId]);
+        await this.translations.save(q, me, m, td.uuid, tk, tr, 1, { text: TRANSLATED.text, of: print(td.pages[0]!) }, new Date());
         const talk = randomUUID(), fee = randomUUID();
         await q("insert into contacts (id, firm_id, matter_id, client_id, kind, on_date, body, made_by) values ($1,$2,$3,$4,'meeting',$5,$6,$7)", [talk, me.firmId, m, c, TALK_NOTE.date, k.sealText(`ct/${talk}`, JSON.stringify({ subject: TALK_NOTE.subject, who: "", text: TALK_NOTE.text })), me.userId]);
         await q("update contacts set summary = $2 where id = $1", [talk, k.sealText(`cs/${talk}`, JSON.stringify(TALK_NOTE.lines.map(([l, text, quote]) => ({ k: l, text, quote }))))]);

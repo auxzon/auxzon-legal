@@ -29,12 +29,18 @@ export class Vault {
   sealQuote(p: Place, fileKey: string, id: string, text: string) { return seal(this.key(p, fileKey), Buffer.from(text), `${this.where(p)}#quote/${id}`); }
   openQuote(p: Place, fileKey: string, id: string, body: Buffer) { return open(this.key(p, fileKey), body, `${this.where(p)}#quote/${id}`).toString("utf8"); }
 
+  sealTranslated(p: Place, fileKey: string, id: string, n: number, text: string) { return seal(this.key(p, fileKey), Buffer.from(text), `${this.where(p)}#translation/${id}/${n}`); }
+  openTranslated(p: Place, fileKey: string, id: string, n: number, body: Buffer) { return open(this.key(p, fileKey), body, `${this.where(p)}#translation/${id}/${n}`).toString("utf8"); }
+
   // A format belongs to the firm and to no case. Moved to another firm or another row, it cannot be opened.
   sealFormat(firm: string, id: string, text: string) { return this.master.seal(Buffer.from(text), `${firm}#format/${id}`); }
   openFormat(firm: string, id: string, body: Buffer) { return this.master.open(body, `${firm}#format/${id}`).toString("utf8"); }
 
   sealKnown(firm: string, id: string, text: string) { return this.master.seal(Buffer.from(text), `${firm}#knowledge/${id}`); }
   openKnown(firm: string, id: string, body: Buffer) { return this.master.open(body, `${firm}#knowledge/${id}`).toString("utf8"); }
+
+  sealTerm(firm: string, id: string, text: string) { return this.master.seal(Buffer.from(text), `${firm}#term/${id}`); }
+  openTerm(firm: string, id: string, body: Buffer) { return this.master.open(body, `${firm}#term/${id}`).toString("utf8"); }
 
   sealResearch(firm: string, id: string, text: string, answer = false) { return this.master.seal(Buffer.from(text), `${firm}#research/${id}${answer ? "/answer" : ""}`); }
   openResearch(firm: string, id: string, body: Buffer, answer = false) { return this.master.open(body, `${firm}#research/${id}${answer ? "/answer" : ""}`).toString("utf8"); }

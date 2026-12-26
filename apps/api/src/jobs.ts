@@ -12,10 +12,11 @@ import { CONFIG, Config } from "./config";
 import { Mail } from "./mail";
 import type { Kept } from "./research";
 import { Tally } from "./search";
+import { parseTranslation, Tongue, Translations } from "./translate";
 import { SPENT } from "./usage";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; authority_id: string | null; research_id: string | null; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "check" | "strategy" | "research" | "notes"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; authority_id: string | null; research_id: string | null; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "check" | "strategy" | "research" | "notes" | "translate"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number; attempts?: Attempt[] }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
@@ -29,7 +30,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private stop = new AbortController();
   private running = new Set<Promise<void>>();
   private timer?: NodeJS.Timeout;
-  constructor(private db: Db, private vault: Vault, private reader: Reader, private findings: Findings, private shelf: Authorities, private alerts: Alerts, private mail: Mail, @Inject(CONFIG) private c: Config, @Optional() @Inject(AI) private ai: Ai | null) {}
+  constructor(private db: Db, private vault: Vault, private reader: Reader, private findings: Findings, private shelf: Authorities, private translations: Translations, private alerts: Alerts, private mail: Mail, @Inject(CONFIG) private c: Config, @Optional() @Inject(AI) private ai: Ai | null) {}
 
   onApplicationBootstrap() { this.timer = setInterval(() => this.kick(), 5000); this.timer.unref(); this.kick(); }
   async beforeApplicationShutdown() { clearInterval(this.timer); this.stop.abort(); await Promise.allSettled(this.running); }
@@ -55,7 +56,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
       if (j.kind !== "extract") await this.within(who);
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "research" ? this.research(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "notes" ? this.notes(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : j.kind === "check" ? this.check(j, who, mark) : this.draft(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "research" ? this.research(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "notes" ? this.notes(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : j.kind === "check" ? this.check(j, who, mark) : j.kind === "translate" ? this.translate(j, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -213,6 +214,36 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const place = new Map([["D1", j.document_id], ["D2", c.answered]]), other = lines.find((l) => l.k === "none"), kept = other ? [other] : [...lines, ...named(c.draft, c.matter.title)];
     await this.db.as(who, async (q) => { await c.allowed(q); await this.findings.review(q, who, j.matter_id, j.document_id, "check", kept.map((l) => ({ ...l, sources: l.sources.map((s) => ({ doc: place.get(s.doc) ?? s.doc, page: s.page, quote: s.quote })) })), c.unread, c.look, c.used); });
     return c.left ? `${c.left} accepted ${c.left === 1 ? "entry was" : "entries were"} left out, because a paper behind ${c.left === 1 ? "it is" : "them is"} kept from AI, was deleted, or is itself a draft.` : "";
+  }
+
+  /** Translates one paper page by page. Each page goes alone, with the edges of its neighbours for the sense. A finished page is kept even if a later one fails. */
+  private async translate(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const allowed = async (q: Q) => { const [r] = await q("select ai_may_read($1) as ok", [j.document_id]); if (!r.ok) throw new Stopped("Stopped: AI is no longer allowed for this paper."); };
+    const { work, key } = await this.db.as(who, async (q) => {
+      await allowed(q); const [x] = await q("select t.lang, d.file_key from jobs j join translations t on t.id = j.translation_id join documents d on d.id = t.document_id where j.id = $1", [j.id]); if (!x) throw new Plain("This translation was deleted.");
+      // On a retry, pages this job has already done are not sent and paid for again.
+      const done = new Set((await q("select n from translation_pages where translation_id = (select translation_id from jobs where id = $1) and greatest(updated_at, checked_at) >= $2", [j.id, j.created_at])).map((p) => p.n as number)), w = await this.translations.work(q, who, j.matter_id, j.document_id, x.lang as Tongue, j.only_pages); if (!w) throw new Plain("This translation was deleted.");
+      const pages = w.pages.filter((p) => !done.has(p.n)), sent = pages.filter((p) => !p.same).map((p) => p.n);
+      if (sent.length) await audit(q, who, "ai.translation_sent", { matterId: j.matter_id, entityId: j.document_id, detail: { title: w.title, pages: sent, model: ai.model } });
+      return { work: { ...w, pages }, key: x.file_key as string };
+    });
+    const left = [...work.pages], missed: number[] = []; let done = 0, down: unknown; await mark("running", { done, total: left.length });
+    const worker = async () => {
+      for (let p; !down && (p = left.shift());) try {
+        let text: string | null = p.from, r;
+        if (!p.same) { await this.db.as(who, allowed); r = await this.write(ai, who, p.ask()); text = r.cut ? null : parseTranslation(r.text); }
+        await mark("running", { done: ++done, ...(r && { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, attempts: r.attempts }) });
+        if (text === null) missed.push(p.n);
+        else await this.db.as(who, async (q) => { await allowed(q); await this.translations.save(q, who, j.matter_id, j.document_id, key, work.id, p.n, { text: text!, of: p.of, ...(p.same && { same: true }) }, j.created_at); });
+      } catch (e: any) {
+        if (e instanceof AiDeclined) { missed.push(p.n); await mark("running", { done: ++done, ...e.used }); continue; }
+        down ??= e?.code === "23503" ? new Plain("This translation was deleted.") : e; return;
+      }
+    };
+    await Promise.all(Array.from({ length: PAGES_AT_ONCE }, worker)); if (down) throw down;
+    missed.sort((a, b) => a - b);
+    return [missed.length && `Page${missed.length > 1 ? "s" : ""} ${missed.join(", ")} could not be translated. Try ${missed.length > 1 ? "them" : "it"} again.`, work.unread && `${work.unread} page${work.unread > 1 ? "s were" : " was"} left out, because ${work.unread > 1 ? "they have" : "it has"} not been read yet.`].filter(Boolean).join(" ");
   }
 
   /** Puts the notes of one talk in order. Only those notes and the case's details are sent. */

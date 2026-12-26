@@ -1,4 +1,5 @@
 "use client";
+import { Dictate } from "@/lib/dictate";
 import { FileCheck, FilePen, Plus } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -38,6 +39,7 @@ function Start({ id, c, f, onClose }: { id: string; c: any; f: any; onClose: () 
     {need && (papers.length ? <Select key={"a" + kind} label={`The ${need} being answered`} name="answers" required defaultValue=""><option value="" disabled>Choose a document</option>{papers.map((d: any) => <option key={d.id} value={d.id}>{d.title}</option>)}</Select>
       : <p className="note plain">No document can be used as the {need}. It must be fully read, not kept from AI and not marked “Do not quote”.</p>)}
     <label className="field"><span>Instructions{c.accepted > 0 && <em> (optional)</em>}</span><textarea name="note" rows={4} maxLength={4000} required={!c.accepted} placeholder={HINT[kind] ?? "For example: Deny the payment of June 2025. Ask for costs."} /></label>
+    <Dictate id={id} />
     <p className="soft">These go to the outside AI service: {plural(c.accepted, "accepted event")}, the accepted parties and disputes, the format{need ? `, the full ${need}` : ""} and your instructions. Entries resting on a “Do not quote” paper are left out{c.fresh > 0 && `, and so ${c.fresh === 1 ? "is" : "are"} ${plural(c.fresh, "entry", "entries")} nobody has reviewed`}.</p>
   </Form></Dialog>;
 }
