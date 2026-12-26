@@ -5,7 +5,7 @@ import { Shot, Start } from "@/lib/site";
 export const metadata: Metadata = { title: "Auxzon Legal: from the case bundle to the first draft", description: "Case software for advocates in Kerala. Upload the bundle, get a chronology with the page behind every date, and a first draft in your firm’s own format." };
 
 const ALSO = [
-  ["Malayalam and English", "Reads typed papers in both. Scans and old Malayalam fonts are read by AI and shown beside the page, so you can correct them."],
+  ["Malayalam and English", "Reads typed papers in both. Scans and old Malayalam fonts are read by AI and shown beside the page, so you can correct them. Papers can be translated either way for reading, with the original beside each page."],
   ["Hearings and dates", "A calendar for the firm, results with the next date, and an email the evening before."],
   ["Work for juniors and interns", "Give a task on a case, see it handed in, then approve it or send it back with comments."],
   ["Clients", "A conflict check across the firm, notes of every call and meeting, and updates that go out only after an advocate approves them."],

@@ -1,5 +1,5 @@
 "use client";
-import { LibraryBig, Plus, Search, SearchX, X } from "lucide-react";
+import { Languages, LibraryBig, Plus, Search, SearchX, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
@@ -13,7 +13,7 @@ export default function Knowledge() {
   const all = data?.entries ?? [], of = (k: string) => (k === "all" ? all : all.filter((e) => e.kind === k)), go = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const words = String(new FormData(e.currentTarget).get("words")); a.run(async () => setR({ words, ...(await api<{ total: number; hits: Hit[] }>("/knowledge/search", "POST", { words })) })); };
   const button = lawyer && <button className="primary" onClick={() => setAdd(true)}><Plus size={17} />Add entry</button>, tags = (e: any) => <span className="tags">{!e.approver && <Badge tone="warn">Waiting for a partner</Badge>}{e.kind === "judgment" && <Badge tone={e.checker ? "good" : "bad"}>{e.checker ? "Checked against source" : "Not checked"}</Badge>}</span>;
   return <>
-    <Head title="Knowledge base" sub="Paragraphs, checklists, research and judgments for everyone in the firm">{button}</Head>
+    <Head title="Knowledge base" sub="Paragraphs, checklists, research and judgments for everyone in the firm"><Link className="button" href="/knowledge/terms"><Languages size={16} />Words for translation</Link>{button}</Head>
     {error && !data && <Problem>{error}</Problem>}
     {!data ? !error && <Loading /> : !all.length ? <section className="panel"><Empty icon={LibraryBig} title="Nothing here yet">{lawyer ? <><p>Add what your firm uses again and again, with client details taken out. A partner approves each entry before others can see it.</p>{button}</> : "Entries appear here once a partner approves them."}</Empty></section> : <>
       <form className="find" role="search" onSubmit={go}><div className="search"><Search size={16} aria-hidden="true" /><input name="words" type="search" required minLength={2} maxLength={200} aria-label="Words to find in the knowledge base" placeholder="Words in any entry, in English or Malayalam" /></div><button className="primary" disabled={a.busy}>{a.busy ? "Searching…" : "Search"}</button></form>{a.note}

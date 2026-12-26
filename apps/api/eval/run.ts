@@ -3,7 +3,8 @@ import { notesPrompt, parseNotes, askPrompt, checkPrompt, draftPrompt, lawPrompt
 import type { Config } from "../src/config";
 import { ASIDE, LABEL, OUTLINE } from "../src/outlines";
 import { SAMPLE as sample } from "../src/sample-case";
-import { draftFaults, faults, orderFaults, ORDERS, paperFaults, PAPERS, strategyFaults, QUESTIONS, sampleFacts, UPDATE, updateFaults, BOOKS, LAW_QUESTIONS, lawFaults, BAD_DRAFT, checkFaults, OTHER_DRAFTS, otherFaults, TALK, notesFaults } from "./questions";
+import { draftFaults, faults, orderFaults, ORDERS, paperFaults, PAPERS, strategyFaults, QUESTIONS, sampleFacts, UPDATE, updateFaults, BOOKS, LAW_QUESTIONS, lawFaults, BAD_DRAFT, checkFaults, OTHER_DRAFTS, otherFaults, TALK, notesFaults, TO_TRANSLATE, translateFaults } from "./questions";
+import { parseTranslation, TONGUE, translatePrompt } from "../src/translate";
 
 // Asks the real AI the fixed questions, has it read a few invented orders and write two messages to a client, has it summarise two papers and review the clauses of two, work out a strategy, has it check a draft with mistakes put into it, and has it draft a written statement, an opinion and an agreement. It needs a key and costs money. It uses the invented case only, and no database.
 const { ANTHROPIC_API_KEY, AI_MODEL } = process.env;
@@ -68,8 +69,12 @@ const ai = claude({ ANTHROPIC_API_KEY, AI_MODEL } as Config);
     try { const r = await ai.write(notesPrompt({ matter: { title: "Raghavan v. Anil", case_number: "", court: "", side: "The landlord", about: "" }, ...TALK }), AbortSignal.timeout(300_000)), lines = parseNotes(r.text); tokensIn += r.tokensIn; tokensOut += r.tokensOut; said = lines.map((l) => `     ${l.k}: ${l.text} [${l.quote}]`).join("\n"); wrong = [...notesFaults(lines), ...(r.cut ? ["cut short"] : [])]; }
     catch (e: any) { wrong = [e.message]; }
     if (wrong.length) bad++; return `${wrong.length ? "FAIL" : "ok  "} Notes of a talk with a client\n${said}${wrong.map((w) => `\n   ! ${w}`).join("")}`; })();
-  const d = await draft, total = QUESTIONS.length + ORDERS.length + PAPERS.length + LAW_QUESTIONS.length + OTHER_DRAFTS.length + 6;
-  console.log([...out, ...orders, ...updates, ...reviews, strategy, ...law, check, talk, ...others].join("\n") + `\n\n${d.wrong.length ? "FAIL" : "ok  "} Written statement\n${d.lines.map((l) => `     ${l.k}: ${l.text}${l.sources.length ? ` [${l.sources.map((s) => `${s.doc} p.${s.page}`).join(", ")}]` : ""}`).join("\n")}${d.wrong.map((w) => `\n   ! ${w}`).join("")}`);
+  const turned = await Promise.all(TO_TRANSLATE.map(async (x) => { let wrong: string[], said = "";
+    try { const r = await ai.write(translatePrompt(x), AbortSignal.timeout(300_000)), made = parseTranslation(r.text); tokensIn += r.tokensIn; tokensOut += r.tokensOut; said = made ?? r.text; wrong = [...translateFaults(x, made), ...(r.cut ? ["cut short"] : [])]; }
+    catch (e: any) { wrong = [e.message]; }
+    if (wrong.length) bad++; return `${wrong.length ? "FAIL" : "ok  "} Translation into ${TONGUE[x.to]}\n${said.replace(/^/gm, "     ")}${wrong.map((w) => `\n   ! ${w}`).join("")}`; }));
+  const d = await draft, total = QUESTIONS.length + ORDERS.length + PAPERS.length + LAW_QUESTIONS.length + OTHER_DRAFTS.length + TO_TRANSLATE.length + 6;
+  console.log([...out, ...orders, ...updates, ...reviews, strategy, ...law, check, talk, ...turned, ...others].join("\n") + `\n\n${d.wrong.length ? "FAIL" : "ok  "} Written statement\n${d.lines.map((l) => `     ${l.k}: ${l.text}${l.sources.length ? ` [${l.sources.map((s) => `${s.doc} p.${s.page}`).join(", ")}]` : ""}`).join("\n")}${d.wrong.map((w) => `\n   ! ${w}`).join("")}`);
   if (d.wrong.length) bad++;
   console.log(`\n${total - bad} of ${total} passed. ${tokensIn} tokens in, ${tokensOut} out. Read the answers too: these checks cannot see every mistake.`);
   process.exitCode = bad ? 1 : 0;

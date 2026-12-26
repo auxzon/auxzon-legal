@@ -234,3 +234,8 @@ fieldset:is(.span, .lines) legend { margin-left: 0; }
   .bill table { display: table; } .bill tbody { display: table-row-group; } .bill thead { display: table-header-group; } .bill tr { display: table-row; } .bill :is(tr > td, tr > td:first-child, tr > td:last-child, th) { display: table-cell; padding: 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; } .bill .num { text-align: right !important; padding-left: 16px !important; white-space: nowrap; } .bill tfoot :is(th, td) { border-bottom: 0; }
   .lines > div:not(.total) { grid-template-columns: 1fr 40px; padding-bottom: 8px; border-bottom: 1px solid var(--line); } .lines > div:not(.total) > input:first-child { grid-column: 1 / -1; } .total { padding-right: 0; }
 }
+
+.dictate { display: grid; gap: 6px; margin-top: -8px; } .dictate > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .dictate select { width: auto; } .dictate .error { margin: 0; }
+.link { min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--blue); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; } .link:hover { background: none; }
+.both .words + .words { border-left: 1px solid var(--line); } .words .note ul { margin: 0; padding: 0; } .bar > .seg { align-self: center; } .unofficial { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; } .unofficial p { margin: 0; } .more-words { font-size: 13px; margin: 14px 0 0; } .both .words .desk { border: 0; padding: 0; }
+@media (max-width: 640px) { .both .words + .words { border-left: 0; border-top: 1px solid var(--line); } .link { min-height: 24px; } }

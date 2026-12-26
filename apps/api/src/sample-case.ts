@@ -382,3 +382,16 @@ export const STRATEGY_POINTS: { k: "Strength" | "Weakness" | "Gap" | "Argument" 
 export const TALK_NOTE = { date: "2026-12-09", subject: "First meeting after the summons", text: "Client came with the summons and the agreement.\nSays she took 10 lakhs in all, 2 in cash and 8 by bank. Never took any 5 lakhs in June.\nShe was in hospital at Thrissur then, right hand in plaster. Her sister Latha was with her the whole time.\nShe also signed a blank white paper on the day of the agreement. Biju said it was for the bank.\nTold her not to talk to Biju or his people, and to keep the phone with the WhatsApp chat as it is.\nShe will bring the discharge summary and the phone next week.\nWe have to file the vakalath and take an extra copy of the plaint.\nWho else was there when she signed? She was not sure, will ask her sister.",
   lines: [["said", "The client says that she received ₹10 lakh in all, ₹2 lakh in cash and ₹8 lakh by bank.", "took 10 lakhs in all, 2 in cash and 8 by bank"], ["said", "The client says that she never received ₹5 lakh in June, and that she was in hospital at Thrissur then with her right hand in plaster.", "Never took any 5 lakhs in June"], ["said", "The client says that she signed a blank white paper on the day of the agreement, and that Biju told her it was for the bank.", "signed a blank white paper on the day of the agreement"], ["advice", "The client was told not to talk to Biju or his people, and to keep the phone with the WhatsApp chat as it is.", "Told her not to talk to Biju or his people"], ["client", "Bring the discharge summary and the phone next week.", "bring the discharge summary and the phone next week"], ["client", "Ask her sister who else was there when she signed.", "will ask her sister"], ["office", "File the vakalath and take an extra copy of the plaint.", "file the vakalath and take an extra copy of the plaint"], ["open", "Who else was present when she signed is not known yet.", "Who else was there when she signed?"]] as const };
 export const WORKED = [{ date: "2026-12-09", minutes: 75, text: "Meeting with the client" }, { date: "2026-12-11", minutes: 150, text: "Read the plaint and its papers" }, { date: "2026-12-14", amount: 84_000, text: "Copies of the plaint and documents" }] as const;
+
+/** The Malayalam receipt of June in English, as AI might give it. Its heading is left for the person to compare. */
+export const TRANSLATED = { doc: "D4", text: `Receipt
+
+Date: 02.06.2025
+Place: Puthenkavala
+
+Towards the advance under the agreement for sale of the property, I have today received a further sum of Rs. 5,00,000 (Rupees Five Lakh) in cash from Biju Mathew at my house.
+
+(Signature)
+Sumadevi K.R.
+
+Witnesses: None` };

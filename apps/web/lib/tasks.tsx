@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { Dictate } from "./dictate";
 import { useState } from "react";
 import { ROLE, Role, Tone } from "./api";
 import { short } from "./hearings";
@@ -22,6 +23,7 @@ export function TaskDialog({ matter, people, cases, old, start, onClose }: { sta
     {cases && <Select label="Case" name="matterId" required defaultValue="" onChange={async (e) => { const m = e.target.value; setAt(m); setOn([]); setOn((await api(`/matters/${m}`)).people); }}><option value="" disabled>Choose a case</option>{cases.map((m) => <option key={m.id} value={m.id}>{m.title}{m.case_number && `, ${m.case_number}`}</option>)}</Select>}
     <Field label="Task" name="title" maxLength={200} defaultValue={old?.title ?? start?.title} placeholder="Compare the dates in the receipts and the plaint" autoFocus={!cases} />
     <label className="field"><span>What to do<em> (optional)</em></span><textarea name="body" rows={4} maxLength={4000} defaultValue={old?.body ?? start?.body} /></label>
+    {at && <Dictate key={at} id={at} />}
     <div className="two"><Select key={at + list.length} label="Give to" name="assignee" required disabled={!at} defaultValue={old?.assignee ?? ""}><option value="" disabled>{at ? "Choose a person" : "Choose a case first"}</option>{list.map((p) => <option key={p.id} value={p.id}>{p.name}{p.id === me.id ? ", you" : `, ${ROLE[p.role as Role].toLowerCase()}`}</option>)}</Select><Field label="Due" name="due" type="date" optional defaultValue={old?.due ?? start?.due ?? ""} /></div>
     {!!at && <p className="soft">Only people on the case can be given its work. The task is seen by them, by whoever gave it, and by partners and seniors who can open the case.</p>}
   </Form></Dialog>;

@@ -39,7 +39,7 @@ Last, one summary of the case in at most 250 words:
 {"k":"summary","text":"","src":[sources]}`;
 
 // Text from a page must not be able to close its own tag and pose as part of the request, not even with spaces or invisible letters in it.
-const safe = (s: string) => s.replace(/<(?=[^\p{L}\p{N}<>]{0,20}(page|events|question|facts|format|note)\b)/giu, "‹"), attr = (s: string) => safe(s).replace(/["<>\r\n]/g, "'");
+export const safe = (s: string) => s.replace(/<(?=[^\p{L}\p{N}<>]{0,20}(page|events|question|facts|format|note)\b)/giu, "‹"), attr = (s: string) => safe(s).replace(/["<>\r\n]/g, "'");
 const intro = (m: Matter) => `Matter: ${[m.title, m.case_number, m.court].filter(Boolean).map(attr).join(", ")}. ${m.side ? `We act for: ${attr(m.side)}.` : "It is not known which side we act for, so use \"unclear\" where only one side asserts something."}${m.about ? `\nNote by the advocate: ${safe(m.about)}` : ""}`;
 const pages = (ps: Paper[]) => ps.flatMap((d) => d.pages.map((p) => `<page paper="${d.id}" title="${attr(d.title)}" page="${p.n}"${d.restricted ? ' confidential="yes"' : ""}>\n${safe(p.text)}\n</page>`)).join("\n");
 

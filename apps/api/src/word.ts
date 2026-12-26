@@ -70,14 +70,14 @@ function letterhead(b: Block | null, room: number) {
 }
 
 /** A draft in the firm's own layout, or the usual one for an Indian court. Paragraph numbers are Word's own, so they stay right when it is edited there. */
-export function court(lines: { k: string; text: string; sources: Item["sources"]; cites?: string[] }[], approved: string, notes: boolean, look: Look | null) {
+export function court(lines: { k: string; text: string; sources: Item["sources"]; cites?: string[] }[], approved: string, notes: boolean, look: Look | null, say?: string) {
   const L = look ?? COURT, wide = `<w:spacing w:after="160" w:line="${Math.round((L.line ?? 1.5) * 240)}" w:lineRule="auto"/>`, body = lines.flatMap((l) => {
     const p = l.k === "title" ? par(run(l.text, B), `<w:keepNext/>${wide}<w:jc w:val="center"/>`) : l.k === "head" ? par(run(l.text, B + '<w:u w:val="single"/>'), `<w:keepNext/>${wide}<w:jc w:val="center"/>`)
       : l.k === "right" ? par(run(l.text), `${wide}<w:jc w:val="right"/>`) : l.k === "para" ? par(run(l.text), `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>${wide}<w:jc w:val="both"/>`)
-      : l.k === "gap" ? par(run(`[TO COMPLETE: ${l.text}]`, B + '<w:highlight w:val="yellow"/>'), wide) : par(run(l.text), `${wide}<w:jc w:val="both"/>`);
+      : l.k === "left" ? par(run(l.text), wide) : l.k === "gap" ? par(run(say ? `[${l.text}]` : `[TO COMPLETE: ${l.text}]`, B + '<w:highlight w:val="yellow"/>'), wide) : par(run(l.text), `${wide}<w:jc w:val="both"/>`);
     return [p, ...(notes && l.k === "para" ? [par(run(sourceText(l.sources), GREY), '<w:ind w:left="720"/>')] : []), ...(l.cites ?? []).map((c) => par(run(c, GREY), '<w:ind w:left="720"/>'))];
   }).join("");
-  const top = mark(approved, notes), t = (pt: number) => Math.round(pt * 20), room = L.page.w - L.margin.l - L.margin.r, half = Math.round((L.size ?? 13) * 2), face = L.font ?? "Times New Roman";
+  const top = say ?? mark(approved, notes), t = (pt: number) => Math.round(pt * 20), room = L.page.w - L.margin.l - L.margin.r, half = Math.round((L.size ?? 13) * 2), face = L.font ?? "Times New Roman";
   const head = (name: string, b: Block | null) => ({ name, type: "header", png: b?.logo?.png, xml: `<w:hdr NS>${(top ? par(run(top, B + '<w:color w:val="B3261E"/><w:sz w:val="18"/>'), '<w:jc w:val="right"/>') : "") + letterhead(b, room) || par("")}</w:hdr>` });
   const heads = [...(top || L.header || L.first ? [head("header1", L.header)] : []), ...(L.first ? [head("header2", L.first)] : [])];
   return pack(`${body}<w:sectPr>${heads.map((h, i) => `<w:headerReference w:type="${i ? "first" : "default"}" r:id="${h.name}"/>`).join("")}<w:footerReference w:type="default" r:id="footer1"/>${L.first ? '<w:footerReference w:type="first" r:id="footer1"/>' : ""}<w:pgSz w:w="${t(L.page.w)}" w:h="${t(L.page.h)}"/><w:pgMar w:top="${t(L.margin.t)}" w:right="${t(L.margin.r)}" w:bottom="${t(L.margin.b)}" w:left="${t(L.margin.l)}" w:header="620" w:footer="620" w:gutter="0"/>${L.first ? "<w:titlePg/>" : ""}</w:sectPr>`,

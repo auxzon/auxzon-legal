@@ -1,5 +1,5 @@
 import { hash, verify } from "@node-rs/argon2";
-import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Injectable, Post, Req, Res, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Injectable, Optional, Post, Req, Res, UnauthorizedException } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import { randomBytes } from "node:crypto";
@@ -8,6 +8,7 @@ import { z } from "zod";
 import { CONFIG, Config } from "./config";
 import { base32, MasterKey, matchTotp, sha256, token } from "./crypto";
 import { audit, Db, Q } from "./db";
+import { SPEECH } from "./speech-kind";
 import { BeforeTwoStep, deviceName, email, Me, parse, Public, readCookie, Session, setCookie, setDevice } from "./http";
 import { Mail } from "./mail";
 
@@ -211,7 +212,7 @@ export class Auth {
 
 @Controller("auth")
 export class AuthController {
-  constructor(private auth: Auth, private db: Db, @Inject(CONFIG) private c: Config) {}
+  constructor(private auth: Auth, private db: Db, @Inject(CONFIG) private c: Config, @Optional() @Inject(SPEECH) private speech: object | null) {}
 
   @Public() @Throttle({ default: { limit: 20, ttl: 60_000 } }) @Post("login") @HttpCode(200)
   async login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
@@ -257,6 +258,6 @@ export class AuthController {
   @BeforeTwoStep() @Get("me")
   async me(@Me() s: Session) {
     const [f] = s.mfa ? await this.db.as(s, (q) => q("select f.name, f.delete_after, ai_percent() as ai, f.plan, f.plan_until::text as plan_until, case when not f.support and not f.renews then f.plan_until - today_india() end as plan_left, u.reminders, u.task_mail from firms f left join users u on u.id = $1", [s.userId])) : [], firm = f?.name ?? null;
-    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled, staff: s.mfa && s.staff, supportUntil: s.until, closing: f?.delete_after ?? null, reminders: f?.reminders ?? null, taskMail: f?.task_mail ?? null, aiPercent: f?.ai ?? null, plan: s.until ? null : f?.plan ?? null, planUntil: f?.plan_until ?? null, planLeft: s.until ? null : f?.plan_left ?? null };
+    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled, staff: s.mfa && s.staff, supportUntil: s.until, closing: f?.delete_after ?? null, reminders: f?.reminders ?? null, taskMail: f?.task_mail ?? null, aiPercent: f?.ai ?? null, plan: s.until ? null : f?.plan ?? null, planUntil: f?.plan_until ?? null, planLeft: s.until ? null : f?.plan_left ?? null, dictation: !!this.speech };
   }
 }
