@@ -42,6 +42,10 @@ export class Vault {
   sealLook(firm: string, id: string, text: string) { return this.master.seal(Buffer.from(text), `${firm}#look/${id}`); }
   openLook(firm: string, id: string, body: Buffer) { return this.master.open(body, `${firm}#look/${id}`).toString("utf8"); }
 
+  /** What the firm prints on its fee notes. */
+  sealFees(firm: string, text: string) { return this.master.seal(Buffer.from(text), `${firm}#fees`); }
+  openFees(firm: string, body: Buffer) { return this.master.open(body, `${firm}#fees`).toString("utf8"); }
+
   // What is written about a case has a key of its own, one for each case.
   private caseKey(p: Case, k: string) { return this.master.open(Buffer.from(k, "base64"), `${p.firm}/${p.matter}#notes`); }
   newNotesKey(p: Case) { return this.master.seal(randomBytes(32), `${p.firm}/${p.matter}#notes`).toString("base64"); }

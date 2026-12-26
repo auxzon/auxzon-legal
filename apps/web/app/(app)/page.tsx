@@ -10,7 +10,7 @@ import { SAY } from "@/lib/said";
 import { Avatar, Badge, Empty, Head, Loading, Panel, Problem, useMe } from "@/lib/ui";
 
 /** Reading something is in the activity log, but it is not news. */
-const SEEN = /viewed|searched|opened|signed|login|two_step/, what = (e: any): string | undefined => e.detail.filename ?? e.detail.name ?? e.detail.title;
+const SEEN = /viewed|searched|opened|signed|login|two_step/, what = (e: any): string | undefined => e.detail.filename ?? e.detail.name ?? e.detail.title ?? e.detail.number;
 const hello = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
 export default function Dashboard() {
   const me = useMe(), own = !me.supportUntil, boss = me.role === "partner" && own, { data, error } = useApi<any[]>("/matters"), { data: diary, error: noDiary } = useApi(own ? "/hearings/todo" : null), { data: tasks, error: noTasks } = useApi<Task[]>(own ? "/tasks" : null), lawyer = ["partner", "senior", "junior"].includes(me.role);

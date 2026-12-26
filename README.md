@@ -43,6 +43,8 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Legal research | Questions of law answered by AI only from that library, with the passage and page for each point and three labels: verified authority, AI analysis, unverified lead |
 | Knowledge base | Standard paragraphs, checklists, research, judgments and sample drafts for the whole firm. A partner approves each entry before others see it |
 | Client updates | A message to the client after a hearing, in English or Malayalam, drafted by AI or by hand, and sent by email only after a partner or senior approves it |
+| Calls and meetings | Notes of every call, meeting and message with a client, some for lawyers only. AI can put rough notes in order, with the words each line rests on, and an advocate checks it |
+| Time and fees | Each person's time and expenses, fee notes with a number and a PDF, payments, advances and what is still to be paid |
 | Tasks | Work given to someone on a case, handed in, then approved or returned with comments |
 | Activity log | Who did what, with a check that detects altered entries |
 | Data | Download of a whole case or firm, deletion after a waiting time that a partner can stop, a list of closed cases past the firm's own period |
@@ -92,7 +94,7 @@ docker compose exec postgres createdb -U auxzon_owner auxzon_test
 TEST_DATABASE_URL=postgres://auxzon_owner:dev-owner@localhost:5432/auxzon_test npm test
 ```
 
-To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client, summarise two papers, review the clauses of two, work out a strategy, answer five questions of law on invented judgments, check a draft with mistakes put into it, and draft a written statement, an opinion and an agreement, set it up in `.env` and run this. It uses an invented case and costs money:
+To put the fixed questions in `apps/api/eval/questions.ts` to the real AI, have it read a few invented orders, write two messages to a client, summarise two papers, review the clauses of two, work out a strategy, answer five questions of law on invented judgments, check a draft with mistakes put into it, draft a written statement, an opinion and an agreement, and put the notes of a talk with a client in order, set it up in `.env` and run this. It uses an invented case and costs money:
 
 ```bash
 npm run eval
@@ -136,6 +138,8 @@ apps/api          NestJS API
   src/sample.ts   The sample case. Its text is in src/sample-case.ts
   src/citations.ts  Finds the judgments a draft names, and whether each is verified
   src/knowledge.ts  Knowledge base, approval and search
+  src/contacts.ts Calls and meetings with clients, and their AI summary
+  src/fees.ts     Time, expenses, fee notes and payments
   src/updates.ts  Messages to clients, approval and sending
   src/tasks.ts    Tasks, handing in and review
   src/keep.ts     Retention and deletion of cases and firms
@@ -165,6 +169,9 @@ prototype         The clickable prototype. Not part of the product build.
 | Edit cases, assign people, delete documents, approve drafts | Yes | Yes | | | |
 | Approve formats and knowledge base entries | Yes | | | | |
 | Add, open and search documents, read saved answers and drafts, comment on drafts | Yes | Yes | Yes | Yes | Yes |
+| Record calls and meetings, enter their own time and expenses | Yes | Yes | Yes | Yes | Yes |
+| See everyone's time, write and issue fee notes, enter payments | Yes | Yes | | | |
+| Change what is printed on fee notes | Yes | | | | |
 | Manage the team, read activity | Yes | | | | |
 
 ## How data is kept apart
@@ -319,6 +326,25 @@ The check opens every file and key and verifies every activity log. After a rest
 - Once sent, it cannot be changed, and it goes only with the case. A firm can send 200 of these emails in a day.
 - "Told another way" keeps the text as a record without sending anything.
 - The app cannot tell whether an email arrived. It has only been tested with a stand-in AI and a stand-in mail server.
+
+## Calls and meetings with a client
+
+- Anyone on a case can record a call, meeting, message, email or letter on its Client page. It belongs to a case, so a first consultation needs a case opened for it.
+- The person who wrote it, a partner or a senior can change or delete it. A lawyer can mark it "For lawyers only". The database then hides it from interns and assistants.
+- A lawyer who may change the notes can ask AI to put them in order: what the client said, advice given, what the office and the client have to do, and open questions. AI must be on for the case. It gets those notes and the case's title, number, court, side and the advocate's note about the case, and no papers.
+- The notes themselves are never changed by AI. Each line shows the words it rests on. They are looked for in the notes each time, and a line whose words are not there says so. So does a date that the notes do not have.
+- An advocate marks the summary as checked, in their own name. If the notes change, the summary goes.
+- It has only been tested with a stand-in AI.
+
+## Time, expenses and fee notes
+
+- Everyone enters their own time and expenses. Partners and seniors on the case see everyone's, others only their own. Fee notes and payments are for partners and seniors on the case.
+- A fee note is a draft until it is issued. Issuing gives it the day's date and the next number, such as `FN/2026-27/0001`, starting again each April. Its text and the firm's details then stay as they were. The database enforces this.
+- An issued fee note can be cancelled if no payment is on it. Its number is not used again, and its time and expenses can be billed again.
+- Payments on a fee note never go over its total. Money held in advance can be put on a fee note later, as a whole entry.
+- **No GST or other tax is worked out.** An accountant has to say what a firm must charge and how its fee notes must look. Tax that a client deducted is entered as a payment of its own kind.
+- The app sends no fee note and takes no payment from clients. These are records, not books of account.
+- Amounts and dates are not encrypted in the database, so that they can be added up. What they are for, to whom, and references are.
 
 ## Plans, trial and places
 

@@ -1,9 +1,9 @@
 import { claude } from "../src/ai";
-import { askPrompt, checkPrompt, draftPrompt, lawPrompt, orderPrompt, Paper, parseAnswer, parseCheck, parseDraft, parseLaw, parseOrder, parseReview, parseStrategy, parseUpdate, reviewPrompt, strategyPrompt, updatePrompt } from "../src/analysis";
+import { notesPrompt, parseNotes, askPrompt, checkPrompt, draftPrompt, lawPrompt, orderPrompt, Paper, parseAnswer, parseCheck, parseDraft, parseLaw, parseOrder, parseReview, parseStrategy, parseUpdate, reviewPrompt, strategyPrompt, updatePrompt } from "../src/analysis";
 import type { Config } from "../src/config";
 import { ASIDE, LABEL, OUTLINE } from "../src/outlines";
 import { SAMPLE as sample } from "../src/sample-case";
-import { draftFaults, faults, orderFaults, ORDERS, paperFaults, PAPERS, strategyFaults, QUESTIONS, sampleFacts, UPDATE, updateFaults, BOOKS, LAW_QUESTIONS, lawFaults, BAD_DRAFT, checkFaults, OTHER_DRAFTS, otherFaults } from "./questions";
+import { draftFaults, faults, orderFaults, ORDERS, paperFaults, PAPERS, strategyFaults, QUESTIONS, sampleFacts, UPDATE, updateFaults, BOOKS, LAW_QUESTIONS, lawFaults, BAD_DRAFT, checkFaults, OTHER_DRAFTS, otherFaults, TALK, notesFaults } from "./questions";
 
 // Asks the real AI the fixed questions, has it read a few invented orders and write two messages to a client, has it summarise two papers and review the clauses of two, work out a strategy, has it check a draft with mistakes put into it, and has it draft a written statement, an opinion and an agreement. It needs a key and costs money. It uses the invented case only, and no database.
 const { ANTHROPIC_API_KEY, AI_MODEL } = process.env;
@@ -64,8 +64,12 @@ const ai = claude({ ANTHROPIC_API_KEY, AI_MODEL } as Config);
     try { const r = await ai.write(draftPrompt(x.kind === "agreement" ? { ...matter, title: "Suma Devi K.R.", case_number: "", court: "", side: "The owner", about: "" } : matter, LABEL[x.kind], OUTLINE[x.kind], facts, [], x.note, ASIDE[x.kind]), AbortSignal.timeout(600_000)), lines = parseDraft(r.text, facts, []); tokensIn += r.tokensIn; tokensOut += r.tokensOut; said = lines.map((l) => `     ${l.k}: ${l.text}`).join("\n"); wrong = [...otherFaults(x, lines), ...(r.cut ? ["cut short"] : [])]; }
     catch (e: any) { wrong = [e.message]; }
     if (wrong.length) bad++; return `${wrong.length ? "FAIL" : "ok  "} ${LABEL[x.kind]}\n${said}${wrong.map((w) => `\n   ! ${w}`).join("")}`; }));
-  const d = await draft, total = QUESTIONS.length + ORDERS.length + PAPERS.length + LAW_QUESTIONS.length + OTHER_DRAFTS.length + 5;
-  console.log([...out, ...orders, ...updates, ...reviews, strategy, ...law, check, ...others].join("\n") + `\n\n${d.wrong.length ? "FAIL" : "ok  "} Written statement\n${d.lines.map((l) => `     ${l.k}: ${l.text}${l.sources.length ? ` [${l.sources.map((s) => `${s.doc} p.${s.page}`).join(", ")}]` : ""}`).join("\n")}${d.wrong.map((w) => `\n   ! ${w}`).join("")}`);
+  const talk = await (async () => { let wrong: string[], said = "";
+    try { const r = await ai.write(notesPrompt({ matter: { title: "Raghavan v. Anil", case_number: "", court: "", side: "The landlord", about: "" }, ...TALK }), AbortSignal.timeout(300_000)), lines = parseNotes(r.text); tokensIn += r.tokensIn; tokensOut += r.tokensOut; said = lines.map((l) => `     ${l.k}: ${l.text} [${l.quote}]`).join("\n"); wrong = [...notesFaults(lines), ...(r.cut ? ["cut short"] : [])]; }
+    catch (e: any) { wrong = [e.message]; }
+    if (wrong.length) bad++; return `${wrong.length ? "FAIL" : "ok  "} Notes of a talk with a client\n${said}${wrong.map((w) => `\n   ! ${w}`).join("")}`; })();
+  const d = await draft, total = QUESTIONS.length + ORDERS.length + PAPERS.length + LAW_QUESTIONS.length + OTHER_DRAFTS.length + 6;
+  console.log([...out, ...orders, ...updates, ...reviews, strategy, ...law, check, talk, ...others].join("\n") + `\n\n${d.wrong.length ? "FAIL" : "ok  "} Written statement\n${d.lines.map((l) => `     ${l.k}: ${l.text}${l.sources.length ? ` [${l.sources.map((s) => `${s.doc} p.${s.page}`).join(", ")}]` : ""}`).join("\n")}${d.wrong.map((w) => `\n   ! ${w}`).join("")}`);
   if (d.wrong.length) bad++;
   console.log(`\n${total - bad} of ${total} passed. ${tokensIn} tokens in, ${tokensOut} out. Read the answers too: these checks cannot see every mistake.`);
   process.exitCode = bad ? 1 : 0;

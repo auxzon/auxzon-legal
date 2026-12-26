@@ -7,6 +7,8 @@ import { ZipFile } from "yazl";
 import { INVOICE, invoiceFile } from "./billing";
 import { Authorities } from "./authorities";
 import { audit, Db, Q } from "./db";
+import { TALK } from "./contacts";
+import { Fees, HOW } from "./fees";
 import { DraftRow, Findings } from "./findings";
 import { Fresh, id, Me, Roles, Session } from "./http";
 import { LOOK } from "./look";
@@ -25,7 +27,7 @@ const cell = (v: unknown) => { const s = v === null || v === undefined ? "" : v 
 /** Gives a firm its own work back: the papers as they were added, and everything written about them. */
 @Injectable()
 export class Exporter {
-  constructor(private db: Db, private vault: Vault, private findings: Findings, private shelf: Authorities) {}
+  constructor(private db: Db, private vault: Vault, private findings: Findings, private shelf: Authorities, private fees: Fees) {}
 
   /** One case. Rights are checked by the database at each step, so it stops if they are taken away meanwhile. */
   async *matter(me: Session, m: string, wrong: string[]): AsyncGenerator<File> {
@@ -50,11 +52,17 @@ export class Exporter {
     if (hearings.length) yield { name: "Hearings.csv", data: Buffer.from("\ufeff" + [["Date", "Time", "Purpose", "Court hall", "Result"], ...hearings.map((h) => [h.date, h.time, h.purpose, h.place, h.result])].map((r) => r.map(cell).join(",")).join("\r\n")) };
     const kept = items.filter((i) => i.state === "accepted"); if (kept.length) yield { name: "Case note, accepted entries.docx", data: Buffer.from(word(c, kept, true)) };
     const plan = strategy.filter((i) => i.state === "accepted"); if (plan.length) yield { name: "Case strategy, accepted points.docx", data: Buffer.from(strategyNote(c, plan)) };
-    const { questions, drafts, tasks, updates } = await this.db.as(me, (q) => this.written(q, me, m));
+    const { questions, drafts, tasks, updates, talks, fees } = await this.db.as(me, (q) => this.written(q, me, m));
     if (questions.length) yield { name: "Questions and answers.txt", data: Buffer.from("\ufeff" + questions.map((x) => `Q: ${x.question}\r\n(${x.by}, ${x.at.toISOString().slice(0, 10)})\r\n\r\n${x.answer?.map((l: any) => `- ${l.text}${l.sources.map((s: any) => ` [${s.title}, page ${s.page}]`).join("")}`).join("\r\n") ?? "No answer."}`).join("\r\n\r\n\r\n")) };
     for (const [i, d] of drafts.entries()) for (const v of d.versions) yield { name: `Drafts/${no(i, drafts.length)} ${d.kind}/Version ${v.n}${v.approvedBy ? ", approved" : ", not approved"}.docx`, data: Buffer.from(court(v.lines, v.approvedBy ? `Version ${v.n}, approved by ${v.approvedBy}` : "", false, d.look)) };
+    const line = (l: string) => l.replace(/\r?\n/g, "\r\n");
+    if (talks.length) yield { name: "Calls and meetings.txt", data: Buffer.from("\ufeff" + talks.map((x) => line(`${x.date}, ${TALK[x.kind as "call"]}${x.client || x.who ? ` with ${[x.client, x.who].filter(Boolean).join(" and ")}` : ""}\n${x.subject}\n(Written by ${x.by}${x.lawyersOnly ? ", for lawyers only" : ""})\n\n${x.text || "No notes."}${x.summary ? `\n\nSummary by AI, ${x.checkedBy ? `checked by ${x.checkedBy}` : "not checked"}:\n${x.summary.map((l: any) => `- ${l.text}`).join("\n")}` : ""}`)).join("\r\n\r\n\r\n")) };
+    const rs = (n: number | null | undefined) => (n == null ? "" : (n / 100).toFixed(2)), csv = (rows: unknown[][]) => Buffer.from("\ufeff" + rows.map((r) => r.map(cell).join(",")).join("\r\n"));
+    if (fees.work.length) yield { name: "Fees/Time and expenses.csv", data: csv([["Date", "Person", "Kind", "For", "Minutes", "Amount (Rs.)", "Fee note"], ...fees.work.map((w) => [w.date, w.by, w.kind === "time" ? "Time" : "Expense", w.text, w.minutes, rs(w.amount), w.note ? fees.notes?.find((n) => n.id === w.note)?.number ?? "Draft" : ""])]) };
+    if (fees.payments?.length) yield { name: "Fees/Payments.csv", data: csv([["Date", "Amount (Rs.)", "How", "Reference", "Fee note"], ...fees.payments.map((p) => [p.date, rs(p.amount), HOW[p.how as "upi"], p.ref, p.number ?? "Held in advance"])]) };
+    for (const [i, n] of (fees.notes ?? []).entries()) { const f = await this.db.as(me, (q) => this.fees.file(q, me, m, n.id)).catch((e) => { if (e instanceof NotFoundException) return null; throw e; }); if (f) yield { name: `Fees/${n.number ? "" : `${no(i, fees.notes!.length)} `}${f.name}`, data: await f.make() }; }
     // The same again in a form that another program can read, with what has no place in the files above.
-    yield { name: "Case data.json", data: json({ case: c, people, parties, hearings, orders, reviews, tasks, updates, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, strategy, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
+    yield { name: "Case data.json", data: json({ case: c, people, parties, hearings, orders, reviews, tasks, updates, contacts: talks, fees, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, strategy, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
   }
   private async written(q: Q, me: Session, m: string) {
     const k = await this.findings.key(q, me, m), rows = await q("select x.id, x.body, x.answer, x.created_at, u.name from questions x join users u on u.id = x.asked_by where x.matter_id = $1 order by x.created_at, x.id", [m]);
@@ -74,13 +82,15 @@ export class Exporter {
       tasks.push({ ...x, text: k.openText(`t/${t}`, body), history: (await q("select n.id, n.kind, n.body, n.created_at as at, u.name as by, d.title as document from task_notes n join users u on u.id = n.made_by left join documents d on d.id = n.document_id where n.task_id = $1 order by n.created_at, n.id", [t])).map(({ id: n, body: b, ...y }) => ({ ...y, text: b ? k.openText(`tn/${n}`, b) : "" })) });
     const updates = (await q("select x.id, x.lang, x.origin, x.status, x.how, x.note, x.body, x.sent_to, x.created_at, x.approved_at, x.sent_at, c.name as client, b.name as made_by, a.name as approved_by from client_updates x join users b on b.id = x.made_by left join users a on a.id = x.approved_by left join clients c on c.id = x.client_id where x.matter_id = $1 order by x.created_at, x.id", [m]))
       .map(({ id: u, note, body, sent_to, ...x }) => ({ ...x, note: k.openText(`un/${u}`, note), sentTo: sent_to ? JSON.parse(k.openText(`us/${u}`, sent_to)) : null, ...(body && JSON.parse(k.openText(`u/${u}`, body))) }));
-    return { questions, drafts, tasks, updates };
+    const talks = (await q("select x.id, x.kind, x.on_date::text as date, x.lawyers_only, x.body, x.summary, x.created_at, x.checked_at, c.name as client, b.name as by, v.name as checked_by from contacts x join users b on b.id = x.made_by left join users v on v.id = x.checked_by left join clients c on c.id = x.client_id where x.matter_id = $1 order by x.on_date, x.created_at, x.id", [m]))
+      .map((x) => ({ date: x.date as string, kind: x.kind as string, client: x.client as string | null, by: x.by as string, lawyersOnly: x.lawyers_only as boolean, writtenAt: x.created_at, checkedBy: x.checked_by as string | null, checkedAt: x.checked_at, ...(JSON.parse(k.openText(`ct/${x.id}`, x.body)) as { subject: string; who: string; text: string }), summary: x.summary ? JSON.parse(k.openText(`cs/${x.id}`, x.summary)) : null }));
+    return { questions, drafts, tasks, updates, talks, fees: await this.fees.ofCase(q, me, m) };
   }
 
   /** The whole firm, as far as this partner may see it. */
   async *firm(me: Session, wrong: string[]): AsyncGenerator<File> {
-    const { f, people, invoices, cases, hidden, formats, clients, knowledge, library, asked, unasked } = await this.db.as(me, async (q) => ({
-      f: (await q("select name, keep_years, created_at from firms"))[0], people: await q("select name, email, role, active, created_at from users order by name"),
+    const { f, print, people, invoices, cases, hidden, formats, clients, knowledge, library, asked, unasked } = await this.db.as(me, async (q) => ({
+      f: (await q("select name, keep_years, created_at from firms"))[0], print: await this.fees.from(q, me), people: await q("select name, email, role, active, created_at from users order by name"),
       invoices: await q(`${INVOICE} order by on_date, number`), cases: await q("select id, title from matters order by created_at, id"), hidden: (await q("select hidden_matters() as n"))[0].n as number,
       clients: await q("select name, phone, email, address, note, created_at from clients order by lower(name), id"),
       knowledge: await q("select k.id, k.kind, k.body, k.created_at, k.approved_at, k.checked_at, u.name as by from knowledge k join users u on u.id = k.made_by order by k.created_at, k.id"),
@@ -104,7 +114,7 @@ export class Exporter {
     }
     if (unasked) wrong.push(`${unasked} ${unasked === 1 ? "question" : "questions"} of law that other people asked ${unasked === 1 ? "is" : "are"} not in this copy, because only the person who asked sees them.`);
     const research = asked.map(({ id: x, body, answer, ...r }) => ({ ...r, question: this.vault.openResearch(me.firmId, x, body), answer: answer && (JSON.parse(this.vault.openResearch(me.firmId, x, answer, true)) as Kept[]) }));
-    yield { name: "Firm.json", data: json({ firm: f, people, clients, library: library.map(({ key: _, id: __, mine: ___, ...x }) => x), research, knowledge: known.map(({ text: _, ...x }) => x), formats: formats.map(({ id: _, body, ...x }) => x) }) };
+    yield { name: "Firm.json", data: json({ firm: f, onFeeNotes: print, people, clients, library: library.map(({ key: _, id: __, mine: ___, ...x }) => x), research, knowledge: known.map(({ text: _, ...x }) => x), formats: formats.map(({ id: _, body, ...x }) => x) }) };
     const rows: string[] = [["Time (UTC)", "Person", "Action", "Case", "Details", "Address"].map(cell).join(",")];
     for (let before: string | null = null; ;) {
       const part: any[] = await this.db.as(me, (q) => q("select a.id, a.at, u.name, a.action, m.title, a.detail, a.ip from audit_log a left join users u on u.id = a.user_id left join matters m on m.id = a.matter_id where ($1::bigint is null or a.id < $1) order by a.id desc limit 5000", [before]));

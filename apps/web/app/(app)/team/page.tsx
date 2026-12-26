@@ -5,7 +5,7 @@ import { day, ROLE, Role, useApi } from "@/lib/api";
 import { api, Avatar, Badge, Dialog, Field, Form, Head, Item, Loading, Menu, Panel, Problem, Select, useAction, useMe, useTools, WithCode } from "@/lib/ui";
 
 const options = Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>);
-const CAN: [string, string][] = [["See every case that is not restricted", "p"], ["Manage the team and read the activity log", "p"], ["Edit cases, assign people, delete documents, allow AI", "ps"], ["Create cases, start AI reading, correct text", "psj"], ["Read and add documents in assigned cases", "psjia"]];
+const CAN: [string, string][] = [["See every case that is not restricted", "p"], ["Manage the team and read the activity log", "p"], ["Edit cases, assign people, delete documents, allow AI", "ps"], ["Create cases, start AI reading, correct text", "psj"], ["See fee notes and payments, and everyone’s time, in their cases", "ps"], ["Read and add documents in assigned cases", "psjia"], ["Record calls and meetings, and their own time", "psjia"]];
 export default function Team() {
   const me = useMe(), { toast, confirm } = useTools(), { data, error, reload } = useApi("/team"), a = useAction(), [invite, setInvite] = useState(false), [ask, setAsk] = useState<{ title: string; label: string; body: string; run: () => Promise<unknown> } | null>(null), boss = me.role === "partner";
   const change = async (p: any, b: object, said: string) => { try { await api(`/team/${p.id}`, "PATCH", b); toast(said); } finally { await reload(); } };

@@ -12,6 +12,7 @@ export const HELD: { table: string; column: string; text: boolean; context: stri
   { table: "authorities", column: "file_key", text: true, context: "firm_id || '/library/' || id" },
   { table: "research", column: "body", text: false, context: "firm_id || '#research/' || id" },
   { table: "research", column: "answer", text: false, context: "firm_id || '#research/' || id || '/answer'" },
+  { table: "fee_settings", column: "body", text: false, context: "id || '#fees'" },
 ];
 
 /** Encrypts each value again with the current key. It can run while the app is in use, and be stopped and run again. */
