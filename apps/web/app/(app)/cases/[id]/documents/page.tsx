@@ -5,13 +5,13 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { day, plural, reading, size, working } from "@/lib/api";
 import { CaseHead, noCase, useCase, useUpload } from "@/lib/case";
-import { api, Badge, Empty, Loading, Menu, Problem, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Empty, Loading, Menu, Missing, useAction, useMe, useTools } from "@/lib/ui";
 
 export default function Documents() {
   const { id } = useParams<{ id: string }>(), me = useMe(), { toast, confirm } = useTools(), { data: m, error, reload } = useCase(id), up = useUpload(id, reload), act = useAction(), [over, setOver] = useState(false), lead = me.role === "partner" || me.role === "senior", lawyer = lead || me.role === "junior";
   const waiting = !!m?.documents.some((d: any) => working(d.job) || d.thinking), bare = m?.documents.filter((d: any) => !d.summary && !d.no_ai && !d.own_draft && !d.thinking && d.pages > d.unread).length ?? 0;
   useEffect(() => { if (!waiting) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [waiting, reload]);
-  if (!m) return error ? <Problem>{noCase(error)}</Problem> : <><CaseHead id={id} tab="Documents" /><Loading /></>;
+  if (!m) return error ? <Missing>{noCase(error)}</Missing> : <><CaseHead id={id} tab="Documents" /><Loading /></>;
   const patch = (d: any, b: object, said: string) => act.run(async () => { await api(`/matters/${id}/documents/${d.id}`, "PATCH", b); await reload(); toast(said); });
   const unread = m.documents.filter((d: any) => !d.no_ai).reduce((n: number, d: any) => n + d.unread, 0), pages = m.documents.reduce((n: number, d: any) => n + d.pages, 0);
   return <>

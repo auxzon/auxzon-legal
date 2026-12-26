@@ -29,7 +29,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Formats | The firm's own formats from Word files, with letterhead, footer, font and margins. A partner approves each one before it is used |
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
-| Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before. Filing deadlines, entered as a date or counted from one, that count for reminders only after an advocate confirms exactly that date |
+| Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before. Filing deadlines, entered as a date or counted from one, that count for reminders only after an advocate confirms exactly that date. A direction in a court order can be added as one |
 | Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
 | Paper review | A summary and a type for each paper, a review of an agreement's clauses, and a word-for-word comparison of two papers. An advocate marks the AI's work as checked |
 | Storage | 5 GB on trial, 50 GB for a single advocate, 200 GB for a professional plan and 1,000 GB for a firm. Partners see how much is used |

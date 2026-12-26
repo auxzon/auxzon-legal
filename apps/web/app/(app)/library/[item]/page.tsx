@@ -5,7 +5,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { day, plural, useApi, working } from "@/lib/api";
 import { Book, BookDialog, Checked, force, onDay } from "@/lib/library";
 import { Digest } from "@/lib/digest";
-import { api, Badge, Head, Loading, Menu, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Head, Loading, Menu, Missing, Panel, useAction, useMe, useTools } from "@/lib/ui";
 import { blank, marked, Pager, Picture } from "@/lib/viewer";
 
 export default function Page() { return <Suspense><Item /></Suspense>; }
@@ -13,7 +13,7 @@ function Item() {
   const { item } = useParams<{ item: string }>(), base = `/library/${item}`, me = useMe(), router = useRouter(), q = useSearchParams(), { toast, confirm } = useTools(), a = useAction(), [edit, setEdit] = useState(false);
   const { data: d, error, reload } = useApi<Book & { ai: boolean; list: { n: number; how: string }[] }>(base), busy = working(d?.job);
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 1500); return () => clearInterval(t); }, [busy, reload]);
-  if (error && !d) return <Problem>{error === "Not found." ? "This file does not exist, or nobody has checked it yet." : error}</Problem>;
+  if (error && !d) return <Missing>{error === "Not found." ? "This file does not exist, or nobody has checked it yet." : error}</Missing>;
   if (!d) return <Loading />;
   const lead = me.role === "partner" || me.role === "senior", may = lead || (d.mine && me.role === "junior"), n = Math.min(Math.max(1, Math.trunc(Number(q.get("page"))) || 1), d.list.length || 1), here = d.list[n - 1], from = q.get("from"), picture = d.mime === "application/pdf" || d.mime.startsWith("image/"), act = d.kind === "act";
   const check = () => confirm({ title: "Mark this file as checked?", safe: true, action: "Mark as checked", body: <>Do this only if you have compared the file with its source, and the name, {act ? "number and dates" : "court, date and citation"} above are right. Everyone in the firm can then read it, and it counts as a verified authority in research answers. Your name is shown.{d.unread > 0 && <> <b>{plural(d.unread, "page")} not read yet. If AI reads {d.unread === 1 ? "it" : "them"} later, the file has to be checked again.</b></>}</>,
@@ -38,7 +38,7 @@ function Item() {
 function Words({ base, n, from }: { base: string; n: number; from: string | null }) {
   const { data: p, error } = useApi<{ how: string; text: string; mark?: [number, number] | null }>(`${base}/pages/${n}${from ? `?from=${encodeURIComponent(from)}` : ""}`), spot = useRef<HTMLElement>(null), at = p?.mark;
   useEffect(() => { spot.current?.scrollIntoView({ block: "center" }); }, [at?.[0]]);
-  if (error && !p) return <Problem>{error}</Problem>;
+  if (error && !p) return <Missing>{error}</Missing>;
   if (!p) return <section className="words"><Loading rows={4} /></section>;
   return <section className="words" aria-label={`Text of page ${n}`}><div className="how"><Badge tone={blank(p.how) ? "warn" : p.how === "ai" ? "info" : "good"}>{blank(p.how) ? "Not read" : p.how === "ai" ? "Read by AI" : "From the file"}</Badge><span>{blank(p.how) ? "This page is a picture and has not been read." : p.how === "ai" ? "Compare it with the page before you quote it." : "This text was stored in the file itself."}</span></div>
     {at === null && <p className="note bad">The quoted words are not on this page as it reads now.</p>}

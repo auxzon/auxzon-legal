@@ -7,13 +7,13 @@ import { day, useApi } from "@/lib/api";
 import { noCase, useCase } from "@/lib/case";
 import { FeeState, HOW, hours, money, paise, PaymentDialog, rupees, Work } from "@/lib/fees";
 import { iso, long, plus, short } from "@/lib/hearings";
-import { api, Field, Head, Loading, Menu, Panel, Problem, Select, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
+import { api, Field, Head, Loading, Menu, Missing, Panel, Problem, Select, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 
 export default function Page() { const { id, note } = useParams<{ id: string; note: string }>(); return note === "new" ? <New id={id} /> : <Note key={note} id={id} note={note} />; }
 
 function New({ id }: { id: string }) {
   const router = useRouter(), { data: m, error: gone } = useCase(id), { data: d, error } = useApi(`/matters/${id}/fees`), { toast } = useTools();
-  if (error || gone) return <Problem>{noCase(error || gone)}</Problem>;
+  if (error || gone) return <Missing>{noCase(error || gone)}</Missing>;
   if (!d || !m) return <Loading />;
   if (!d.lead) return <Problem>Fee notes are written by partners and senior advocates on the case.</Problem>;
   return <><Head title="New fee note" crumbs={[["/cases", "Cases"], [`/cases/${id}`, m.title], [`/cases/${id}/fees`, "Fees"]]} />
@@ -49,7 +49,7 @@ function Editor({ id, clients, waiting = [], old, save, close }: { id: string; c
 
 function Note({ id, note }: { id: string; note: string }) {
   const base = `/matters/${id}/fee-notes/${note}`, me = useMe(), router = useRouter(), { toast, confirm } = useTools(), { data: n, error, reload } = useApi(base), [edit, setEdit] = useState(false), [pay, setPay] = useState(false);
-  if (error && !n) return <Problem>{error === "Not found." || /role/.test(error) ? "This fee note does not exist, or it is not open to you." : error}</Problem>;
+  if (error && !n) return <Missing>{error === "Not found." || /role/.test(error) ? "This fee note does not exist, or it is not open to you." : error}</Missing>;
   if (!n) return <Loading />;
   const draft = n.status === "draft", left = n.total - n.paid;
   const issue = () => confirm({ title: `Issue this fee note for ${money(n.total)}?`, safe: true, action: "Issue fee note", body: <>It gets today’s date and the next number of your firm, and its text can no longer be changed. Nothing is sent to {n.to.name || "the client"}. You download the PDF and send it yourself.{!n.set && <> <b>Your firm’s address and how to pay are not entered yet.</b> A partner can add them on the Time and fees page first.</>}</>, run: async () => { const r = await api(`${base}/issue`, "POST", { rev: n.rev }); await reload(); toast(`Issued as ${r.number}`); } });

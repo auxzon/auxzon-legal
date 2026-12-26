@@ -7,7 +7,7 @@ import { day, plural, ROLE, Role, useApi, working } from "@/lib/api";
 import { Compare } from "@/lib/compare";
 import { InLibrary, Match, useMatches } from "@/lib/library";
 import { Source, Sources } from "@/lib/sources";
-import { api, Badge, Dialog, Field, Form, Head, Loading, Menu, Problem, Select, Switch, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
+import { api, Badge, Dialog, Field, Form, Head, Loading, Menu, Missing, Problem, Select, Switch, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 
 interface Line { id: string; k: string; text: string; sources: Source[]; lost: number }
 interface Cited { line: string; text: string; state: "none" | "changed" | "verified"; by?: string; at?: string; source?: string }
@@ -21,7 +21,7 @@ export default function Draft() {
   const base = `/matters/${id}/drafts/${draft}`, { data: d, error, reload } = useApi(base + (v ? `?v=${v}` : "")), { data: old } = useApi(against ? `${base}?v=${against}` : null), busy = working(d?.job);
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
   useUnsaved(!!edit && JSON.stringify(edit.lines) !== JSON.stringify(edit.was));
-  if (error && !d) return <Problem>{error === "Not found." ? "This draft does not exist, or you are not assigned to the case." : error}</Problem>;
+  if (error && !d) return <Missing>{error === "Not found." ? "This draft does not exist, or you are not assigned to the case." : error}</Missing>;
   if (!d) return <Loading />;
   const c = d.matter, versions: Version[] = d.versions, last = versions[0]?.n ?? 0, cur = versions.find((x) => x.n === d.n), newest = d.n === last, lead = me.role === "partner" || me.role === "senior", lawyer = lead || me.role === "junior", ever = versions.some((x) => x.approved_by), lines: Line[] = d.lines, comments: Comment[] = d.comments, left = comments.filter((x) => !x.resolved_at).length, shown = comments.filter((x) => closed || !x.resolved_at), here = new Set(lines.map((l) => l.id)), gone = shown.filter((x) => !here.has(x.line));
   const talk = (list: Comment[]) => list.length > 0 && <Talk list={list} base={base} lawyer={lawyer} reload={reload} />;

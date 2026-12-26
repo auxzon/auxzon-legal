@@ -8,18 +8,19 @@ import { CaseHead, CaseType, noCase, useCase, useUpload } from "@/lib/case";
 import { ClientFields, NameDialog } from "@/lib/conflict";
 import { DateBox, long } from "@/lib/hearings";
 import { Task, TaskList } from "@/lib/tasks";
-import { api, Avatar, Badge, Dialog, Empty, Field, Form, Loading, Menu, Panel, Problem, Select, Switch, WithCode, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Avatar, Badge, Dialog, Empty, Field, Form, Loading, Menu, Missing, Panel, Select, Switch, useAction, useMe, useTools, WithCode } from "@/lib/ui";
 
 export default function Case() {
   const { id } = useParams<{ id: string }>(), me = useMe(), router = useRouter(), { toast, confirm } = useTools(), { data: m, error, reload } = useCase(id), lead = me.role === "partner" || me.role === "senior", lawyer = lead || me.role === "junior";
-  const { data: team } = useApi(lead ? "/team" : null), { data: clients, reload: listed } = useApi<any[]>(lawyer && !me.supportUntil ? "/clients" : null), [open, setOpen] = useState<"edit" | "client" | "known" | "opponent" | "person" | "delete" | "support" | null>(null), up = useUpload(id, reload), act = useAction(), { data: tasks } = useApi<Task[]>(me.supportUntil ? null : `/matters/${id}/tasks`);
+  const { data: team } = useApi(lead ? "/team" : null), { data: clients, reload: listed } = useApi<any[]>(lawyer && !me.supportUntil ? "/clients" : null), [open, setOpen] = useState<"edit" | "client" | "known" | "opponent" | "person" | "delete" | "support" | null>(null), up = useUpload(id, reload), act = useAction(), [ending, setEnding] = useState(false), { data: tasks } = useApi<Task[]>(me.supportUntil ? null : `/matters/${id}/tasks`);
   const waiting = !!m?.documents.some((d: any) => working(d.job));
   useEffect(() => { if (!waiting) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [waiting, reload]);
-  if (!m) return error ? <Problem>{noCase(error)}</Problem> : <><CaseHead id={id} tab="Overview" /><Loading /></>;
+  if (!m) return error ? <Missing>{noCase(error)}</Missing> : <><CaseHead id={id} tab="Overview" /><Loading /></>;
   const others = team?.people.filter((p: any) => p.active && !m.people.some((x: any) => x.id === p.id)) ?? [];
   const known = clients?.filter((c) => !m.parties.some((p: any) => p.client_id === c.id)) ?? [], added = async (ok?: string) => { setOpen(null); if (ok) { await Promise.all([reload(), listed()]); toast("Added to the case"); } };
   const facts = [["Type of case", m.kind], ["Case number", m.case_number], ["Court", m.court], ["We act for", m.side], ["Opened here", day(m.created_at)]];
   const unread = m.documents.reduce((n: number, d: any) => n + d.unread, 0), check = m.documents.reduce((n: number, d: any) => n + d.unchecked, 0), failed = m.documents.filter((d: any) => !d.pages && d.job?.status === "failed").length, todo = tasks?.filter((t) => t.status !== "approved") ?? [];
+  const left = [m.next && `a hearing on ${day(m.next.date)}`, m.filing && `${m.filing.what}, due ${day(m.filing.date)}`, todo.length && plural(todo.length, "task")].filter(Boolean);
   // Papers, then what happened, what to make of it, and the first draft. Each step says what is left to do in it.
   const steps: [string, typeof Scale, string, number, string, string, "warn" | "good" | "", string][] = [
     ["documents", FolderOpen, "Documents", m.documents.length, m.documents.length === 1 ? "paper" : "papers", ...(!m.documents.length ? ["Nothing added yet", "", "Add papers"] : failed ? [`${plural(failed, "file")} could not be read`, "warn", "Look"] : unread ? [`${plural(unread, "page")} not read yet`, "warn", "Read them"] : check ? [`${plural(check, "AI reading")} to check`, "warn", "Check"] : ["Every page read", "good", "Open"]) as [string, "warn", string]],
@@ -64,10 +65,11 @@ export default function Case() {
         </ul></Panel>}
       </aside>
     </div>
-    {open === "edit" && <Dialog title="Edit case details" onClose={() => setOpen(null)}><Form label="Save changes" onCancel={() => setOpen(null)} onDone={() => { setOpen(null); toast("Case details saved"); }} submit={async (v) => { await api(`/matters/${id}`, "PATCH", { ...v, restricted: v.restricted === "on" }); await reload(); }}>
+    {open === "edit" && <Dialog title="Edit case details" onClose={() => { setOpen(null); setEnding(false); }}><Form label="Save changes" onCancel={() => { setOpen(null); setEnding(false); }} onDone={() => { setOpen(null); setEnding(false); toast("Case details saved"); }} submit={async (v) => { await api(`/matters/${id}`, "PATCH", { ...v, restricted: v.restricted === "on" }); await reload(); }}>
       <div className="two"><Field wide label="Name of the case" name="title" defaultValue={m.title} maxLength={300} /><Field label="Case number" name="caseNumber" optional defaultValue={m.case_number} maxLength={100} /><Field label="We act for" name="side" optional defaultValue={m.side} maxLength={100} />
-        <Field label="Court" name="court" optional defaultValue={m.court} maxLength={200} /><CaseType value={m.kind} /><Select label="Status" name="status" defaultValue={m.status}><option value="open">Open</option><option value="closed">Closed</option></Select>
+        <Field label="Court" name="court" optional defaultValue={m.court} maxLength={200} /><CaseType value={m.kind} /><Select label="Status" name="status" defaultValue={m.status} onChange={(e) => setEnding(e.target.value === "closed" && m.status === "open")}><option value="open">Open</option><option value="closed">Closed</option></Select>
         <label className="field wide"><span>What the case is about<em> (optional)</em></span><textarea name="about" rows={4} maxLength={5000} defaultValue={m.about} /></label></div>
+      {ending && <p className="note warnish" role="status"><span>{left.length ? <><b>Still open: {left.join(", ")}.</b> </> : null}Dates and tasks of a closed case leave the calendar and the reminders until you open it again. You can still add papers, notes and payments.</span></p>}
       <label className="switch"><input type="checkbox" role="switch" name="restricted" defaultChecked={m.restricted} /><span>Restricted<small>Only the people on this case can see it. Other partners cannot.</small></span></label>
     </Form></Dialog>}
     {open === "client" && <NameDialog title="New client for this case" label="Check and add" save={(v) => api("/clients", "POST", { ...v, matterId: id })} onClose={added}><ClientFields /></NameDialog>}

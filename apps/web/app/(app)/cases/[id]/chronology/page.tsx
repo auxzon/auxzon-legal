@@ -7,7 +7,7 @@ import { CaseHead, noCase } from "@/lib/case";
 import { DeadlineDialog } from "@/lib/deadlines";
 import { Area, Entry as Any, HeldBack, State, useCite } from "@/lib/entries";
 import { Judgments, Sources } from "@/lib/sources";
-import { api, Badge, Dialog, Empty, Field, Form, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Dialog, Empty, Field, Form, Loading, Menu, Missing, Panel, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
 
 type Kind = "event" | "point" | "party" | "dispute" | "summary";
 type Entry = Any<Kind>;
@@ -21,7 +21,7 @@ export default function Chronology() {
   const { id } = useParams<{ id: string }>(), me = useMe(), { toast, confirm } = useTools(), { data: c, error, reload } = useApi(`/matters/${id}/chronology`), a = useAction(), lawyer = ["partner", "senior", "junior"].includes(me.role);
   const [tab, setTab] = useState(0), [only, setOnly] = useState("all"), [open, setOpen] = useState<{ kind: Kind; entry?: Entry } | "word" | null>(null), [filing, setFiling] = useState<{ what: string; basis: string } | null>(null), busy = working(c?.job);
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  if (error && !c) return <Problem>{noCase(error)}</Problem>;
+  if (error && !c) return <Missing>{noCase(error)}</Missing>;
   if (!c) return <><CaseHead id={id} tab="Chronology" /><Loading /></>;
   const base = `/matters/${id}/chronology`, items: Entry[] = c.items, count = (k: Kind[]) => items.filter((i) => k.includes(i.kind) && i.state !== "rejected").length, fresh = items.filter((i) => i.state === "new").length;
   const list = (k: Kind) => items.filter((i) => i.kind === k && (only === "all" ? i.state !== "rejected" : i.state === only));

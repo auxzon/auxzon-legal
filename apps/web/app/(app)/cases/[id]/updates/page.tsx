@@ -7,14 +7,14 @@ import { day, useApi, working } from "@/lib/api";
 import { CaseHead, noCase, useCase } from "@/lib/case";
 import { ClientParts } from "@/lib/desk";
 import { short } from "@/lib/hearings";
-import { Empty, Loading, Problem, useMe } from "@/lib/ui";
+import { Empty, Loading, Missing, useMe } from "@/lib/ui";
 import { LANG, State, UpdateDialog } from "@/lib/updates";
 
 export default function Page() { return <Suspense><Updates /></Suspense>; }
 function Updates() {
   const { id } = useParams<{ id: string }>(), me = useMe(), router = useRouter(), hearing = useSearchParams().get("hearing") ?? undefined, { data: m } = useCase(id), { data, error, reload } = useApi(`/matters/${id}/updates`), [add, setAdd] = useState(!!hearing), busy = data?.updates.some((u: any) => working({ status: u.job } as any) || u.status === "sending");
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  if (error) return <Problem>{noCase(error)}</Problem>;
+  if (error) return <Missing>{noCase(error)}</Missing>;
   if (!m || !data) return <><CaseHead id={id} tab="Client" /><Loading /></>;
   const lawyer = !me.supportUntil && ["partner", "senior", "junior"].includes(me.role);
   return <>

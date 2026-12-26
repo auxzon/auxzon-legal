@@ -1,7 +1,8 @@
 "use client";
-import { ListPlus } from "lucide-react";
+import { CalendarClock, ListPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { plural, useApi, working } from "./api";
+import { DeadlineDialog } from "./deadlines";
 import { Hearing, local, long } from "./hearings";
 import { Source, Sources } from "./sources";
 import { TaskDialog } from "./tasks";
@@ -15,7 +16,7 @@ const says = (l: Line) => (l.who ? `${l.who}: ${l.text}` : l.text);
 
 /** What AI found in this case's orders and nobody has dealt with yet, and a way to read another. */
 export function Orders({ id, people, today, hearings, open, onOpen, reload }: { id: string; people: any[]; today: string; hearings: Hearing[]; open: boolean; onOpen: (v: boolean) => void; reload: () => Promise<unknown> }) {
-  const me = useMe(), { toast } = useTools(), a = useAction(), { data, reload: again } = useApi<{ ai: boolean; allowed: boolean; papers: Paper[]; readings: Reading[] }>(`/matters/${id}/orders`), [check, setCheck] = useState<Reading | null>(null), [task, setTask] = useState<{ title: string; body: string; due: string } | null>(null);
+  const me = useMe(), { toast } = useTools(), a = useAction(), { data, reload: again } = useApi<{ ai: boolean; allowed: boolean; papers: Paper[]; readings: Reading[] }>(`/matters/${id}/orders`), [check, setCheck] = useState<Reading | null>(null), [task, setTask] = useState<{ title: string; body: string; due: string } | null>(null), [filing, setFiling] = useState<{ what: string; basis: string; due?: string } | null>(null);
   const busy = data?.papers.filter((p) => working(p as any)) ?? [], lawyer = !me.supportUntil && ["partner", "senior", "junior"].includes(me.role), n = busy.length;
   useEffect(() => { if (!n) return; const t = setInterval(again, 2000); return () => clearInterval(t); }, [n, again]);
   if (!data) return null;
@@ -31,12 +32,13 @@ export function Orders({ id, people, today, hearings, open, onOpen, reload }: { 
           {one("none").map((l, i) => <div key={i}><dt>Not an order</dt><dd>{l.text}</dd></div>)}
           {one("order").map((l, i) => <div key={i}><dt>What happened</dt><dd>{l.date && <p><b>{long(l.date)}</b> {!l.seen && <Unseen />}</p>}<p>{l.text}</p><Sources id={id} list={l.sources} /></dd></div>)}
           {!none && <div><dt>Next date</dt><dd>{one("next").length > 1 && <p className="note warnish">The order gives more than one date. Check which one applies.</p>}{one("next").map((l, i) => <div key={i}><p><b>{long(l.date)}</b>{l.time && `, ${l.time}`}{l.purpose && `, ${l.purpose}`}{l.place && `, ${l.place}`} {!l.seen && <Unseen />}</p><Sources id={id} list={l.sources} /></div>)}{!one("next").length && <p className="soft">None found. Check the order yourself.</p>}</dd></div>}
-          {!!one("direction").length && <div><dt>Directions</dt><dd>{one("direction").map((l, i) => <div key={i} className="dir"><p>{says(l)}{l.date && <> By {long(l.date)}. {!l.seen && <Unseen />}</>}</p>{lawyer && <button className="quiet" onClick={() => setTask({ title: says(l).slice(0, 200), body: `From ${r.title}.`, due: l.seen ? l.date : "" })}><ListPlus size={14} />Make a task</button>}<Sources id={id} list={l.sources} /></div>)}</dd></div>}
+          {!!one("direction").length && <div><dt>Directions</dt><dd>{one("direction").map((l, i) => <div key={i} className="dir"><p>{says(l)}{l.date && <> By {long(l.date)}. {!l.seen && <Unseen />}</>}</p>{lawyer && <button className="quiet" onClick={() => setTask({ title: says(l).slice(0, 200), body: `From ${r.title}.`, due: l.seen ? l.date : "" })}><ListPlus size={14} />Make a task</button>}{lawyer && <button className="quiet" onClick={() => setFiling({ what: l.text.slice(0, 200), basis: `Direction in ${r.title}`.slice(0, 500), due: l.seen && l.date ? l.date : undefined })}><CalendarClock size={14} />Add to filing deadlines</button>}<Sources id={id} list={l.sources} /></div>)}</dd></div>}
         </dl>
         {!me.supportUntil && <div className="foot"><button disabled={a.busy} onClick={() => a.run(async () => { await api(`/matters/${id}/orders/${r.id}/dismiss`, "POST"); await again(); toast("Dismissed"); })}>Dismiss</button>{!none && <button className="primary" onClick={() => setCheck(r)}>Check and confirm</button>}</div>}
       </Panel>; })}
     {open && <Dialog title="Read an order with AI" onClose={() => onOpen(false)}>{!data.ai || !data.allowed || !can.length ? <><p>{!data.ai ? "AI is not set up on this server." : !data.allowed ? "AI is turned off for this case. A partner or senior advocate can turn it on in the case’s settings." : "No paper on this case can be read yet. Add the order, and read its pages if it is a scan."}</p><div className="foot"><button onClick={() => onOpen(false)}>Close</button></div></>
       : <Form label="Read" onCancel={() => onOpen(false)} submit={async ({ doc }) => { await api(`/matters/${id}/documents/${doc}/order`, "POST"); onOpen(false); await again(); }}><Select label="Order" name="doc" required defaultValue=""><option value="" disabled>Choose a paper</option>{can.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select><p className="soft">AI looks for the next date and what the court directed. Only this paper is sent. You check the result before it goes on the calendar.</p></Form>}</Dialog>}
+    {filing && <DeadlineDialog matter={id} start={filing} onClose={async (t) => { setFiling(null); if (t) { await reload(); toast(t); } }} />}
     {task && <TaskDialog matter={id} people={people} start={task} onClose={(t) => { setTask(null); if (t) toast("Task given"); }} />}
     {check && <Confirm id={id} r={check} today={today} hearings={hearings} onClose={async (ok) => { setCheck(null); if (ok) { await Promise.all([again(), reload()]); toast("Saved"); } }} />}
   </>;

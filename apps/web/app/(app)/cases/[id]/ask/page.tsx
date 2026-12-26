@@ -5,7 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { day, plural, useApi, working } from "@/lib/api";
 import { CaseHead, noCase } from "@/lib/case";
 import { Judgments, Source, Sources } from "@/lib/sources";
-import { api, Badge, Empty, Loading, Menu, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Empty, Loading, Menu, Missing, Panel, useAction, useMe, useTools } from "@/lib/ui";
 
 interface Question { id: string; question: string; by: string; mine: boolean; at: string; status: "queued" | "running" | "done" | "failed"; message: string; withdrawn: boolean; read: number; total: number; old: boolean; lines: { kind: "fact" | "none"; text: string; judgments: string[]; sources: Source[] }[] | null }
 
@@ -13,7 +13,7 @@ export default function Ask() {
   const { id } = useParams<{ id: string }>(), me = useMe(), { toast, confirm } = useTools(), { data: c, error, reload } = useApi(`/matters/${id}/questions`), a = useAction(), [text, setText] = useState("");
   const lead = me.role === "partner" || me.role === "senior", lawyer = lead || me.role === "junior", list: Question[] = c?.questions ?? [], waiting = list.some((q) => working(q as any));
   useEffect(() => { if (!waiting) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [waiting, reload]);
-  if (error && !c) return <Problem>{noCase(error)}</Problem>;
+  if (error && !c) return <Missing>{noCase(error)}</Missing>;
   if (!c) return <><CaseHead id={id} tab="Ask" /><Loading /></>;
   const base = `/matters/${id}/questions`, can = lawyer && c.ai && c.ai_allowed;
   const ask = (e: FormEvent) => { e.preventDefault(); a.run(async () => { await api(base, "POST", { question: text }); setText(""); await reload(); }); };

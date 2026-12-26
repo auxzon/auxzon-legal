@@ -7,13 +7,13 @@ import { noCase, useCase } from "@/lib/case";
 import { ContactDialog, TALK } from "@/lib/desk";
 import { long, short } from "@/lib/hearings";
 import { TaskDialog } from "@/lib/tasks";
-import { api, Badge, Head, Loading, Menu, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Head, Loading, Menu, Missing, Panel, useAction, useMe, useTools } from "@/lib/ui";
 
 const PARTS = [["said", "What the client said"], ["advice", "Advice given"], ["office", "For the office to do"], ["client", "For the client to do"], ["open", "Open questions"]] as const;
 export default function Talk() {
   const { id, contact } = useParams<{ id: string; contact: string }>(), base = `/matters/${id}/contacts/${contact}`, me = useMe(), router = useRouter(), { toast, confirm } = useTools(), a = useAction(), { data: m, error: gone } = useCase(id), { data: d, error, reload } = useApi(base), [edit, setEdit] = useState(false), [task, setTask] = useState<string | null>(null), busy = working({ status: d?.job } as any);
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  if ((error && !d) || gone) return <Problem>{error === "Not found." ? "This record does not exist, or it is not open to you." : noCase(error || gone)}</Problem>;
+  if ((error && !d) || gone) return <Missing>{error === "Not found." ? "This record does not exist, or it is not open to you." : noCase(error || gone)}</Missing>;
   if (!d || !m) return <Loading />;
   const lawyer = !me.supportUntil && ["partner", "senior", "junior"].includes(me.role), lines: any[] = d.summary?.filter((l: any) => l.k !== "none") ?? [], none = d.summary?.find((l: any) => l.k === "none"), ask = lawyer && d.may && d.ai && d.allowed && !busy;
   const write = () => confirm({ title: d.summary ? "Write the summary again?" : "Summarise these notes with AI?", safe: true, action: "Send to AI", body: <>These notes and the case’s title, court and side go to an outside AI service. No papers go with them. Your own notes stay as they are.{d.summary && " The new summary takes the place of this one."}</>, run: async () => { await api(`${base}/summary`, "POST"); await reload(); } });

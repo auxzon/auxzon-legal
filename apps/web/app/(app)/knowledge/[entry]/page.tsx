@@ -4,11 +4,11 @@ import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { day, useApi } from "@/lib/api";
 import { EntryDialog, KIND } from "@/lib/knowledge";
-import { api, Badge, Head, Loading, Menu, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Head, Loading, Menu, Missing, Panel, useAction, useMe, useTools } from "@/lib/ui";
 
 export default function Entry() {
   const { entry } = useParams<{ entry: string }>(), base = `/knowledge/${entry}`, me = useMe(), router = useRouter(), { toast, confirm } = useTools(), a = useAction(), { data: d, error, reload } = useApi(base), [edit, setEdit] = useState(false);
-  if (error && !d) return <Problem>{error === "Not found." ? "This entry does not exist, or a partner has not approved it yet." : error}</Problem>;
+  if (error && !d) return <Missing>{error === "Not found." ? "This entry does not exist, or a partner has not approved it yet." : error}</Missing>;
   if (!d) return <Loading />;
   const boss = me.role === "partner", lawyer = boss || me.role === "senior" || me.role === "junior", law = d.kind === "judgment", may = boss || (lawyer && d.mine), pass = (what: "approve" | "check", done: string) => async () => { try { await api(`${base}/${what}`, "POST", { rev: d.rev }); toast(done); } finally { await reload(); } };
   const approve = () => confirm({ title: "Approve this entry?", safe: true, action: "Approve", run: pass("approve", "Approved"), body: <>Everyone in your firm will be able to read it, including people who are not on the case it came from. Approve it only if you have read all of it and it has no client’s name or details.{!!d.found.length && <> <b>It has {d.found.join(", ")}.</b></>}</> });

@@ -7,11 +7,11 @@ import { useApi } from "@/lib/api";
 import { CaseHead, noCase, useCase } from "@/lib/case";
 import { FeeNote, HOW, hours, money, MoveDialog, NoteTable, Payment, PaymentDialog, Sums, Work, WorkDialog, WorkTable } from "@/lib/fees";
 import { short } from "@/lib/hearings";
-import { api, Empty, Item, Loading, Menu, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Empty, Item, Loading, Menu, Missing, Panel, useAction, useMe, useTools } from "@/lib/ui";
 
 export default function Fees() {
   const { id } = useParams<{ id: string }>(), me = useMe(), { toast, confirm } = useTools(), a = useAction(), { data: m } = useCase(id), { data: d, error, reload } = useApi<{ lead: boolean; work: Work[]; notes?: FeeNote[]; payments?: Payment[]; sums?: any; clients?: any[] }>(`/matters/${id}/fees`), [open, setOpen] = useState<"work" | "pay" | Payment | null>(null);
-  if (error) return <Problem>{noCase(error)}</Problem>;
+  if (error) return <Missing>{noCase(error)}</Missing>;
   if (!m || !d) return <><CaseHead id={id} tab="Fees" /><Loading /></>;
   const own = !me.supportUntil, wait = d.work.filter((w) => !w.note), done = async (said: string, ok?: boolean | void) => { setOpen(null); if (ok) { await reload(); toast(said); } };
   const items = (p: Payment): Item[] => [p.note ? { label: "Hold in advance instead", icon: Undo2, run: () => { a.run(async () => { await api(`/matters/${id}/payments/${p.id}`, "PATCH", { noteId: "" }); await reload(); toast("Held in advance"); }); } } : { label: "Use for a fee note", icon: ArrowRightLeft, run: () => setOpen(p) },
