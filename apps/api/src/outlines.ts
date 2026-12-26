@@ -1,9 +1,9 @@
-export const KINDS = ["written_statement", "plaint", "affidavit", "application", "objection", "bail", "maintenance", "divorce", "submissions", "legal_notice", "reply_notice", "agreement", "opinion"] as const;
+export const KINDS = ["written_statement", "plaint", "affidavit", "application", "objection", "bail", "maintenance", "divorce", "submissions", "legal_notice", "reply_notice", "agreement", "opinion", "case_brief"] as const;
 export type DraftKind = (typeof KINDS)[number];
 export const LABEL: Record<DraftKind, string> = { written_statement: "Written statement", plaint: "Plaint", legal_notice: "Legal notice", reply_notice: "Reply notice", affidavit: "Affidavit", application: "Interim application",
-  objection: "Reply or objection", bail: "Bail application", maintenance: "Maintenance petition", divorce: "Divorce petition", submissions: "Argument notes", agreement: "Agreement", opinion: "Legal opinion" };
+  objection: "Reply or objection", bail: "Bail application", maintenance: "Maintenance petition", divorce: "Divorce petition", submissions: "Argument notes", agreement: "Agreement", opinion: "Legal opinion", case_brief: "Case brief" };
 /** Papers that do not go to a court. */
-export const OUTSIDE: readonly DraftKind[] = ["legal_notice", "reply_notice", "agreement", "opinion"];
+export const OUTSIDE: readonly DraftKind[] = ["legal_notice", "reply_notice", "agreement", "opinion", "case_brief"];
 /** These can rest on the advocate's instructions alone, before there is any dispute to put in a chronology. */
 export const ALONE: readonly DraftKind[] = ["agreement"];
 /** These answer another paper, which is given to the AI in full. */
@@ -192,6 +192,20 @@ Subject: [the matter in one line]
 8. That the opinion rests only on the papers and facts named above.
 Signature of the advocate.
 House style: write to the client in plain words. Dates as DD.MM.YYYY. Amounts as Rs. 10,00,000/-. Short paragraphs.`,
+  case_brief: `CASE BRIEF
+[Name of the case, number and court]
+For the office only. Not for the client or the court.
+1. Heading: THE CASE IN SHORT. Three or four sentences: who the parties are, what is asked for, and which side is ours.
+2. Heading: DATES THAT MATTER. The main dates in order, one in each paragraph.
+3. Heading: OUR CASE. What our client says, and the document that shows each point.
+4. Heading: THE OTHER SIDE'S CASE. What they say, and the document they rest on.
+5. Heading: WHAT IS IN DISPUTE. Each disputed fact, with both versions.
+6. Heading: WHAT THE PAPERS SHOW. What is on record for us and against us, plainly.
+7. Heading: WHAT IS MISSING. Papers, dates and facts that still have to be found.
+8. Heading: QUESTIONS OF LAW. Left for the advocate, one line for each question that the facts raise.
+9. Heading: NEXT STEPS. Left for the advocate.
+Prepared by and date.
+House style: call the parties by their role. Dates as DD.MM.YYYY. Amounts as Rs. 10,00,000/-. Short paragraphs, plain words.`,
 };
 /** What is different about these when they are written. The rest are pleadings. */
 export const ASIDE: Partial<Record<DraftKind, string>> = {
@@ -201,4 +215,5 @@ export const ASIDE: Partial<Record<DraftKind, string>> = {
   submissions: `This is argument on what is already on record. Name in the text the document and page that shows each fact. Meet the other side's best point openly. Where the argument needs a rule of law or an authority, write a gap line saying which one is needed.`,
   agreement: `This is not a court paper. Take the terms only from the instructions and the facts. Do not make up a price, a date, a period, a penalty or any other term. Where the outline needs a term that is not given, write a gap line. Each clause is a "para" line. Write it fair and clear for both parties, and write a gap line where a term may hurt our client.`,
   opinion: `This is advice to our client, not a court paper. Set out both sides, and say who says what. Facts from the "theirs" side belong in it, as what the other side says. If "record" facts go against our client, say so plainly in the document. State no rule of law, no view on who will win and no chance of success. Where the law or the opinion itself belongs, write a gap line saying which question the advocate must answer.`,
+  case_brief: `This is a note for the office, not a court paper. Set out both sides, and say who says what. If "record" facts go against our client, say so plainly in the document. State no rule of law, no view on who will win and no advice. Where the law or a next step belongs, write a gap line saying which question the advocate must answer.`,
 };

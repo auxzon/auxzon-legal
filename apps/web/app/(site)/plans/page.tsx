@@ -14,7 +14,7 @@ export default function Plans() {
     <section className="band first"><div className="in"><div className="panel flush"><div className="grid"><table><thead><tr><th>Plan</th><th>For</th><th>People</th><th>Storage</th></tr></thead><tbody>{PLANS.map(([n, f, p, s]) => <tr key={n}><td><b>{n}</b></td><td data-l="For">{f}</td><td data-l="People">{p}</td><td data-l="Storage">{s}</td></tr>)}</tbody></table></div></div>
       <p className="under">Every plan has every feature. The amount of AI work each month differs by plan.</p></div></section>
     <section className="band"><div className="in rows"><h2>What it costs</h2><div><p>We have not set prices yet. We will set them after advocates have used it, and tell you before your trial ends. Nothing is charged by itself.</p>{mail && <p>Questions? Write to <a href={`mailto:${mail}`}>{mail}</a>.</p>}</div></div></section>
-    <section className="band"><div className="in rows"><h2>When a trial or plan ends</h2><ul className="points"><li>Nothing is deleted.</li><li>You can still open, search, download and delete everything, and keep hearing dates up to date.</li><li>New cases, papers, drafts, tasks and AI work stop until a plan is chosen.</li></ul></div></section>
+    <section className="band"><div className="in rows"><h2>When a trial or plan ends</h2><ul className="points"><li>Nothing is deleted.</li><li>You can still open, search, download and delete everything, and keep hearing and filing dates up to date.</li><li>New cases, papers, drafts, tasks and AI work stop until a plan is chosen.</li></ul></div></section>
     <Start title="Not sure yet?">Open an account and look through the sample case first.</Start>
   </>;
 }

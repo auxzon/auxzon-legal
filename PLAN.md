@@ -57,13 +57,13 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 
 | Module | Built | Missing |
 | --- | --- | --- |
-| Case intelligence | Upload, chronology, parties, disputes, points to check, questions with sources | Type of case |
-| Drafting | 13 kinds, own formats, versions, comments, approval, list of all drafts, check of a draft made elsewhere | Outlines read by advocates of each field |
+| Case intelligence | Upload, chronology, parties, disputes, points to check, questions with sources, type of case | |
+| Drafting | 14 kinds, own formats, versions, comments, approval, list of all drafts, check of a draft made elsewhere | Outlines read by advocates of each field |
 | Legal research | Library of judgments and Acts, search, research answers with three labels, citation check, list of judgments a draft names | A licensed source of judgments, search by meaning, old and new criminal laws side by side |
 | Document intelligence | Reading scans, text beside the page, search, summary and type of each paper, comparing two papers, clause review of agreements | |
 | Case strategy | Points to check, contradictions, missing papers, strengths and weaknesses, evidence gaps, likely arguments against, questions for witnesses, points of law to check | |
 | Clients | Contacts, conflict check, updates, notes of calls and meetings with an AI summary, time, expenses, fee notes, payments | Tax on fee notes, after an accountant has said what is needed |
-| Courts and hearings | Calendar, results, reminders, reading orders | Filing deadlines, cause list from a permitted source |
+| Courts and hearings | Calendar, results, reminders, reading orders, filing deadlines confirmed by an advocate | Usual periods checked by an advocate, cause list from a permitted source |
 | Juniors and interns | Tasks, handing in, review | Case brief and judgment summary as a starting point |
 | Knowledge base | Paragraphs, checklists, research, judgments, approval | |
 | Malayalam and English | Reads both, writes to clients in both, translates papers for reading, dictation without a service behind it | A speech service, translations judged by advocates, Malayalam help and interface |
@@ -205,7 +205,8 @@ No real client paper goes in before this is complete.
 - [x] Choosing a plan, monthly payment, renewals, failed payments, cancellation with full export and GST invoices, against a stand-in for the payment company
 - [ ] A real Indian payment company: UPI Autopay and cards. Needs a contract, prices and our GST registration
 - [ ] Accountant checks the invoice, tax rate, service code and reporting
-- [ ] Refunds and credit notes, bank transfer for firms, yearly plans, extra places
+- [x] Refunds and credit notes, yearly plans, extra places
+- [ ] Bank transfer for firms
 - [x] For us: each firm's AI use and cost, without case content
 - [x] System health page for our own team: each part, background work and the last backup
 - [x] Sample case that a new firm can add in one click

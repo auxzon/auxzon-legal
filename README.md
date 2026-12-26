@@ -25,11 +25,11 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Strategy | Strengths and weaknesses, the other side's arguments, gaps in the evidence, questions for witnesses and points of law to check, seen from our side. An advocate accepts, edits or rejects each one. Export to Word |
 | Ask | Questions in English or Malayalam, answered only from the case's own papers with a checked source for each fact. Answers are kept for the people on the case |
 | Search | Finds pages by their words, in English or Malayalam, without AI |
-| Drafts | Thirteen kinds in the firm's own format, from accepted entries only: written statement, plaint, affidavit, interim application, reply or objection, bail application, maintenance and divorce petitions, argument notes, notices, agreement and legal opinion. Sources for each paragraph, gaps marked, every version kept, comparison, comments, approval by a named advocate, export to Word and PDF |
+| Drafts | Fourteen kinds in the firm's own format, from accepted entries only: written statement, plaint, affidavit, interim application, reply or objection, bail application, maintenance and divorce petitions, argument notes, notices, agreement, legal opinion and case brief. Sources for each paragraph, gaps marked, every version kept, comparison, comments, approval by a named advocate, export to Word and PDF |
 | Formats | The firm's own formats from Word files, with letterhead, footer, font and margins. A partner approves each one before it is used |
 | AI control | Off for each case until a partner or senior allows it. Any paper can be kept from AI |
 | Clients | Contact details, the cases they are on, and a conflict check over the whole firm that also finds other spellings of a name |
-| Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before |
+| Calendar | Hearings by month and day, a list to print, results with the next date, past dates with no result, and an email the evening before. Filing deadlines, entered as a date or counted from one, that count for reminders only after an advocate confirms exactly that date |
 | Reading orders | AI suggests the next date and the court's directions from an order, each with its quote. A person confirms them before they reach the calendar |
 | Paper review | A summary and a type for each paper, a review of an agreement's clauses, and a word-for-word comparison of two papers. An advocate marks the AI's work as checked |
 | Storage | 5 GB on trial, 50 GB for a single advocate, 200 GB for a professional plan and 1,000 GB for a firm. Partners see how much is used |
@@ -39,7 +39,7 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Check of a draft | A draft written elsewhere, compared with the accepted entries and the paper it answers: what differs, what nothing supports, what may hurt the client, what is left out, and the judgments it names |
 | Sample case | An invented case with papers, chronology, answer, draft, dates and a task, to look around without real papers or AI. Added in one click and deleted at once |
 | Judgments cited | Each draft lists the judgments it names. All are "Not verified" until an advocate says where they read them. Answers and chronology entries that name one carry the same mark. Beside each, the app says whether the firm's library has it, and on which page the quoted words are |
-| Judgments and Acts | The firm's own law library: files with court, date, citation, subject and later treatment, checked against their source by a partner or senior. Search by name, court, year, citation or the words inside, in English or Malayalam. It starts empty |
+| Judgments and Acts | The firm's own law library: files with court, date, citation, subject and later treatment, checked against their source by a partner or senior. Search by name, court, year, citation or the words inside, in English or Malayalam. A summary of one judgment by AI, with the page for each line, marked unchecked until an advocate checks it. It starts empty |
 | Legal research | Questions of law answered by AI only from that library, with the passage and page for each point and three labels: verified authority, AI analysis, unverified lead |
 | Translation | A paper from Malayalam to English or back, page by page beside the original. The app points out figures that differ, and an advocate checks each page. Unofficial, and marked so |
 | Dictation | Speaking into the notes of a meeting, a hearing result, a task or the instructions for a draft. **No speech service is connected yet**, so the button is hidden |
@@ -395,7 +395,9 @@ The check opens every file and key and verifies every activity log. After a rest
 - When a payment fails, partners get an email and have a week after the paid month before new work stops. A cancelled plan works to the end of the month that is paid for, and nothing is deleted.
 - A firm has to cancel before it can delete its account. Its invoices stay, because tax law asks us to keep them. They are also in the firm's download of everything.
 
-A real payment company goes in as one class with three methods, `Pay` in `src/billing.ts`. Before that is switched on: a contract with the company, prices, our GST registration, and an accountant's check of the tax rate, the service code, the invoice and what has to be reported. Refunds, credit notes, yearly plans, bank transfer and extra places are not built.
+A real payment company goes in as one class with four methods, `Pay` in `src/billing.ts`. Before that is switched on: a contract with the company, prices, our GST registration, and an accountant's check of the tax rate, the service code, the invoice and what has to be reported. Bank transfer is not built.
+
+Yearly plans and extra places are offered only when `YEAR_MONTHS` and `PRICE_PLACE` are set. When a firm changes its plan, the older one ends and the money for its unused days is put on the All firms page. Nothing goes back by itself: one of our own team sends or drops it, with a fresh code. A credit note is made only when the payment company reports that the money went back, and refunds can never add up to more than the invoice.
 
 ## AI usage and allowance
 

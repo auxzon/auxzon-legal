@@ -27,7 +27,7 @@ export class SampleController {
       for (const d of docs) { const file = await paperPdf(d.title, d.pages); stored.push({ file, key: await this.vault.put(place(d.uuid), file) }); }
       await this.db.as(me, async (q) => {
         const s = SAMPLE.matter, [{ today }] = await q("select today_india()::text as today") as [{ today: string }];
-        await q("insert into matters (id, firm_id, created_by, title, case_number, court, side, about, sample) values ($1,$2,$3,$4,$5,$6,$7,$8,true)", [m, me.firmId, me.userId, `Sample case: ${s.title}`, s.number, s.court, s.side, `${s.about}\n\nEvery person, paper and number here is invented.`]);
+        await q("insert into matters (id, firm_id, created_by, title, case_number, court, side, about, kind, sample) values ($1,$2,$3,$4,$5,$6,$7,$8,'Civil suit',true)", [m, me.firmId, me.userId, `Sample case: ${s.title}`, s.number, s.court, s.side, `${s.about}\n\nEvery person, paper and number here is invented.`]);
         await q("update matters set ai_allowed = true where id = $1", [m]); // the papers are invented, so nobody's agreement is needed
         for (const [i, d] of docs.entries()) {
           const { file, key } = stored[i]!, name = `${d.title.replace(/[\\/]/g, "-")}.pdf`;

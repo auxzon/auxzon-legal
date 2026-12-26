@@ -113,8 +113,12 @@ export class Reminders implements OnApplicationBootstrap, BeforeApplicationShutd
     const day = hour >= 18 ? plus(today, 1) : today;
     for (let r; ([r] = await this.db.anyone((q) => q("select * from claim_reminder($1)", [day]))), r;) try {
       // Emails are easily read by others: no case, court or name.
-      await this.mail.send(r.email, r.hearings ? `${count(r.hearings)} on ${full(day)}` : `${count(r.week)} on ${full(plus(day, 6))}`, [
+      const file = (n: number) => (n === 1 ? "1 filing" : `${n} filings`), on = (n: number) => full(plus(day, n)), filings = r.missed + r.due + r.due3 + r.due7;
+      const about = [r.hearings && `${count(r.hearings)} on ${full(day)}`, (r.due && `${file(r.due)} due on ${on(0)}`) || (r.missed && `${file(r.missed)} not marked as done`) || (r.due3 && `${file(r.due3)} due on ${on(2)}`) || (r.due7 && `${file(r.due7)} due on ${on(6)}`)].filter(Boolean).join(", ");
+      await this.mail.send(r.email, about || (r.week ? `${count(r.week)} on ${on(6)}` : "Filing dates to confirm"), [
         r.hearings && `You have ${count(r.hearings)} on ${full(day)}${r.first_at ? `, the first at ${r.first_at.slice(0, 5)}` : ""}.`, r.week && `A week ahead, on ${full(plus(day, 6))}, you have ${count(r.week)}.`,
+        filings > 0 && [r.missed && `${file(r.missed)} due on ${on(-1)} and not marked as filed.`, r.due && `${file(r.due)} due on ${on(0)}.`, r.due3 && `${file(r.due3)} due on ${on(2)}.`, r.due7 && `${file(r.due7)} due on ${on(6)}.`].filter(Boolean).join("\n"),
+        r.loose && `${r.loose === 1 ? "1 filing date" : `${r.loose} filing dates`} within a week or just passed: no advocate has confirmed ${r.loose === 1 ? "it" : "them"} yet. Check, and confirm or correct.`,
         `See the list:\n${this.mail.page(`/calendar?day=${r.hearings ? day : plus(day, 6)}`)}`, "Check the court's own cause list too. You can turn these emails off under Your account."].filter(Boolean).join("\n\n"));
       await this.db.anyone((q) => q("select reminder_sent($1, $2)", [r.user_id, day]));
     } catch (e: any) { this.alerts.raise("reminders", `A hearing reminder could not be sent: ${e.message}. It is tried again.`); }

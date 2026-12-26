@@ -4,6 +4,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { day, plural, useApi, working } from "@/lib/api";
 import { Book, BookDialog, Checked, force, onDay } from "@/lib/library";
+import { Digest } from "@/lib/digest";
 import { api, Badge, Head, Loading, Menu, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
 import { blank, marked, Pager, Picture } from "@/lib/viewer";
 
@@ -29,6 +30,7 @@ function Item() {
     {!d.checker && !busy && d.pages > 0 && <p className="note warnish">{lead ? "Nobody has compared this file with its source. Until you check it, only partners, senior advocates and the person who added it can see it." : "Only you, partners and senior advocates can see this until one of them checks it."}</p>}
     {!d.list.length && (busy ? <Loading rows={3} /> : <div className="note bad"><p>{d.job?.message || "This file could not be read."}</p>{may && <p style={{ marginTop: 10 }}><button disabled={a.busy} onClick={read}><RotateCcw size={16} />Try reading it again</button></p>}</div>)}
     {here && <div className={picture ? "viewer" : "viewer one"}><Pager n={n} pages={d.list} go={(p) => router.replace(`/library/${item}?page=${p}`, { scroll: false })} />{picture && <Picture key={n} src={`/api${base}/pages/${n}/picture`} n={n} />}<Words key={`${n}-${here.how}-${from}`} base={base} n={n} from={from} /></div>}
+    {!act && d.pages > 0 && <Digest item={item} ai={d.ai} ready={d.pages > d.unread} />}
     <Panel title="Details"><dl className="facts wide-facts">{([["Subject", d.subject], ["Where the file is from", d.source], ["Added by", `${d.by}, ${day(d.at)}`], ["Checked by", d.checker && `${d.checker}, ${day(d.checkedAt!)}`]] as [string, string | null][]).filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></Panel>
     {edit && <BookDialog old={d} onClose={async (x) => { setEdit(false); if (x) { await reload(); toast("Saved. It has to be checked again."); } }} />}
   </>;

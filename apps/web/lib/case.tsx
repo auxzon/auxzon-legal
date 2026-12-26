@@ -1,11 +1,11 @@
 "use client";
-import { CalendarDays, Contact, FilePen, FolderOpen, LayoutGrid, Lightbulb, ListChecks, ListOrdered, Lock, Scale, Search, Sparkles, Wallet } from "lucide-react";
+import { CalendarClock, CalendarDays, Contact, FilePen, FolderOpen, LayoutGrid, Lightbulb, ListChecks, ListOrdered, Lock, Scale, Search, Sparkles, Wallet } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, plural, toSignIn } from "./api";
 import { local } from "./hearings";
-import { Badge, Head, useAction, useMe, useTools } from "./ui";
+import { Badge, Head, Select, useAction, useMe, useTools } from "./ui";
 
 /* The case someone is working in, shared by its header and its pages, so that the header stays in place from tab to tab.
    Held in memory only, for one case at a time. Every page still asks the server, which decides who may see it. */
@@ -22,6 +22,9 @@ export function useCase(id: string) {
   useEffect(() => { if (flight?.id === id) return; const f = { id, p: load(id).finally(() => { if (flight === f) flight = null; }) }; flight = f; }, [id]);
   return h.id === id ? { data: h.m, error: h.error, reload } : { data: undefined, error: "", reload };
 }
+/** The same list as CASE_TYPES in the API. */
+export const CASE_TYPES = ["Civil suit", "Property", "Rent control", "Family", "Criminal", "Bail", "Cheque case", "Motor accident", "Consumer", "Labour and service", "Writ petition", "Company and commercial", "Arbitration", "Appeal or revision", "Execution", "Other"];
+export const CaseType = ({ value }: { value?: string }) => <Select label="Type of case" name="kind" defaultValue={value ?? ""}><option value="">Not chosen</option>{CASE_TYPES.map((t) => <option key={t}>{t}</option>)}</Select>;
 export const noCase = (error: string) => (error === "Not found." ? "This case does not exist, or you are not assigned to it." : error);
 const near = (d: string, today: string) => { const n = Math.round((+local(d) - +local(today)) / 864e5); return n === 0 ? "today" : n === 1 ? "tomorrow" : local(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: d.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric" }); };
 
@@ -34,7 +37,7 @@ export function CaseHead({ id, tab, children }: { id: string; tab: string; child
   if (!m) return error ? null : <div className="head-wait" aria-hidden="true"><i /><i /></div>;
   const tabs: [string, string, typeof Lock, number?][] = [["", "Overview", LayoutGrid], ["/documents", "Documents", FolderOpen, m.documents.length], ["/chronology", "Chronology", ListOrdered], ["/strategy", "Strategy", Lightbulb], ["/ask", "Ask", Sparkles], ["/drafts", "Drafts", FilePen, m.drafts], ["/hearings", "Hearings", CalendarDays], ["/tasks", "Tasks", ListChecks, m.tasks], ["/contact", "Client", Contact], ["/fees", "Fees", Wallet], ["/search", "Search", Search]];
   return <div className="casehead"><Head title={m.title} silent icon={<span className="tile" aria-hidden="true"><Scale size={22} /></span>} crumbs={[["/cases", "Cases"]]} tags={<>{m.sample && <Badge tone="info">Sample</Badge>}{m.restricted && <Badge><Lock size={12} />Restricted</Badge>}<Badge tone={m.status === "open" ? "good" : "plain"}>{m.status === "open" ? "Open" : "Closed"}</Badge></>}
-    sub={<span className="dots">{[m.case_number, m.court].filter(Boolean).map((x: string) => <span key={x}>{x}</span>)}{m.next && m.status === "open" && <Link href={`${base}/hearings`}><CalendarDays size={14} aria-hidden="true" />Next hearing {near(m.next.date, m.today)}</Link>}</span>}>{children}</Head>
+    sub={<span className="dots">{[m.kind, m.case_number, m.court].filter(Boolean).map((x: string) => <span key={x}>{x}</span>)}{m.next && m.status === "open" && <Link href={`${base}/hearings`}><CalendarDays size={14} aria-hidden="true" />Next hearing {near(m.next.date, m.today)}</Link>}{m.filing && m.status === "open" && <Link href={`${base}/hearings`}><CalendarClock size={14} aria-hidden="true" />{m.filing.what} due {near(m.filing.date, m.today)}{!m.filing.sure && ", to be confirmed"}</Link>}</span>}>{children}</Head>
     <nav ref={nav} className="tabs" aria-label="Parts of this case">{tabs.map(([href, label, Icon, n]) => <Link key={label} href={base + href} aria-current={at === base + href || (href && at.startsWith(base + href + "/")) || (href === "/contact" && at.startsWith(base + "/updates")) ? "page" : undefined}><Icon size={16} aria-hidden="true" />{label}{!!n && <span>{n}</span>}</Link>)}</nav></div>;
 }
 

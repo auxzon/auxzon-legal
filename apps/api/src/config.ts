@@ -47,6 +47,10 @@ const schema = z.object({
   PRICE_SOLO: z.preprocess(blank, z.coerce.number().int().min(1).max(1_000_000).optional()),
   PRICE_PROFESSIONAL: z.preprocess(blank, z.coerce.number().int().min(1).max(1_000_000).optional()),
   PRICE_FIRM: z.preprocess(blank, z.coerce.number().int().min(1).max(1_000_000).optional()),
+  // Optional. How many months a year costs, such as 10. Without it nobody is offered a year.
+  YEAR_MONTHS: z.preprocess(blank, z.coerce.number().min(1).max(12).optional()),
+  // Optional. Rupees a month for one more person than a plan has. Without it nobody is offered extra places.
+  PRICE_PLACE: z.preprocess(blank, z.coerce.number().int().min(1).max(1_000_000).optional()),
   SELLER_NAME: z.preprocess(blank, z.string().max(200).optional()),
   SELLER_ADDRESS: z.preprocess(blank, z.string().max(500).optional()),
   SELLER_GSTIN: z.preprocess(blank, z.string().refine(gstin, "is not a correct GSTIN").optional()),

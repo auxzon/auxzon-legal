@@ -4,7 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { day, moment, plural, reading, ROLE, Role, useApi, working } from "@/lib/api";
-import { CaseHead, noCase, useCase, useUpload } from "@/lib/case";
+import { CaseHead, CaseType, noCase, useCase, useUpload } from "@/lib/case";
 import { ClientFields, NameDialog } from "@/lib/conflict";
 import { DateBox, long } from "@/lib/hearings";
 import { Task, TaskList } from "@/lib/tasks";
@@ -18,7 +18,7 @@ export default function Case() {
   if (!m) return error ? <Problem>{noCase(error)}</Problem> : <><CaseHead id={id} tab="Overview" /><Loading /></>;
   const others = team?.people.filter((p: any) => p.active && !m.people.some((x: any) => x.id === p.id)) ?? [];
   const known = clients?.filter((c) => !m.parties.some((p: any) => p.client_id === c.id)) ?? [], added = async (ok?: string) => { setOpen(null); if (ok) { await Promise.all([reload(), listed()]); toast("Added to the case"); } };
-  const facts = [["Case number", m.case_number], ["Court", m.court], ["We act for", m.side], ["Opened here", day(m.created_at)]];
+  const facts = [["Type of case", m.kind], ["Case number", m.case_number], ["Court", m.court], ["We act for", m.side], ["Opened here", day(m.created_at)]];
   const unread = m.documents.reduce((n: number, d: any) => n + d.unread, 0), check = m.documents.reduce((n: number, d: any) => n + d.unchecked, 0), failed = m.documents.filter((d: any) => !d.pages && d.job?.status === "failed").length, todo = tasks?.filter((t) => t.status !== "approved") ?? [];
   // Papers, then what happened, what to make of it, and the first draft. Each step says what is left to do in it.
   const steps: [string, typeof Scale, string, number, string, string, "warn" | "good" | "", string][] = [
@@ -40,6 +40,7 @@ export default function Case() {
         <Panel title="Next hearing" action={<Link className="more" href={`/cases/${id}/hearings`}>All hearings<ChevronRight size={16} /></Link>} flush>
           {m.next ? <ul className="list agenda"><li><Link href={`/cases/${id}/hearings`}><DateBox date={m.next.date} today={m.today} /><span><b>{m.next.purpose || "Hearing"}</b><small>{[long(m.next.date), m.next.time, m.next.place].filter(Boolean).join(", ")}</small></span></Link></li></ul> : <p className="soft pad">{m.status === "open" ? "No date ahead. Add the next date so that it is on the calendar and in the reminders." : "This case is closed."}</p>}
           {m.owed > 0 && !me.supportUntil && <p className="strip"><Link href={`/cases/${id}/hearings`}>{plural(m.owed, "past date")} with no result entered</Link></p>}</Panel>
+        {m.filing && m.status === "open" && <Panel title="Next filing date" action={<Link className="more" href={`/cases/${id}/hearings`}>All filing dates<ChevronRight size={16} /></Link>} flush><ul className="list agenda"><li><Link href={`/cases/${id}/hearings`}><DateBox date={m.filing.date} today={m.today} /><span><b>{m.filing.what}</b><small>{long(m.filing.date)}</small></span>{m.filing.date < m.today ? <Badge tone="bad">Past</Badge> : !m.filing.sure && <Badge tone="warn">To be confirmed</Badge>}</Link></li></ul></Panel>}
         {!me.supportUntil && <Panel title="Open tasks" action={<Link className="more" href={`/cases/${id}/tasks`}>All tasks<ChevronRight size={16} /></Link>} flush>{!tasks ? <Loading rows={2} /> : todo.length ? <TaskList list={todo.slice(0, 5)} inCase /> : <p className="soft pad">No open tasks on this case.</p>}</Panel>}
         <Panel title="Latest documents" action={<Link className="more" href={`/cases/${id}/documents`}>All documents<ChevronRight size={16} /></Link>} flush>{m.documents.length ? <ul className="list">{m.documents.slice(-5).reverse().map((d: any) => { const r = reading(d); return <li key={d.id}><Link href={`/cases/${id}/documents/${d.id}`}><span><b>{d.title}</b><small>{d.pages ? plural(d.pages, "page") + ", " : ""}added {day(d.created_at)} by {d.uploaded_by}</small></span><Badge tone={r.tone} busy={working(d.job)}>{r.label}</Badge></Link></li>; })}</ul>
           : <Empty icon={FolderOpen} title="No documents yet"><p>Add the case papers to begin. PDF, Word, text or photos.</p>{up.may && <button disabled={up.busy} onClick={up.choose}><CloudUpload size={16} />Choose files</button>}</Empty>}</Panel>
@@ -65,7 +66,7 @@ export default function Case() {
     </div>
     {open === "edit" && <Dialog title="Edit case details" onClose={() => setOpen(null)}><Form label="Save changes" onCancel={() => setOpen(null)} onDone={() => { setOpen(null); toast("Case details saved"); }} submit={async (v) => { await api(`/matters/${id}`, "PATCH", { ...v, restricted: v.restricted === "on" }); await reload(); }}>
       <div className="two"><Field wide label="Name of the case" name="title" defaultValue={m.title} maxLength={300} /><Field label="Case number" name="caseNumber" optional defaultValue={m.case_number} maxLength={100} /><Field label="We act for" name="side" optional defaultValue={m.side} maxLength={100} />
-        <Field label="Court" name="court" optional defaultValue={m.court} maxLength={200} /><Select label="Status" name="status" defaultValue={m.status}><option value="open">Open</option><option value="closed">Closed</option></Select>
+        <Field label="Court" name="court" optional defaultValue={m.court} maxLength={200} /><CaseType value={m.kind} /><Select label="Status" name="status" defaultValue={m.status}><option value="open">Open</option><option value="closed">Closed</option></Select>
         <label className="field wide"><span>What the case is about<em> (optional)</em></span><textarea name="about" rows={4} maxLength={5000} defaultValue={m.about} /></label></div>
       <label className="switch"><input type="checkbox" role="switch" name="restricted" defaultChecked={m.restricted} /><span>Restricted<small>Only the people on this case can see it. Other partners cannot.</small></span></label>
     </Form></Dialog>}

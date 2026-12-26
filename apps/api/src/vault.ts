@@ -43,6 +43,8 @@ export class Vault {
   openTerm(firm: string, id: string, body: Buffer) { return this.master.open(body, `${firm}#term/${id}`).toString("utf8"); }
 
   sealResearch(firm: string, id: string, text: string, answer = false) { return this.master.seal(Buffer.from(text), `${firm}#research/${id}${answer ? "/answer" : ""}`); }
+  sealDigest(firm: string, id: string, text: string) { return this.master.seal(Buffer.from(text), `${firm}#digest/${id}`); }
+  openDigest(firm: string, id: string, body: Buffer) { return this.master.open(body, `${firm}#digest/${id}`).toString("utf8"); }
   openResearch(firm: string, id: string, body: Buffer, answer = false) { return this.master.open(body, `${firm}#research/${id}${answer ? "/answer" : ""}`).toString("utf8"); }
 
   sealLook(firm: string, id: string, text: string) { return this.master.seal(Buffer.from(text), `${firm}#look/${id}`); }
