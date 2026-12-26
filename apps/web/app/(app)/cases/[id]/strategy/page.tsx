@@ -40,7 +40,7 @@ export default function Strategy() {
   const group = (type: Type) => { const l = list(type); return l.length ? <ul>{l.map(row)}</ul> : none(type); }, asks = list("Question"), who = [...new Set(asks.map((e) => `${e.body.basis}/${e.body.role || ""}`))].sort((x, y) => y.localeCompare(x));
   return <>
     <CaseHead id={id} tab="Strategy">
-      {items.length > 0 && <button onClick={() => setOpen("word")}><Download size={16} />Export to Word</button>}
+      {items.length > 0 && me.mayDownload && <button onClick={() => setOpen("word")}><Download size={16} />Export to Word</button>}
       {lawyer && c.ai && c.ai_allowed && c.side && <button className={items.length ? "ai" : "primary"} disabled={busy || a.busy || !c.ready} onClick={run}><Sparkles size={16} />{items.length ? "Run AI again" : "Make with AI"}</button>}
     </CaseHead>
     {a.note}

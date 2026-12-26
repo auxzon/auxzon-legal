@@ -9,7 +9,7 @@ import { Ai, AI } from "./ai";
 import { TYPES } from "./analysis";
 import { sha256 } from "./crypto";
 import { audit, Db, Q } from "./db";
-import { id, Me, parse, Roles, Session } from "./http";
+import { id, Me, parse, Roles, Session, Takes } from "./http";
 import { Jobs } from "./jobs";
 import { Scanner } from "./scan";
 import { Vault } from "./vault";
@@ -185,7 +185,7 @@ export class DocumentsController {
     return { id: d };
   }
 
-  @Get(":doc/file")
+  @Takes() @Get(":doc/file")
   async download(@Me() me: Session, @Param("id") m: string, @Param("doc") d: string, @Res() res: Response) {
     const r = await this.db.as(me, async (q) => {
       const [r] = await q("select filename, mime, file_key from documents where id = $1 and matter_id = $2", [id(d), id(m)]);

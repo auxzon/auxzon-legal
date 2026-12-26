@@ -8,7 +8,7 @@ import { sendWord, SOURCES, standing } from "./chronology";
 import { cited } from "./citations";
 import { audit, Db, Q } from "./db";
 import { Findings } from "./findings";
-import { id, Me, parse, Roles, Session } from "./http";
+import { id, Me, parse, Roles, Session, Takes } from "./http";
 import { Jobs } from "./jobs";
 import { spend } from "./usage";
 import { strategyNote } from "./word";
@@ -79,7 +79,7 @@ export class StrategyController {
   }
 
   /** A note for the office. Rejected points are never in it. */
-  @Get("word")
+  @Takes() @Get("word")
   async word(@Me() me: Session, @Param("id") m: string, @Query("unreviewed") unreviewed: string, @Res() res: Response) {
     const { c, items } = await this.db.as(me, async (q) => {
       const c = await this.matter(q, m), items = (await this.findings.load(q, me, m, KIND)).filter((i) => i.state === "accepted" || (i.state === "new" && unreviewed === "1"));

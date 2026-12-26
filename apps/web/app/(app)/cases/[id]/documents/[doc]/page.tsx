@@ -32,7 +32,7 @@ function Paper() {
     <Head title={d.title} crumbs={[["/cases", "Cases"], [`/cases/${id}`, d.matter]]} tags={<>{d.type && <Badge>{d.type}</Badge>}<Badge tone={r.tone} busy={busy}>{r.label}</Badge>{d.do_not_quote && <Badge>Do not quote</Badge>}{d.no_ai && <Badge>Kept from AI</Badge>}{d.own_draft && <Badge>Our draft</Badge>}</>} sub={r.note}>
       {d.ai && d.ai_allowed && !d.no_ai && lawyer && !me.supportUntil && d.pages.length > unread && !d.own_draft && ["", "Order", "Judgment", "Court process", "Other"].includes(d.type) && <button className="ai" disabled={busy || a.busy} title="AI looks for the next date and directions in this order" onClick={() => a.run(async () => { await api(base + "/order", "POST"); router.push(`/cases/${id}/hearings`); })}><CalendarSearch size={16} />Read as an order</button>}
       <Link className="button" href={`/cases/${id}/documents/compare?a=${doc}&b=`}><GitCompareArrows size={16} />Compare</Link>
-      <a className="button" href={`/api${base}/file`}><Download size={16} />Download</a>
+      {me.mayDownload && <a className="button" href={`/api${base}/file`}><Download size={16} />Download</a>}
       {ai && unread > 0 && <button className="ai" disabled={busy || a.busy} onClick={() => a.run(() => read())}><Sparkles size={16} />Read {plural(unread, "page")} with AI</button>}
     </Head>
     {a.note}

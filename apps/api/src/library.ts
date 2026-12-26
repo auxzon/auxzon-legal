@@ -8,7 +8,7 @@ import { Ai, AI } from "./ai";
 import { About, Authorities, Item } from "./authorities";
 import { sha256 } from "./crypto";
 import { audit, Db, Q } from "./db";
-import { id, Me, parse, Roles, Session } from "./http";
+import { id, Me, parse, Roles, Session, Takes } from "./http";
 import { Jobs } from "./jobs";
 import { Few, LIMIT, nameOf, NO_ROOM, sniff, WRONG_TYPE } from "./matters";
 import { find } from "./quotes";
@@ -139,7 +139,7 @@ export class LibraryController {
     let jpeg: Buffer; try { jpeg = await this.reader.picture(r.mime, await this.vault.get(this.shelf.place(me.firmId, x), r.key), page(n)); } catch (e) { if (e instanceof Plain) throw new BadRequestException(e.message); throw e; }
     res.set({ "Content-Type": "image/jpeg", "Cache-Control": "no-store" }).end(jpeg);
   }
-  @Get(":x/file")
+  @Takes() @Get(":x/file")
   async download(@Me() me: Session, @Param("x") x: string, @Res() res: Response) {
     const r = await this.db.as(me, async (q) => { const r = await this.one(q, me, x); await audit(q, me, "library.opened", { entityId: x, detail: this.named(r) }); return r; }), data = await this.vault.get(this.shelf.place(me.firmId, x), r.key);
     res.set({ "Content-Type": r.mime, "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(r.filename).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16))}`, "Cache-Control": "no-store" }).end(data);

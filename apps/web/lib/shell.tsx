@@ -11,11 +11,11 @@ import { Ask, Avatar, Confirm, Empty, Head, Loading, Mark, mayLeave, Me, Menu, P
 
 /** The signed-in frame. It stays in place while pages change inside it. */
 export function Shell({ children }: { children: ReactNode }) {
-  const { data: me, error } = useApi<User>("/auth/me"), path = usePathname(), router = useRouter(), [open, setOpen] = useState(false), [ask, setAsk] = useState<Ask | null>(null), [said, setSaid] = useState(""), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const { data: me, error, reload } = useApi<User>("/auth/me"), path = usePathname(), router = useRouter(), [open, setOpen] = useState(false), [ask, setAsk] = useState<Ask | null>(null), [said, setSaid] = useState(""), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => { if (me && !me.twoStepDone) toSignIn("/two-step"); }, [me]);
   useEffect(() => setOpen(false), [path]);
   const toast = useCallback((m: string) => { setSaid(m); clearTimeout(timer.current); timer.current = setTimeout(() => setSaid(""), 4500); }, []);
-  const tools = useMemo(() => ({ toast, confirm: setAsk }), [toast]);
+  const tools = useMemo(() => ({ toast, confirm: setAsk, refresh: reload }), [toast, reload]);
   // How much waits, beside its page in the menu. Asked again when the page changes, at most twice a minute.
   const [finding, setFinding] = useState(false), [due, setDue] = useState<Record<string, number>>({}), last = useRef(0), own = !!me?.twoStepDone && !me.supportUntil;
   useEffect(() => {

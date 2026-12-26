@@ -9,7 +9,7 @@ import { LINES } from "./analysis";
 import { cited, cites, print, same, standing } from "./citations";
 import { audit, Db, Q } from "./db";
 import { DraftRow, Findings, Item } from "./findings";
-import { id, Me, parse, Roles, Session } from "./http";
+import { id, Me, parse, Roles, Session, Takes } from "./http";
 import { Jobs } from "./jobs";
 import { spend } from "./usage";
 import { LOOK } from "./look";
@@ -310,8 +310,8 @@ export class DraftsController {
     });
   }
 
-  @Get(":d/word") word(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Query("v") v: string, @Query("notes") notes: string, @Res() res: Response) { return this.file("docx", me, m, d, v, notes, res); }
-  @Throttle({ default: { limit: 20, ttl: 60_000 } }) @Get(":d/pdf") pdf(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Query("v") v: string, @Query("notes") notes: string, @Res() res: Response) { return this.file("pdf", me, m, d, v, notes, res); }
+  @Takes() @Get(":d/word") word(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Query("v") v: string, @Query("notes") notes: string, @Res() res: Response) { return this.file("docx", me, m, d, v, notes, res); }
+  @Throttle({ default: { limit: 20, ttl: 60_000 } }) @Takes() @Get(":d/pdf") pdf(@Me() me: Session, @Param("id") m: string, @Param("d") d: string, @Query("v") v: string, @Query("notes") notes: string, @Res() res: Response) { return this.file("pdf", me, m, d, v, notes, res); }
   private async file(type: "docx" | "pdf", me: Session, m: string, d: string, want: string, notes: string, res: Response) {
     const { lines, by, look, name } = await this.db.as(me, async (q) => {
       const c = await this.matter(q, m), x = await this.draft(q, m, d);

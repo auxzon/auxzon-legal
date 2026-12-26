@@ -239,3 +239,6 @@ fieldset:is(.span, .lines) legend { margin-left: 0; }
 .link { min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--blue); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; } .link:hover { background: none; }
 .both .words + .words { border-left: 1px solid var(--line); } .words .note ul { margin: 0; padding: 0; } .bar > .seg { align-self: center; } .unofficial { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; } .unofficial p { margin: 0; } .more-words { font-size: 13px; margin: 14px 0 0; } .both .words .desk { border: 0; padding: 0; }
 @media (max-width: 640px) { .both .words + .words { border-left: 0; border-top: 1px solid var(--line); } .link { min-height: 24px; } }
+.devices li > svg { flex: none; color: var(--soft); } .devices + .pad { margin: 0; border-top: 1px solid var(--line); font-size: 13px; }
+.me + .facts { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px 20px; }
+@media (max-width: 640px) { .devices li > svg { display: none; } }

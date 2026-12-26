@@ -67,7 +67,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 | Juniors and interns | Tasks, handing in, review | Case brief and judgment summary as a starting point |
 | Knowledge base | Paragraphs, checklists, research, judgments, approval | |
 | Malayalam and English | Reads both, writes to clients in both, translates papers for reading, dictation without a service behind it | A speech service, translations judged by advocates, Malayalam help and interface |
-| Platform | Roles, activity log, export, deletion, plans, health page, notifications | Signed-in devices, profile, passkeys, download permission |
+| Platform | Roles, activity log, export, deletion, plans, health page, notifications, signed-in devices, profile, download permission | Passkeys |
 
 **Build order**
 
@@ -78,7 +78,7 @@ Checked against the code on 25 December 2026. The order below comes before hosti
 - [x] More kinds of draft, and analysis of an existing draft
 - [x] Consultation notes, record of contact, fee notes and time
 - [x] Translation and dictation (a speech service still has to be chosen)
-- [ ] Signed-in devices, profile, download permission
+- [x] Signed-in devices, profile, download permission
 
 ## Steps
 

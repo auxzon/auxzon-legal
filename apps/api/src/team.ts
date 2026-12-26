@@ -13,14 +13,14 @@ export class TeamController {
   @Get()
   list(@Me() me: Session) {
     return this.db.as(me, async (q) => ({
-      people: await q("select id, name, email, role, active, totp_confirmed_at is not null as two_step from users order by active desc, name"),
-      invites: await q("select id, email, role, expires_at from email_tokens where used_at is null and expires_at > now() order by created_at desc"), // partners only, by database policy
+      people: await q("select id, name, email, role, active, totp_confirmed_at is not null as two_step, phone, enrolment, may_download or role = 'partner' as download from users order by active desc, name"),
+      invites: await q("select id, email, role, expires_at, may_download as download from email_tokens where used_at is null and expires_at > now() order by created_at desc"), // partners only, by database policy
     }));
   }
 
   @Throttle({ default: { limit: 20, ttl: 60_000 } }) @Roles("partner") @Post("invites")
   async invite(@Me() me: Session, @Body() body: unknown) {
-    const b = parse(z.object({ email, role: z.enum(ROLES) }), body), t = token(); if (b.role === "partner") needFresh(me);
+    const b = parse(z.object({ email, role: z.enum(ROLES), download: z.boolean().optional() }), body), t = token(); if (b.role === "partner") needFresh(me);
     const firm = await this.db.as(me, async (q) => {
       if ((await q("select 1 from users where email = $1", [b.email])).length) throw new ConflictException("This person is already in your team.");
       const [n] = await q("select seats, (select count(*)::int from users where active) as people, (select count(*)::int from email_tokens where used_at is null and expires_at > now() and email <> $1) as invited from firms", [b.email]);
@@ -32,7 +32,7 @@ export class TeamController {
       await audit(q, me, "team.invited", { detail: b });
       return (await q("select name from firms"))[0].name;
     });
-    await this.db.identity((q) => q("insert into email_tokens (purpose, email, token_hash, firm_id, role, invited_by, expires_at) values ('invite',$1,$2,$3,$4,$5, now() + interval '7 days')", [b.email, sha256(t), me.firmId, b.role, me.userId]));
+    await this.db.identity((q) => q("insert into email_tokens (purpose, email, token_hash, firm_id, role, invited_by, may_download, expires_at) values ('invite',$1,$2,$3,$4,$5,$6, now() + interval '7 days')", [b.email, sha256(t), me.firmId, b.role, me.userId, b.download ?? true]));
     await this.mail.send(b.email, `Join ${firm} on Auxzon Legal`.replace(/[\r\n]/g, " "), `${me.name} has invited you to join ${firm}. Open this link within 7 days:\n\n${this.mail.link("/invite", t)}`);
     return {};
   }
@@ -48,11 +48,16 @@ export class TeamController {
 
   @Roles("partner") @Patch(":id")
   update(@Me() me: Session, @Param("id") u: string, @Body() body: unknown) {
-    const b = parse(z.object({ role: z.enum(ROLES).optional(), active: z.boolean().optional() }), body);
+    const b = parse(z.object({ role: z.enum(ROLES).optional(), active: z.boolean().optional(), download: z.boolean().optional() }), body);
     return this.db.as(me, async (q) => {
       await q("select pg_advisory_xact_lock(hashtextextended('team:' || $1, 0))", [me.firmId]); // two partners cannot remove each other at once
       const [p] = await q("select name, role, active from users where id = $1", [id(u)]);
       if (!p) throw new NotFoundException("Not found.");
+      if (b.download !== undefined) {
+        if (p.role === "partner") throw new BadRequestException("A partner can always download.");
+        await q("update users set may_download = $2 where id = $1", [u, b.download]); await audit(q, me, b.download ? "team.downloads_on" : "team.downloads_off", { entityId: u, detail: { name: p.name } });
+        if (b.role === undefined && b.active === undefined) return {};
+      }
       const next = { role: b.role ?? p.role, active: b.active ?? p.active };
       if (next.role === "partner" && next.active && (p.role !== "partner" || !p.active)) needFresh(me); // a new partner can open and download everything
       if (p.role === "partner" && p.active && (next.role !== "partner" || !next.active) && Number((await q("select count(*) from users where role = 'partner' and active"))[0].count) < 2)
@@ -67,6 +72,14 @@ export class TeamController {
     });
   }
 
+  /** For a computer or phone that was lost. The person can sign in again with their password and code. */
+  @Roles("partner") @Post(":id/sign-out") @HttpCode(200)
+  async signOut(@Me() me: Session, @Param("id") u: string) {
+    if (u === me.userId) throw new BadRequestException("Use Sign out everywhere on Your account.");
+    await this.db.as(me, async (q) => { const [p] = await q("select name from users where id = $1", [id(u)]); if (!p) throw new NotFoundException("Not found."); await audit(q, me, "team.signed_out", { entityId: u, detail: { name: p.name } }); });
+    await this.db.identity(async (q) => { const [p] = await q("select 1 from users where id = $1 and firm_id = $2", [u, me.firmId]); if (p) { await q("delete from sessions where user_id = $1", [u]); await q("delete from known_devices where user_id = $1", [u]); } });
+    return {};
+  }
   /** For someone who lost both their phone and their recovery codes. Signs them out and makes them set it up again. */
   @Roles("partner") @Fresh() @Post(":id/reset-two-step") @HttpCode(200)
   async resetTwoStep(@Me() me: Session, @Param("id") u: string) {
@@ -79,7 +92,7 @@ export class TeamController {
     });
     await this.db.identity(async (q: Q) => {
       await q("update users set totp_secret = null, totp_confirmed_at = null where id = $1 and firm_id = $2", [u, me.firmId]);
-      await q("delete from recovery_codes where user_id = $1", [u]);
+      await q("delete from recovery_codes where user_id = $1", [u]); await q("update email_tokens set used_at = now() where user_id = $1 and used_at is null", [u]);
       await q("delete from sessions where user_id = $1", [u]); await q("delete from known_devices where user_id = $1", [u]); await q("update users set code_failed = 0, code_locked_until = null where id = $1", [u]);
     });
     this.mail.later(p.email, "Your two-step sign-in was reset", `${me.name} reset your two-step sign-in. You will set it up again when you next sign in. If you did not expect this, contact your firm.`);

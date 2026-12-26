@@ -36,7 +36,7 @@ export default function Chronology() {
   const adding = TABS[tab]![1][0]!;
   return <>
     <CaseHead id={id} tab="Chronology">
-      {items.length > 0 && <button onClick={() => setOpen("word")}><Download size={16} />Export to Word</button>}
+      {items.length > 0 && me.mayDownload && <button onClick={() => setOpen("word")}><Download size={16} />Export to Word</button>}
       {lawyer && c.ai && c.ai_allowed && <button className={items.length ? "ai" : "primary"} disabled={busy || a.busy || !c.ready} onClick={run}><Sparkles size={16} />{items.length ? "Run AI again" : "Make with AI"}</button>}
     </CaseHead>
     {a.note}
