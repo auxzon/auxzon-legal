@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
 import { Ai, AI, AiDeclined, AiDown, type Attempt, cost } from "./ai";
-import { askPrompt, Book, bytes, checkPrompt, draftPrompt, Fact, Found, joinPrompt, lawPrompt, lawTermsPrompt, Matter, named, notesPrompt, orderPrompt, Paper, parse, parseCheck, parseAnswer, parseDraft, parseLaw, parseNotes, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, parseStrategy, reviewPrompt, ReviewLine, strategyPrompt, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
+import { DIGEST, DigestLine, digestPrompt, parseDigest, askPrompt, Book, bytes, checkPrompt, draftPrompt, Fact, Found, joinPrompt, lawPrompt, lawTermsPrompt, Matter, named, notesPrompt, orderPrompt, Paper, parse, parseCheck, parseAnswer, parseDraft, parseLaw, parseNotes, parseOrder, parseReview, parseTerms, parseUpdate, partPrompt, parts, pick, parseStrategy, reviewPrompt, ReviewLine, strategyPrompt, termsPrompt, updatePrompt, wholePrompt } from "./analysis";
 import { Alerts } from "./alerts";
 import { Authorities, line } from "./authorities";
 import { audit, Db, Q, Who } from "./db";
@@ -16,7 +16,7 @@ import { parseTranslation, Tongue, Translations } from "./translate";
 import { SPENT } from "./usage";
 import { Vault } from "./vault";
 
-interface Job { id: string; firm_id: string; matter_id: string; document_id: string; authority_id: string | null; research_id: string | null; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "check" | "strategy" | "research" | "notes" | "translate"; only_pages: number[] | null; requested_by: string; created_at: Date }
+interface Job { id: string; firm_id: string; matter_id: string; document_id: string; authority_id: string | null; research_id: string | null; kind: "extract" | "transcribe" | "chronology" | "answer" | "draft" | "order" | "update" | "summary" | "clauses" | "check" | "strategy" | "research" | "notes" | "translate" | "digest"; only_pages: number[] | null; requested_by: string; created_at: Date }
 interface Mark { done?: number; total?: number; message?: string; model?: string; tokensIn?: number; tokensOut?: number; attempts?: Attempt[] }
 /** AI was turned off, or the person lost access, while the job was running. */
 class Stopped extends Plain {}
@@ -56,7 +56,7 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     const beat = setInterval(() => mark("running").catch(() => {}), 30_000);
     try {
       if (j.kind !== "extract") await this.within(who);
-      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "research" ? this.research(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "notes" ? this.notes(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : j.kind === "check" ? this.check(j, who, mark) : j.kind === "translate" ? this.translate(j, who, mark) : this.draft(j, who, mark));
+      const message = await (j.kind === "extract" ? this.extract(j, who, mark) : j.kind === "transcribe" ? this.transcribe(j, who, mark) : j.kind === "chronology" ? this.chronology(j, who, mark) : j.kind === "strategy" ? this.strategy(j, who, mark) : j.kind === "research" ? this.research(j, who, mark) : j.kind === "answer" ? this.answer(j, who, mark) : j.kind === "order" ? this.order(j, who, mark) : j.kind === "update" ? this.update(j, who, mark) : j.kind === "notes" ? this.notes(j, who, mark) : j.kind === "summary" || j.kind === "clauses" ? this.paper(j, j.kind, who, mark) : j.kind === "check" ? this.check(j, who, mark) : j.kind === "translate" ? this.translate(j, who, mark) : j.kind === "digest" ? this.digest(j, who, mark) : this.draft(j, who, mark));
       await mark("done", { message });
     } catch (e: any) {
       if (this.stop.signal.aborted) { await mark("queued"); return; } // the server is restarting: carry on afterwards
@@ -348,6 +348,26 @@ export class Jobs implements OnApplicationBootstrap, BeforeApplicationShutdown {
     await look();
     await save(lines.map((l) => ({ ...l, sources: l.sources.map((s) => ({ ...s, doc: ids.get(s.doc)!, title: books.find((b) => b.id === s.doc)!.title })) })), all.length);
     return r.cut ? "The answer was cut short, so something may be missing." : "";
+  }
+
+  /** Summarises one judgment of the library, from its own pages. A long one goes in parts. */
+  private async digest(j: Job, who: Who, mark: (s: string, m?: Mark) => Promise<unknown>) {
+    const ai = this.ai; if (!ai) throw new Plain("AI is not set up on this server.");
+    const x = j.authority_id!, look = async () => { const r = await this.db.as(who, async (q) => ({ item: (await this.shelf.list(q, who, x))[0], ok: (await q("select is_lawyer() as ok"))[0].ok })); if (!r.item || !r.ok) throw new Stopped("Stopped: this file is no longer open to the person who asked."); return r.item; };
+    const item = await look(), all: { n: number; text: string }[] = []; for await (const p of this.shelf.read(who, [item])) all.push({ n: p.n, text: p.text });
+    if (!all.length) throw new Plain("No page of this judgment has been read yet.");
+    await this.db.as(who, (q) => audit(q, who, "ai.library_sent", { entityId: x, detail: { files: 1, count: all.length, model: ai.model } }));
+    const list = parts([{ id: "D1", title: item.title, restricted: false, pages: all }]), lines: DigestLine[] = [];
+    for (const [i, [p]] of list.entries()) {
+      await mark("running", { done: i, total: list.length }); if (i) await look();
+      const r = await this.write(ai, who, digestPrompt({ ...p!, about: line(item) }, i + 1, list.length)); await mark("running", { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, attempts: r.attempts });
+      const got = parseDigest(r.text, p!); if (r.cut || (!got.length && list.length === 1)) throw new Plain("The AI gave no usable summary. Please try again.");
+      lines.push(...got.filter((l) => l.k !== "about" || !lines.some((y) => y.k === "about")));
+    }
+    if (!lines.length) throw new Plain("The AI gave no usable summary. Please try again.");
+    const kept = JSON.stringify(DIGEST.flatMap((k) => lines.filter((l) => l.k === k)).map(({ k, text, sources }) => ({ k, text, sources: sources.map((s) => ({ page: s.page, quote: s.quote })) })));
+    await look(); await this.db.as(who, async (q) => { await q("delete from digests where id = $1", [x]); await q("insert into digests (id, firm_id, body, unread, made_by) values ($1,$2,$3,$4,$5)", [x, j.firm_id, this.vault.sealDigest(j.firm_id, x, kept), item.unread, who.userId]); });
+    return "";
   }
 
   /** Drafts from what people have accepted, the paper being answered, and nothing else. Papers marked "do not quote" have no part in it. */

@@ -48,7 +48,7 @@ export class LibraryController {
   @Get()
   list(@Me() me: Session) {
     return this.db.as(me, async (q) => {
-      const jobs = new Map((await q("select distinct on (authority_id) authority_id, kind, status, done, total, message from jobs where authority_id is not null order by authority_id, created_at desc, id")).map(({ authority_id, ...j }) => [authority_id, j]));
+      const jobs = new Map((await q("select distinct on (authority_id) authority_id, kind, status, done, total, message from jobs where authority_id is not null and kind <> 'digest' order by authority_id, created_at desc, id")).map(({ authority_id, ...j }) => [authority_id, j]));
       return { items: (await this.shelf.list(q, me)).map((x) => ({ ...this.show(x), job: jobs.get(x.id) ?? null })).sort((a, b) => Number(!!a.checker) - Number(!!b.checker) || (b.date || b.from).localeCompare(a.date || a.from) || a.title.localeCompare(b.title)) };
     });
   }
@@ -91,7 +91,7 @@ export class LibraryController {
   @Get(":x")
   get(@Me() me: Session, @Param("x") x: string) {
     return this.db.as(me, async (q) => ({ ...this.show(await this.one(q, me, x)), ai: !!this.ai, list: await q("select n, how from authority_pages where authority_id = $1 order by n", [x]),
-      job: (await q("select kind, status, done, total, message from jobs where authority_id = $1 order by created_at desc, id limit 1", [x]))[0] ?? null }));
+      job: (await q("select kind, status, done, total, message from jobs where authority_id = $1 and kind <> 'digest' order by created_at desc, id limit 1", [x]))[0] ?? null }));
   }
   @Throttle({ default: { limit: 60, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Patch(":x")
   change(@Me() me: Session, @Param("x") x: string, @Body() body: unknown) {
@@ -122,13 +122,43 @@ export class LibraryController {
     return {};
   }
 
+  /** AI's summary of a judgment. Every quote is looked for on its page again now. */
+  @Get(":x/summary")
+  summary(@Me() me: Session, @Param("x") x: string) {
+    return this.db.as(me, async (q) => {
+      const r = await this.one(q, me, x), [j] = await q("select status, done, total, message from jobs where authority_id = $1 and kind = 'digest' order by created_at desc, id limit 1", [x]);
+      const [d] = await q("select d.body, d.unread, d.created_at as at, u.name as by, c.name as checker, d.checked_at from digests d join users u on u.id = d.made_by left join users c on c.id = d.checked_by where d.id = $1", [x]); if (!d) return { job: j ?? null, made: null };
+      const { body, ...rest } = d, lines = this.lines(me, x, body), at = [...new Set(lines.flatMap((l) => l.sources.map((s) => s.page)))], pages = new Map((await q("select n, body, how from authority_pages where authority_id = $1 and n = any($2)", [x, at])).map((p) => [p.n, { how: p.how as string, text: this.vault.openPage(this.shelf.place(me.firmId, x), r.key, p.n, p.body) }]));
+      return { job: j ?? null, made: { ...rest, lines: lines.map((l) => ({ ...l, sources: l.sources.map((s) => { const p = pages.get(s.page); return { ...s, check: p && find(p.text, s.quote) ? (p.how === "ai" ? "ai" : "found") : "missing" }; }) })) } };
+    });
+  }
+  private lines(me: Session, x: string, body: Buffer) { return JSON.parse(this.vault.openDigest(me.firmId, x, body)) as { k: string; text: string; sources: { page: number; quote: string }[] }[]; }
+  @Throttle({ default: { limit: 20, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Post(":x/summary") @HttpCode(200)
+  async summarise(@Me() me: Session, @Param("x") x: string) {
+    await this.db.as(me, async (q) => {
+      const r = await this.one(q, me, x); if (!this.ai) throw new BadRequestException("AI is not set up on this server."); if (r.kind !== "judgment") throw new BadRequestException("Only a judgment can be summarised."); if (r.pages === r.unread) throw new BadRequestException("No page of this file has been read yet."); await spend(q);
+      if (!(await q("insert into jobs (firm_id, authority_id, kind, requested_by) values ($1,$2,'digest',$3) on conflict do nothing returning id", [me.firmId, x, me.userId])).length) throw new BadRequestException("AI is already working on this file. Try again when it has finished.");
+      await audit(q, me, "library.summary_asked", { entityId: x, detail: this.named(r) });
+    });
+    this.jobs.kick(); return {};
+  }
+  /** An advocate says that they compared the summary with the judgment. `at` names the one they read. */
+  @Roles("partner", "senior", "junior") @Post(":x/summary/checked") @HttpCode(200)
+  passed(@Me() me: Session, @Param("x") x: string, @Body() body: unknown) {
+    const { at } = parse(z.object({ at: z.iso.datetime() }), body);
+    return this.db.as(me, async (q) => { const r = await this.one(q, me, x); if (!(await q("update digests set checked_by = $2, checked_at = now() where id = $1 and checked_by is null and date_trunc('milliseconds', created_at) = $3 returning id", [x, me.userId, at])).length) throw new ConflictException(OLD); await audit(q, me, "library.summary_checked", { entityId: x, detail: this.named(r) }); return {}; });
+  }
+  @Roles("partner", "senior", "junior") @Delete(":x/summary")
+  unsummarise(@Me() me: Session, @Param("x") x: string) { return this.db.as(me, async (q) => { const r = await this.one(q, me, x); if (!(await q("delete from digests where id = $1 returning id", [x])).length) throw new NotFoundException("Not found."); await audit(q, me, "library.summary_deleted", { entityId: x, detail: this.named(r) }); return {}; }); }
+
   @Get(":x/pages/:n")
   text(@Me() me: Session, @Param("x") x: string, @Param("n") n: string, @Query("from") from?: string) {
     return this.db.as(me, async (q) => {
       const r = await this.one(q, me, x), [p] = await q("select body, how from authority_pages where authority_id = $1 and n = $2", [x, page(n)]); if (!p) throw new NotFoundException("Not found.");
-      const text = this.vault.openPage(this.shelf.place(me.firmId, x), r.key, page(n), p.body), [ask, line, at] = (from ?? "").split("."), [a] = ask && line && at ? await q("select answer from research where id = $1 and answer is not null", [id(ask)]) : [];
+      const text = this.vault.openPage(this.shelf.place(me.firmId, x), r.key, page(n), p.body), [ask, line, at] = (from ?? "").split("."), own = ask === "summary" && (await q("select body from digests where id = $1", [x]))[0], [a] = ask !== "summary" && ask && line && at ? await q("select answer from research where id = $1 and answer is not null", [id(ask)]) : [];
       // The passage is looked up in the person's own answer, so that no words travel in an address.
       const s = a && (JSON.parse(this.vault.openResearch(me.firmId, ask!, a.answer, true)) as Kept[])[Number(line)]?.sources[Number(at)];
+      if (own) { const w = this.lines(me, x, own.body)[Number(line)]?.sources[Number(at)]; return { n: page(n), how: p.how, text, mark: w ? find(text, w.quote) : undefined }; }
       return { n: page(n), how: p.how, text, mark: s?.doc === x ? find(text, s.quote) : undefined };
     });
   }

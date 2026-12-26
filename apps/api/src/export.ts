@@ -4,7 +4,7 @@ import { Throttle } from "@nestjs/throttler";
 import type { Response } from "express";
 import { Readable } from "node:stream";
 import { ZipFile } from "yazl";
-import { INVOICE, invoiceFile } from "./billing";
+import { CREDIT, creditFile, INVOICE, invoiceFile } from "./billing";
 import { Authorities } from "./authorities";
 import { audit, Db, Q } from "./db";
 import { TALK } from "./contacts";
@@ -32,12 +32,13 @@ export class Exporter {
 
   /** One case. Rights are checked by the database at each step, so it stops if they are taken away meanwhile. */
   async *matter(me: Session, m: string, wrong: string[]): AsyncGenerator<File> {
-    const { c, people, docs, items, parties, hearings, orders, reviews, strategy } = await this.db.as(me, async (q) => ({
-      c: (await q("select id, title, case_number, court, side, about, status, restricted, ai_allowed, created_at, closed_at from matters where id = $1", [m]))[0],
+    const { c, people, docs, items, parties, hearings, deadlines, orders, reviews, strategy } = await this.db.as(me, async (q) => ({
+      c: (await q("select id, title, kind, case_number, court, side, about, status, restricted, ai_allowed, created_at, closed_at from matters where id = $1", [m]))[0],
       people: await q("select u.name, u.email, u.role from matter_members x join users u on u.id = x.user_id where x.matter_id = $1 order by u.name", [m]),
       docs: await q("select d.id, d.title, d.type, d.filename, d.mime, d.size, d.sha256, d.file_key, d.do_not_quote, d.no_ai, d.own_draft, d.created_at, u.name as uploaded_by from documents d join users u on u.id = d.uploaded_by where d.matter_id = $1 order by d.created_at, d.id", [m]),
       items: await this.findings.load(q, me, m), orders: await this.findings.orders(q, me, m), reviews: await this.findings.reviews(q, me, m), strategy: await this.findings.load(q, me, m, ["strategy"]),
       parties: await q("select case when p.client_id is null then 'opponent' else 'client' end as side, coalesce(c.name, p.name) as name, c.phone, c.email, c.address, c.note from parties p left join clients c on c.id = p.client_id where p.matter_id = $1 order by p.client_id is null, p.created_at, p.id", [m]),
+      deadlines: await q("select t.what, t.due::text as due, t.basis, t.start_on::text as counted_from, t.span, t.unit, c.name as confirmed_by, t.done_on::text as filed_on from deadlines t left join users c on c.id = t.confirmed_by where t.matter_id = $1 order by t.due, t.id", [m]),
       hearings: await q("select on_date::text as date, to_char(at, 'HH24:MI') as time, purpose, place, result from hearings where matter_id = $1 order by on_date, at, id", [m]),
     }));
     if (!c) throw new NotFoundException("Not found.");
@@ -64,7 +65,7 @@ export class Exporter {
     if (fees.payments?.length) yield { name: "Fees/Payments.csv", data: csv([["Date", "Amount (Rs.)", "How", "Reference", "Fee note"], ...fees.payments.map((p) => [p.date, rs(p.amount), HOW[p.how as "upi"], p.ref, p.number ?? "Held in advance"])]) };
     for (const [i, n] of (fees.notes ?? []).entries()) { const f = await this.db.as(me, (q) => this.fees.file(q, me, m, n.id)).catch((e) => { if (e instanceof NotFoundException) return null; throw e; }); if (f) yield { name: `Fees/${n.number ? "" : `${no(i, fees.notes!.length)} `}${f.name}`, data: await f.make() }; }
     // The same again in a form that another program can read, with what has no place in the files above.
-    yield { name: "Case data.json", data: json({ case: c, people, parties, hearings, orders, reviews, tasks, updates, contacts: talks, fees, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, strategy, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
+    yield { name: "Case data.json", data: json({ case: c, people, parties, hearings, deadlines, orders, reviews, tasks, updates, contacts: talks, fees, papers: docs.map(({ file_key, ...d }) => ({ ...d, file: names.get(d.id) })), chronology: items, strategy, questions, drafts: drafts.map(({ look, ...d }) => d) }) };
   }
   private async written(q: Q, me: Session, m: string) {
     const k = await this.findings.key(q, me, m), rows = await q("select x.id, x.body, x.answer, x.created_at, u.name from questions x join users u on u.id = x.asked_by where x.matter_id = $1 order by x.created_at, x.id", [m]);
@@ -91,13 +92,13 @@ export class Exporter {
 
   /** The whole firm, as far as this partner may see it. */
   async *firm(me: Session, wrong: string[]): AsyncGenerator<File> {
-    const { f, print, people, invoices, cases, hidden, formats, clients, knowledge, terms, library, asked, unasked } = await this.db.as(me, async (q) => ({
+    const { f, print, people, invoices, credits, cases, hidden, formats, clients, knowledge, terms, library, digests, asked, unasked } = await this.db.as(me, async (q) => ({
       f: (await q("select name, keep_years, created_at from firms"))[0], print: await this.fees.from(q, me), people: await q("select name, email, role, active, created_at from users order by name"),
-      invoices: await q(`${INVOICE} order by on_date, number`), cases: await q("select id, title from matters order by created_at, id"), hidden: (await q("select hidden_matters() as n"))[0].n as number,
+      invoices: await q(`${INVOICE} order by on_date, number`), credits: await q(`${CREDIT} order by c.on_date, c.number`), cases: await q("select id, title from matters order by created_at, id"), hidden: (await q("select hidden_matters() as n"))[0].n as number,
       clients: await q("select name, phone, email, address, note, created_at from clients order by lower(name), id"),
       terms: await this.translations.terms(q, me),
       knowledge: await q("select k.id, k.kind, k.body, k.created_at, k.approved_at, k.checked_at, u.name as by from knowledge k join users u on u.id = k.made_by order by k.created_at, k.id"),
-      library: await this.shelf.list(q, me), asked: await q("select id, body, answer, created_at, answered_at from research order by created_at, id"), unasked: (await q("select hidden_research() as n"))[0].n as number,
+      library: await this.shelf.list(q, me), digests: await q("select d.id, d.body, d.created_at, c.name as checked_by from digests d left join users c on c.id = d.checked_by"), asked: await q("select id, body, answer, created_at, answered_at from research order by created_at, id"), unasked: (await q("select hidden_research() as n"))[0].n as number,
       formats: await q("select id, kind, name, body, approved_at, created_at from formats order by name, id"),
     }));
     if (hidden) wrong.push(`${hidden} restricted ${hidden === 1 ? "case is" : "cases are"} not in this copy, because you are not on ${hidden === 1 ? "it" : "them"}. Someone on the case can download it from its page.`);
@@ -109,6 +110,7 @@ export class Exporter {
     }
     for (const [i, x] of formats.entries()) yield { name: `Formats/${no(i, formats.length)} ${clean(x.name)}.txt`, data: Buffer.from("\ufeff" + this.vault.openFormat(me.firmId, x.id, x.body)) };
     for (const i of invoices) { const { name, file } = await invoiceFile(i); yield { name: `Invoices/${name}`, data: file }; }
+    for (const n of credits) { const { name, file } = await creditFile(n); yield { name: `Invoices/${name}`, data: file }; }
     const known = knowledge.map(({ id: x, body, ...k }) => ({ ...k, kind: KNOWN[k.kind as "note"] as string, ...(JSON.parse(this.vault.openKnown(me.firmId, x, body)) as Entry) }));
     for (const [i, x] of known.entries()) yield { name: `Knowledge base/${no(i, known.length)} ${clean(x.title)}.txt`, data: Buffer.from(`\ufeff${x.title}\n${x.kind}. ${(x as any).approved_at ? "Approved by a partner" : "Not approved"}${x.kind === KNOWN.judgment ? (x as any).checked_at ? ". Checked against its source" : ". Not checked against its source" : ""}.\n${x.source && `Source: ${x.source}\n`}\n${x.text}`) };
     for (const [i, x] of library.entries()) {
@@ -117,7 +119,7 @@ export class Exporter {
     }
     if (unasked) wrong.push(`${unasked} ${unasked === 1 ? "question" : "questions"} of law that other people asked ${unasked === 1 ? "is" : "are"} not in this copy, because only the person who asked sees them.`);
     const research = asked.map(({ id: x, body, answer, ...r }) => ({ ...r, question: this.vault.openResearch(me.firmId, x, body), answer: answer && (JSON.parse(this.vault.openResearch(me.firmId, x, answer, true)) as Kept[]) }));
-    yield { name: "Firm.json", data: json({ firm: f, onFeeNotes: print, people, clients, library: library.map(({ key: _, id: __, mine: ___, ...x }) => x), research, knowledge: known.map(({ text: _, ...x }) => x), translationWords: terms.map(({ en, ml, by }) => ({ english: en, malayalam: ml, addedBy: by })), formats: formats.map(({ id: _, body, ...x }) => x) }) };
+    yield { name: "Firm.json", data: json({ firm: f, onFeeNotes: print, people, clients, library: library.map(({ key: _, id: x, mine: ___, ...r }) => { const s = digests.find((d) => d.id === x); return { ...r, ...(s && { summary: { madeAt: s.created_at, checkedBy: s.checked_by, lines: JSON.parse(this.vault.openDigest(me.firmId, x, s.body)) } }) }; }), research, knowledge: known.map(({ text: _, ...x }) => x), translationWords: terms.map(({ en, ml, by }) => ({ english: en, malayalam: ml, addedBy: by })), formats: formats.map(({ id: _, body, ...x }) => x) }) };
     const rows: string[] = [["Time (UTC)", "Person", "Action", "Case", "Details", "Address"].map(cell).join(",")];
     for (let before: string | null = null; ;) {
       const part: any[] = await this.db.as(me, (q) => q("select a.id, a.at, u.name, a.action, m.title, a.detail, a.ip from audit_log a left join users u on u.id = a.user_id left join matters m on m.id = a.matter_id where ($1::bigint is null or a.id < $1) order by a.id desc limit 5000", [before]));

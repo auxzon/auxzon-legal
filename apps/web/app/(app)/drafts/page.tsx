@@ -10,7 +10,7 @@ const VIEWS: [string, (d: any) => boolean][] = [["All", () => true], ["To approv
 export default function Drafts() {
   const me = useMe(), { data, error } = useApi<any[]>("/drafts"), [view, setView] = useState(0), [find, setFind] = useState(""), w = find.trim().toLowerCase(), list = data?.filter((d) => VIEWS[view]![1](d) && `${d.label} ${d.matter} ${d.by}`.toLowerCase().includes(w));
   return <>
-    <Head title="Drafts" sub={me.role === "partner" ? "Court papers, notices, agreements and opinions in every case you can open" : "Court papers, notices, agreements and opinions in your cases"} />
+    <Head title="Drafts" sub={me.role === "partner" ? "Court papers, notices, agreements, opinions and briefs in every case you can open" : "Court papers, notices, agreements, opinions and briefs in your cases"} />
     {error && <Problem>{error}</Problem>}
     {!data ? !error && <Loading /> : !data.length ? <section className="panel"><Empty icon={FilePen} title="No drafts yet"><p>A draft starts inside a case, once events in its chronology are accepted.</p><div className="acts"><Link className="button primary" href="/cases">Choose a case</Link></div></Empty></section> : <>
       <div className="bar"><div className="seg" role="group" aria-label="Which drafts">{VIEWS.map(([l, f], i) => <button key={l} aria-pressed={view === i} onClick={() => setView(i)}>{l} <span>{data.filter(f).length}</span></button>)}</div>

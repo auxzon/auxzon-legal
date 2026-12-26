@@ -1,9 +1,10 @@
 "use client";
-import { CalendarDays, Check, ChevronDown, CircleSlash, Download, FileText, ListChecks, Pencil, Plus, Scale, Sparkles, Undo2, Users } from "lucide-react";
+import { CalendarClock, CalendarDays, Check, ChevronDown, CircleSlash, Download, FileText, ListChecks, Pencil, Plus, Scale, Sparkles, Undo2, Users } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { day, plural, Tone, useApi, working } from "@/lib/api";
 import { CaseHead, noCase } from "@/lib/case";
+import { DeadlineDialog } from "@/lib/deadlines";
 import { Area, Entry as Any, HeldBack, State, useCite } from "@/lib/entries";
 import { Judgments, Sources } from "@/lib/sources";
 import { api, Badge, Dialog, Empty, Field, Form, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
@@ -18,7 +19,7 @@ const show = (d?: string) => (d ? day(d + "T00:00:00") : "Undated");
 
 export default function Chronology() {
   const { id } = useParams<{ id: string }>(), me = useMe(), { toast, confirm } = useTools(), { data: c, error, reload } = useApi(`/matters/${id}/chronology`), a = useAction(), lawyer = ["partner", "senior", "junior"].includes(me.role);
-  const [tab, setTab] = useState(0), [only, setOnly] = useState("all"), [open, setOpen] = useState<{ kind: Kind; entry?: Entry } | "word" | null>(null), busy = working(c?.job);
+  const [tab, setTab] = useState(0), [only, setOnly] = useState("all"), [open, setOpen] = useState<{ kind: Kind; entry?: Entry } | "word" | null>(null), [filing, setFiling] = useState<{ what: string; basis: string } | null>(null), busy = working(c?.job);
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
   if (error && !c) return <Problem>{noCase(error)}</Problem>;
   if (!c) return <><CaseHead id={id} tab="Chronology" /><Loading /></>;
@@ -29,7 +30,7 @@ export default function Chronology() {
   const review = (e: Entry, state: Entry["state"], said: string) => a.run(async () => { await api(`${base}/entries/${e.id}`, "PATCH", { state }); await reload(); toast(said); });
   const act = (e: Entry) => lawyer && <span className="review">
     {e.state === "new" && <button disabled={a.busy} onClick={() => review(e, "accepted", "Accepted")}><Check size={16} />Accept</button>}
-    <Menu label={`Actions for ${e.body.title ?? e.body.text}`} items={[{ label: "Edit", icon: Pencil, run: () => setOpen({ kind: e.kind, entry: e }) },
+    <Menu label={`Actions for ${e.body.title ?? e.body.text}`} items={[{ label: "Edit", icon: Pencil, run: () => setOpen({ kind: e.kind, entry: e }) }, ...(e.kind === "point" && e.body.type === "Deadline" && e.state !== "rejected" ? [{ label: "Add to filing deadlines", icon: CalendarClock, run: () => setFiling({ what: (e.body.title ?? "").slice(0, 200), basis: "" }) }] : []),
       ...(e.state === "rejected" ? [{ label: "Accept after all", icon: Undo2, run: () => review(e, "accepted", "Accepted") }] : [{ label: "Reject", icon: CircleSlash, danger: true, run: () => review(e, "rejected", "Rejected. You can find it under “Rejected”.") }])]} /></span>;
   const none = (icon: any, title: string, kind: Kind) => <Empty icon={icon} title={only === "new" ? "Nothing left to review here" : only === "rejected" ? "Nothing rejected" : title}>{only === "all" && lawyer && <button onClick={() => setOpen({ kind })}><Plus size={16} />{ADD[kind]}</button>}</Empty>;
   const block = (e: Entry, tags: React.ReactNode, title: string, more?: React.ReactNode) => <li key={e.id} className="entry"><div><p className="line">{tags}<State e={e} /></p><h3>{title}</h3>{more}<Sources id={id} list={e.sources} none={cited(e) && !e.held} /><HeldBack e={e} /><Judgments list={e.judgments} /></div>{act(e)}</li>;
@@ -57,6 +58,7 @@ export default function Chronology() {
     {tab === 2 && <><Panel title="Parties" flush>{list("party").length ? <ul>{list("party").map((e) => block(e, null, e.body.text!, e.body.role && <p className="soft">{e.body.role}</p>))}</ul> : none(Users, "No parties listed yet", "party")}</Panel>
       <Panel title="Facts in dispute" flush action={lawyer && <button onClick={() => setOpen({ kind: "dispute" })}><Plus size={16} />{ADD.dispute}</button>}>{list("dispute").length ? <ul>{list("dispute").map((e) => block(e, null, e.body.text!, <dl className="sides"><div><dt>Our side</dt><dd>{e.body.ours || "Not stated"}</dd></div><div><dt>Other side</dt><dd>{e.body.theirs || "Not stated"}</dd></div></dl>))}</ul> : none(Scale, "No disputed facts listed yet", "dispute")}</Panel></>}
     {tab === 3 && <Panel flush>{list("summary").length ? <ul>{list("summary").map((e) => block(e, null, "Summary of the case", <p className="long">{e.body.text}</p>))}</ul> : none(FileText, "No summary yet", "summary")}</Panel>}
+    {filing && <DeadlineDialog matter={id} start={filing} onClose={(t) => { setFiling(null); if (t) toast("Added on the Hearings page"); }} />}
     {open === "word" && <Export base={base} fresh={fresh} onClose={() => setOpen(null)} />}
     {open && open !== "word" && <Edit {...open} base={base} docs={c.documents} onClose={() => setOpen(null)} done={async () => { await reload(); toast(open.entry ? "Saved and accepted" : "Added"); setOpen(null); }} />}
   </>;

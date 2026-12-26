@@ -20,7 +20,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [finding, setFinding] = useState(false), [due, setDue] = useState<Record<string, number>>({}), last = useRef(0), own = !!me?.twoStepDone && !me.supportUntil;
   useEffect(() => {
     if (!own || Date.now() - last.current < 30_000) return; last.current = Date.now();
-    Promise.all([api<any[]>("/tasks"), api("/hearings/todo")]).then(([t, h]) => setDue({ "/tasks": t.filter((x) => (x.mine && (x.status === "open" || x.status === "returned")) || (x.review && x.status === "submitted")).length, "/calendar": h.past.length }), () => {});
+    Promise.all([api<any[]>("/tasks"), api("/hearings/todo"), api<any[]>("/deadlines")]).then(([t, h, f]) => setDue({ "/tasks": t.filter((x) => (x.mine && (x.status === "open" || x.status === "returned")) || (x.review && x.status === "submitted")).length, "/calendar": h.past.length + f.filter((x) => x.late).length }), () => {});
   }, [own, path]);
   useEffect(() => { if (!own) return; const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); if (!document.querySelector("dialog[open]")) setFinding(true); } }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [own]);
   if (error) return <main className="page"><Problem>{error}</Problem></main>;

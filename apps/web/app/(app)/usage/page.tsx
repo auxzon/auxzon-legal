@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Bill, Billing } from "@/lib/billing";
 import { Badge, Head, Loading, Panel, Problem } from "@/lib/ui";
 
-const KINDS = [["transcribe", "Pages read"], ["chronology", "Chronologies"], ["answer", "Questions"], ["draft", "Drafts"], ["order", "Orders read"], ["update notes", "Client messages and notes"], ["summary clauses check", "Paper reviews"], ["strategy", "Strategies"], ["research", "Law questions"], ["translate", "Pages translated"], ["dictate", "Dictations"]] as const;
+const KINDS = [["transcribe", "Pages read"], ["chronology", "Chronologies"], ["answer", "Questions"], ["draft", "Drafts"], ["order", "Orders read"], ["update notes", "Client messages and notes"], ["summary clauses check", "Paper reviews"], ["strategy", "Strategies"], ["research", "Law questions"], ["digest", "Judgment summaries"], ["translate", "Pages translated"], ["dictate", "Dictations"]] as const;
 const gb = (n: number) => (n < 1e9 ? size(n) : `${(+(n / 1e9).toFixed(1)).toLocaleString("en-IN")} GB`);
 const name = (m: string) => new Date(m + "T00:00:00Z").toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 
@@ -14,7 +14,7 @@ export default function Usage() {
   const over = u.percent >= 100;
   return <><Head title="Plan and usage" sub="Your firm’s plan and what it has asked AI to do. Only partners see this page" />{bill.error && <Problem>{bill.error}</Problem>}{b?.test && <p className="note warnish">Payments are being tested. No real money moves, and the invoices are not real.</p>}{!u.ai && <p className="note plain">AI is not set up on this server.</p>}
     {!u.plan.support && <Panel title="Your plan" flush><ul className="list set">
-      <li><span><b>{PLAN[u.plan.plan]}</b><small>{u.plan.ended ? `Ended after ${day(u.plan.until)}. You can still open, download and delete everything, and keep hearing dates up to date.` : u.plan.renews ? "Goes on each month until you cancel." : u.plan.until ? `Works until the end of ${day(u.plan.until)}. After that your cases and papers stay available, and new work stops.` : "No end date."}{b?.on ? "" : " Contact Auxzon to change it."}</small></span><Badge tone={u.plan.ended ? "warn" : "good"}>{u.plan.ended ? "Ended" : "Active"}</Badge></li>
+      <li><span><b>{PLAN[u.plan.plan]}</b><small>{u.plan.ended ? `Ended after ${day(u.plan.until)}. You can still open, download and delete everything, and keep hearing dates up to date.` : u.plan.renews ? "Goes on by itself until you cancel." : u.plan.until ? `Works until the end of ${day(u.plan.until)}. After that your cases and papers stay available, and new work stops.` : "No end date."}{b?.on ? "" : " Contact Auxzon to change it."}</small></span><Badge tone={u.plan.ended ? "warn" : "good"}>{u.plan.ended ? "Ended" : "Active"}</Badge></li>
       <li><span><b>{u.plan.people + u.plan.invited} of {plural(u.plan.seats, "place")} used</b><small>{plural(u.plan.people, "person", "people")} with access{u.plan.invited ? ` and ${plural(u.plan.invited, "open invitation")}` : ""}.</small></span><Link className="button" href="/team">Team</Link></li>
       {u.storage && <li><span><b>{gb(u.storage.used)} of {gb(u.storage.most)} of storage used</b><small>Counts every paper and library file of your firm. When it is full, no more papers can be added. Everything else goes on.</small></span>{u.storage.used >= u.storage.most * 0.9 && <Badge tone="warn">Nearly full</Badge>}</li>}
     </ul></Panel>}

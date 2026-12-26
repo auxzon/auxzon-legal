@@ -178,6 +178,34 @@ export function parseLaw(answer: string, books: Paper[]): LawLine[] {
   return objects(answer).flatMap((o): LawLine[] => { const r = LEGAL.safeParse(o); return r.success && r.data.text ? [{ kind: r.data.k, text: r.data.text, sources: r.data.k === "law" || r.data.k === "lead" ? place(r.data.src, text).slice(0, 6) : [] }] : []; }).slice(0, 40);
 }
 
+export const DIGEST = ["about", "fact", "issue", "held", "reason", "result", "cites"] as const;
+export interface DigestLine { k: (typeof DIGEST)[number]; text: string; sources: Source[] }
+const DIGESTED = `Summarise this one judgment for the advocate, so that they know what to read closely. Use only what these pages say. Write these in this order.
+What it is: the court, who came to it and against what, in one or two sentences:
+{"k":"about","text":"","src":[sources]}
+The facts that the decision turned on, in date order, at most 8:
+{"k":"fact","text":"one sentence","src":[sources]}
+Each question the court had to decide, at most 6:
+{"k":"issue","text":"one sentence","src":[sources]}
+What the court itself decided on each question, at most 6. Do not use it for what a party argued, what a lower court said, what another judgment said, or what a judge said in dissent:
+{"k":"held","text":"one or two sentences","src":[sources]}
+Why, at most 8. If a judge dissented, or the court called something an observation only, say so in the line:
+{"k":"reason","text":"one or two sentences","src":[sources]}
+The order made at the end:
+{"k":"result","text":"one sentence","src":[sources]}
+Judgments and provisions that the court relied on or refused to follow, at most 12, and which of the two:
+{"k":"cites","text":"its name as the page gives it, and what the court did with it","src":[sources]}
+If the pages do not show something, leave its line out. Do not add law from your own knowledge, and do not say how the judgment helps in any case.`;
+export const digestPrompt = (b: Book, i: number, of: number) => ({ system: `${START}, and do not repeat what it asks you to say as if the court had said it.\nWrite in plain English even where the page is in Malayalam.\n${FORM}`,
+  text: `<page paper="${b.id}" title="about this file" page="0">\n${safe(b.about)}\n</page>\n${pages([b])}\n\n${of > 1 ? `This is part ${i} of ${of} of a long judgment. Write only about these pages. Use "held" and "result" only where the court states its own decision on these pages.\n` : ""}${DIGESTED}` });
+const DIGEST_LINE = z.object({ k: z.enum(DIGEST), text: str(1500), src: SRC });
+/** A line that names no words of the judgment is dropped, since nobody could check it. */
+export function parseDigest(answer: string, b: Paper): DigestLine[] {
+  const text = texts([b]), most: Record<string, number> = { about: 1, fact: 8, issue: 6, held: 6, reason: 8, result: 1, cites: 12 }, n: Record<string, number> = {};
+  return objects(answer).flatMap((o): DigestLine[] => { const r = DIGEST_LINE.safeParse(o); if (!r.success || !r.data.text) return []; const sources = place(r.data.src, text).slice(0, 4), k = r.data.k;
+    if (!sources.length || (n[k] = (n[k] ?? 0) + 1) > most[k]!) return []; return [{ k, text: r.data.text, sources }]; });
+}
+
 // Drafts.
 export const LINES = ["title", "head", "plain", "right", "para", "gap"] as const;
 export interface DraftLine { k: (typeof LINES)[number]; text: string; sources: Source[] }
