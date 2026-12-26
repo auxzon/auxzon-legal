@@ -8,7 +8,7 @@ import { sha256 } from "./crypto";
 import { Db, Role, Who } from "./db";
 import { ENDED, stillAllowed } from "./plans";
 
-export interface Session extends Who { tokenHash: string; mfa: boolean; enrolled: boolean; name: string; email: string; home: string; staff: boolean; until: Date | null; fresh: boolean }
+export interface Session extends Who { tokenHash: string; mfa: boolean; enrolled: boolean; name: string; email: string; home: string; staff: boolean; until: Date | null; fresh: boolean; download: boolean }
 type Req = Request & { session?: Session };
 
 /** No sign-in needed. */
@@ -17,6 +17,8 @@ export const Public = () => SetMetadata("open", "public");
 export const Hook = () => SetMetadata("open", "hook");
 /** Signed in with a password, second step not done yet. */
 export const BeforeTwoStep = () => SetMetadata("open", "pending");
+/** Gives out a file. A partner can stop this for a person, and support never may. */
+export const Takes = () => SetMetadata("takes", true);
 export const Roles = (...roles: Role[]) => SetMetadata("roles", roles);
 /** Needs a two-step code given in the last ten minutes, so that an unattended computer is not enough. */
 export const Fresh = () => SetMetadata("fresh", true);
@@ -35,6 +37,14 @@ export const deviceName = (c: Config) => (c.WEB_ORIGIN.startsWith("https://") ? 
 export function setDevice(res: Response, c: Config, value: string) { res.cookie(deviceName(c), value, { httpOnly: true, secure: c.WEB_ORIGIN.startsWith("https://"), sameSite: "lax", path: "/", maxAge: 180 * 864e5 }); }
 export function readCookie(req: Request, name: string) {
   for (const p of (req.headers.cookie ?? "").split(";")) { const i = p.indexOf("="); if (p.slice(0, i).trim() === name) return p.slice(i + 1).trim(); }
+}
+
+/** A browser and system by the name it gives itself. It can say what it likes, so this only helps to recognise one's own. */
+export function browser(ua: string) {
+  const has = (r: RegExp) => r.test(ua);
+  const app = has(/Edg/) ? "Edge" : has(/OPR|Opera/) ? "Opera" : has(/SamsungBrowser/) ? "Samsung Internet" : has(/Firefox|FxiOS/) ? "Firefox" : has(/Chrome|CriOS/) ? "Chrome" : has(/Safari/) ? "Safari" : "Unknown browser";
+  const on = has(/iPhone/) ? "iPhone" : has(/iPad/) ? "iPad" : has(/Android/) ? "Android" : has(/Windows/) ? "Windows" : has(/Mac OS X/) ? "Mac" : has(/CrOS/) ? "Chromebook" : has(/Linux/) ? "Linux" : "";
+  return { name: on ? `${app} on ${on}` : app, phone: ["iPhone", "iPad", "Android"].includes(on) };
 }
 
 /** All that a support person can reach inside a firm that let them in. The database allows them no change either, and gives out no formats. */
@@ -56,7 +66,7 @@ export class Gate implements CanActivate {
     if (!raw) throw new UnauthorizedException("Please sign in.");
     const hash = sha256(raw);
     const [s] = await this.db.identity(async (q) => {
-      const rows = await q(`select s.user_id, s.mfa_at, s.last_seen_at < now() - interval '1 minute' as stale, u.firm_id, u.role, u.name, u.email, u.totp_confirmed_at,
+      const rows = await q(`select s.user_id, s.mfa_at, s.last_seen_at < now() - interval '1 minute' as stale, u.firm_id, u.role, u.name, u.email, u.totp_confirmed_at, u.may_download,
           s.confirmed_at > now() - interval '10 minutes' as fresh, h.support as staff, not h.support and h.plan_until < today_india() as ended, g.firm_id as guest_of, g.expires_at as until
         from sessions s join users u on u.id = s.user_id join firms h on h.id = u.firm_id
         left join support_grants g on g.id = s.support_grant and h.support and g.firm_id <> h.id and g.revoked_at is null and g.expires_at > now()
@@ -67,11 +77,12 @@ export class Gate implements CanActivate {
     if (!s) throw new UnauthorizedException("Please sign in again.");
     if (!s.mfa_at && open !== "pending") throw new UnauthorizedException("Finish two-step sign-in first.");
     const role: Role = s.guest_of ? "assistant" : s.role;
-    req.session = { tokenHash: hash, userId: s.user_id, firmId: s.guest_of ?? s.firm_id, role, home: s.firm_id, staff: s.staff, until: s.until, fresh: !!s.fresh, ...(s.guest_of && { support: s.name }), name: s.name, email: s.email, mfa: !!s.mfa_at, enrolled: !!s.totp_confirmed_at, ip: req.ip ?? "" };
+    req.session = { tokenHash: hash, userId: s.user_id, firmId: s.guest_of ?? s.firm_id, role, home: s.firm_id, staff: s.staff, until: s.until, fresh: !!s.fresh, download: !s.guest_of && (s.role === "partner" || s.may_download), ...(s.guest_of && { support: s.name }), name: s.name, email: s.email, mfa: !!s.mfa_at, enrolled: !!s.totp_confirmed_at, ip: req.ip ?? "" };
     if (s.guest_of && !supportMay(req.method, req.path)) throw new ForbiddenException("Support access is for looking only.");
     const roles = meta<Role[]>("roles");
     if (roles && !roles.includes(role)) throw new ForbiddenException("Your role does not allow this.");
     if (s.ended && s.mfa_at && !stillAllowed(req.method, req.path)) throw new ForbiddenException(ENDED);
+    if (meta<boolean>("takes") && !req.session!.download) throw new ForbiddenException(s.guest_of ? "Support access is for looking only." : "You cannot download files. A partner of your firm can allow it on the Team page.");
     if (meta<boolean>("fresh")) needFresh(req.session!);
     return true;
   }

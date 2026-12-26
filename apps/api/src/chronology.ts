@@ -7,7 +7,7 @@ import { cited } from "./citations";
 import { BASIS, Body as Text, POINTS, realDate } from "./analysis";
 import { audit, Db, Q } from "./db";
 import { Findings } from "./findings";
-import { id, Me, parse, Roles, Session } from "./http";
+import { id, Me, parse, Roles, Session, Takes } from "./http";
 import { Jobs } from "./jobs";
 import { spend } from "./usage";
 import { word } from "./word";
@@ -90,7 +90,7 @@ export class ChronologyController {
   }
 
   /** The list of dates for use outside, or a full note for the office. Rejected entries are never in it. */
-  @Get("word")
+  @Takes() @Get("word")
   async word(@Me() me: Session, @Param("id") m: string, @Query("full") full: string, @Query("unreviewed") unreviewed: string, @Res() res: Response) {
     const { c, items } = await this.db.as(me, async (q) => {
       const c = await this.matter(q, m), items = (await this.findings.load(q, me, m)).filter((i) => i.state === "accepted" || (i.state === "new" && unreviewed === "1"));

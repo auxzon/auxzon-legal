@@ -20,7 +20,7 @@ function Item() {
   const read = () => a.run(async () => { await api(`${base}/read`, "POST"); await reload(); });
   return <>
     <Head title={d.title} crumbs={[["/library", "Judgments and Acts"]]} tags={<><Badge>{act ? "Act or rules" : "Judgment"}</Badge><Checked x={d} /></>} sub={[d.court, onDay(d.date), d.citation, act && force(d)].filter(Boolean).join(", ") || undefined}>
-      <a className="button" href={`/api${base}/file`}><Download size={16} />Download</a>
+      {me.mayDownload && <a className="button" href={`/api${base}/file`}><Download size={16} />Download</a>}
       {may && d.unread > 0 && d.ai && picture && <button className="ai" disabled={busy || a.busy} onClick={read}><Sparkles size={16} />Read {plural(d.unread, "page")} with AI</button>}
       {lead && !d.checker && d.pages > d.unread && !busy && <button className="primary" onClick={check}><BadgeCheck size={16} />Mark as checked</button>}
       {may && <Menu label="Actions for this file" items={[{ label: "Edit details", icon: Pencil, run: () => setEdit(true) }, ...(lead || !d.checker ? [{ label: "Delete", icon: Trash2, danger: true, run: () => confirm({ title: `Delete ${d.title}?`, body: "The file will be deleted for the whole firm. Research answers that quote it will say that it is gone. This cannot be undone.", action: "Delete", run: async () => { await api(base, "DELETE"); toast("File deleted"); router.push("/library"); } }) }] : [])]} />}</Head>

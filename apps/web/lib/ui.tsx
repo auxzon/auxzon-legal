@@ -9,7 +9,7 @@ export const Me = createContext<User | null>(null);
 export const useMe = () => useContext(Me)!;
 export interface Ask { title: string; body: ReactNode; action: string; safe?: boolean; run: () => Promise<unknown> }
 /** From the frame around every page: a short message that goes away, and a question before something serious. */
-export const Tools = createContext<{ toast: (m: string) => void; confirm: (a: Ask) => void }>({ toast: () => {}, confirm: () => {} });
+export const Tools = createContext<{ toast: (m: string) => void; confirm: (a: Ask) => void; refresh: () => Promise<unknown> }>({ toast: () => {}, confirm: () => {}, refresh: async () => {} });
 export const useTools = () => useContext(Tools);
 
 export const Mark = ({ size = 28 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2456d6" /><path d="M9 7h10l5 5v13H9z" fill="#fff" /><path d="M19 7v5h5" fill="#b9ccfb" /><path d="M12 16h9M12 20h9" stroke="#2456d6" strokeWidth="2" /></svg>;

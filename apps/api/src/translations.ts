@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Ai, AI } from "./ai";
 import { audit, Db, Q } from "./db";
-import { id, Me, parse, Roles, Session } from "./http";
+import { id, Me, parse, Roles, Session, Takes } from "./http";
 import { Jobs } from "./jobs";
 import { Kept, print, Tongue, TONGUE, Translations, wrong } from "./translate";
 import { spend } from "./usage";
@@ -74,7 +74,7 @@ export class TranslationsController {
       await audit(q, me, "paper.translation_deleted", { matterId: m, entityId: d, detail: { title: x.title, language: TONGUE[lang(l)] } }); return {};
     });
   }
-  @Throttle({ default: { limit: 30, ttl: 60_000 } }) @Get(":lang/file")
+  @Throttle({ default: { limit: 30, ttl: 60_000 } }) @Takes() @Get(":lang/file")
   async file(@Me() me: Session, @Param("id") m: string, @Param("doc") d: string, @Param("lang") l: string, @Query("as") as: string | undefined, @Res() res: Response) {
     const f = await this.db.as(me, async (q) => { const x = await this.doc(q, m, d), f = await this.work.file(q, me, m, d, lang(l)); if (!f) throw new NotFoundException("Not found."); await audit(q, me, "paper.translation_downloaded", { matterId: m, entityId: d, detail: { title: x.title, language: TONGUE[lang(l)] } }); return f; });
     const word = as !== "pdf", data = word ? f.word() : await f.pdf();

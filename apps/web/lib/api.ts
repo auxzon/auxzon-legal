@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 
 export type Role = "partner" | "senior" | "junior" | "intern" | "assistant";
 export const ROLE: Record<Role, string> = { partner: "Partner", senior: "Senior advocate", junior: "Junior advocate", intern: "Intern", assistant: "Legal assistant" };
-export interface User { id: string; name: string; email: string; role: Role; firm: string | null; twoStepDone: boolean; twoStepSetUp: boolean; staff: boolean; supportUntil: string | null; closing: string | null; reminders: boolean | null; taskMail: boolean | null; aiPercent: number | null; plan: string | null; planUntil: string | null; planLeft: number | null; dictation: boolean }
+export interface User { id: string; name: string; email: string; role: Role; firm: string | null; twoStepDone: boolean; twoStepSetUp: boolean; staff: boolean; supportUntil: string | null; closing: string | null; reminders: boolean | null; taskMail: boolean | null; aiPercent: number | null; plan: string | null; planUntil: string | null; planLeft: number | null; dictation: boolean; phone: string; enrolment: string; mayDownload: boolean }
 
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 

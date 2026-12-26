@@ -43,6 +43,8 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 | Legal research | Questions of law answered by AI only from that library, with the passage and page for each point and three labels: verified authority, AI analysis, unverified lead |
 | Translation | A paper from Malayalam to English or back, page by page beside the original. The app points out figures that differ, and an advocate checks each page. Unofficial, and marked so |
 | Dictation | Speaking into the notes of a meeting, a hearing result, a task or the instructions for a draft. **No speech service is connected yet**, so the button is hidden |
+| Account and devices | Profile, change of email address, a list of devices that are signed in, and an email when a new browser is used |
+| Downloads | A partner decides for each person whether they may download files |
 | Knowledge base | Standard paragraphs, checklists, research, judgments and sample drafts for the whole firm. A partner approves each entry before others see it |
 | Client updates | A message to the client after a hearing, in English or Malayalam, drafted by AI or by hand, and sent by email only after a partner or senior approves it |
 | Calls and meetings | Notes of every call, meeting and message with a client, some for lawyers only. AI can put rough notes in order, with the words each line rests on, and an advocate checks it |
@@ -175,6 +177,14 @@ prototype         The clickable prototype. Not part of the product build.
 | See everyone's time, write and issue fee notes, enter payments | Yes | Yes | | | |
 | Change what is printed on fee notes | Yes | | | | |
 | Manage the team, read activity | Yes | | | | |
+
+## Devices and downloads
+
+- **Devices** are the sessions in the database. Ending one takes effect with its next request. The name comes from what the browser says about itself, and the address can be that of a whole office or mobile network, so both only help a person to recognise their own.
+- A browser not used before by that person leads to an email. After "Sign out everywhere" or a new password, known browsers count as new.
+- A change of email address needs a code, then a link sent to the new address. The old address is told twice. A new password stops an open change.
+- A name already used by a colleague is refused, since approvals show names. Changes of name are in the activity log.
+- **Stopping downloads** is checked by the API on every route that sends a file, and a test fails if a new route leaves that out. It is not a wall around the content: the person still sees pages and can copy the text. Partners can always download, and support never can.
 
 ## How data is kept apart
 

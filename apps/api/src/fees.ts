@@ -6,7 +6,7 @@ import { z } from "zod";
 import { audit, Db, Q } from "./db";
 import { Findings } from "./findings";
 import { DAY } from "./hearings";
-import { id, Me, parse, Roles, Session } from "./http";
+import { id, Me, parse, Roles, Session, Takes } from "./http";
 import { feePdf } from "./pdf";
 import { Vault } from "./vault";
 
@@ -156,7 +156,7 @@ export class FeesController {
       await audit(q, me, "fee.cancelled", { matterId: m, entityId: n, detail: { number: x.number } }); return {};
     });
   }
-  @Throttle({ default: { limit: 30, ttl: 60_000 } }) @Roles("partner", "senior") @Get("matters/:id/fee-notes/:n/pdf")
+  @Throttle({ default: { limit: 30, ttl: 60_000 } }) @Roles("partner", "senior") @Takes() @Get("matters/:id/fee-notes/:n/pdf")
   async pdf(@Me() me: Session, @Param("id") m: string, @Param("n") n: string, @Res() res: Response) {
     const f = await this.db.as(me, async (q) => { const f = await this.fees.file(q, me, m, n); await audit(q, me, "fee.downloaded", { matterId: m, entityId: n }); return f; });
     res.set({ "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${f.name}"` }).end(await f.make());

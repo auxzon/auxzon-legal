@@ -10,7 +10,7 @@ import { audit, Db, Q } from "./db";
 import { TALK } from "./contacts";
 import { Fees, HOW } from "./fees";
 import { DraftRow, Findings } from "./findings";
-import { Fresh, id, Me, Roles, Session } from "./http";
+import { Fresh, id, Me, Roles, Session, Takes } from "./http";
 import { LOOK } from "./look";
 import { DraftKind, LABEL } from "./outlines";
 import type { Kept } from "./research";
@@ -147,7 +147,7 @@ export class Exporter {
 @Controller()
 export class ExportController {
   constructor(private db: Db, private exporter: Exporter) {}
-  @Throttle({ default: { limit: 5, ttl: 60_000 } }) @Roles("partner", "senior") @Get("matters/:id/export")
+  @Throttle({ default: { limit: 5, ttl: 60_000 } }) @Roles("partner", "senior") @Takes() @Get("matters/:id/export")
   async matter(@Me() me: Session, @Param("id") m: string, @Res() res: Response) {
     const title = await this.db.as(me, async (q) => {
       const [c] = await q("select title from matters where id = $1", [id(m)]); if (!c) throw new NotFoundException("Not found.");

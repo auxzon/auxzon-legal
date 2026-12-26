@@ -7,7 +7,7 @@ import { day, useApi } from "@/lib/api";
 import { noCase, useCase } from "@/lib/case";
 import { FeeState, HOW, hours, money, paise, PaymentDialog, rupees, Work } from "@/lib/fees";
 import { iso, long, plus, short } from "@/lib/hearings";
-import { api, Field, Head, Loading, Menu, Panel, Problem, Select, useAction, useTools, useUnsaved } from "@/lib/ui";
+import { api, Field, Head, Loading, Menu, Panel, Problem, Select, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 
 export default function Page() { const { id, note } = useParams<{ id: string; note: string }>(); return note === "new" ? <New id={id} /> : <Note key={note} id={id} note={note} />; }
 
@@ -48,14 +48,14 @@ function Editor({ id, clients, waiting = [], old, save, close }: { id: string; c
 }
 
 function Note({ id, note }: { id: string; note: string }) {
-  const base = `/matters/${id}/fee-notes/${note}`, router = useRouter(), { toast, confirm } = useTools(), { data: n, error, reload } = useApi(base), [edit, setEdit] = useState(false), [pay, setPay] = useState(false);
+  const base = `/matters/${id}/fee-notes/${note}`, me = useMe(), router = useRouter(), { toast, confirm } = useTools(), { data: n, error, reload } = useApi(base), [edit, setEdit] = useState(false), [pay, setPay] = useState(false);
   if (error && !n) return <Problem>{error === "Not found." || /role/.test(error) ? "This fee note does not exist, or it is not open to you." : error}</Problem>;
   if (!n) return <Loading />;
   const draft = n.status === "draft", left = n.total - n.paid;
   const issue = () => confirm({ title: `Issue this fee note for ${money(n.total)}?`, safe: true, action: "Issue fee note", body: <>It gets today’s date and the next number of your firm, and its text can no longer be changed. Nothing is sent to {n.to.name || "the client"}. You download the PDF and send it yourself.{!n.set && <> <b>Your firm’s address and how to pay are not entered yet.</b> A partner can add them on the Time and fees page first.</>}</>, run: async () => { const r = await api(`${base}/issue`, "POST", { rev: n.rev }); await reload(); toast(`Issued as ${r.number}`); } });
   return <>
     <Head title={n.number ?? "Draft fee note"} crumbs={[["/cases", "Cases"], [`/cases/${id}`, n.matter], [`/cases/${id}/fees`, "Fees"]]} tags={<FeeState n={n} />} sub={`${money(n.total)} for ${n.to.name || "a client who was removed"}`}>
-      {!edit && <><a className="button" href={`/api${base}/pdf`}><Download size={16} />Download PDF</a>{draft && <><button onClick={() => setEdit(true)}><Pencil size={16} />Change</button><button className="primary" disabled={n.sample} title={n.sample ? "The sample case’s fee note cannot be issued" : undefined} onClick={issue}><Check size={16} />Issue</button></>}{n.status === "issued" && left > 0 && <button className="primary" onClick={() => setPay(true)}><HandCoins size={16} />Enter a payment</button>}
+      {!edit && <>{me.mayDownload && <a className="button" href={`/api${base}/pdf`}><Download size={16} />Download PDF</a>}{draft && <><button onClick={() => setEdit(true)}><Pencil size={16} />Change</button><button className="primary" disabled={n.sample} title={n.sample ? "The sample case’s fee note cannot be issued" : undefined} onClick={issue}><Check size={16} />Issue</button></>}{n.status === "issued" && left > 0 && <button className="primary" onClick={() => setPay(true)}><HandCoins size={16} />Enter a payment</button>}
         {n.status !== "cancelled" && <Menu label="Actions for this fee note" items={[draft ? { label: "Delete", icon: Trash2, danger: true, run: () => confirm({ title: "Delete this draft?", body: "Its time and expenses can then be put on another fee note.", action: "Delete draft", run: async () => { await api(base, "DELETE"); toast("Draft deleted"); router.push(`/cases/${id}/fees`); } }) }
           : { label: "Cancel fee note", icon: Ban, danger: true, run: () => confirm({ title: `Cancel ${n.number}?`, body: "It stays on record as cancelled, and its number is not used again. Its time and expenses can be put on a new fee note. Tell the client yourself.", action: "Cancel fee note", run: async () => { await api(`${base}/cancel`, "POST"); await reload(); toast("Fee note cancelled"); } }) }]} />}</>}</Head>
     {n.sample && draft && <p className="note info">This belongs to the sample case. You can change it and download it, but not issue it.</p>}

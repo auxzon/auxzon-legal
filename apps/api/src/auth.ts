@@ -9,13 +9,13 @@ import { CONFIG, Config } from "./config";
 import { base32, MasterKey, matchTotp, sha256, token } from "./crypto";
 import { audit, Db, Q } from "./db";
 import { SPEECH } from "./speech-kind";
-import { BeforeTwoStep, deviceName, email, Me, parse, Public, readCookie, Session, setCookie, setDevice } from "./http";
+import { BeforeTwoStep, browser, deviceName, email, Me, parse, Public, readCookie, Session, setCookie, setDevice } from "./http";
 import { Mail } from "./mail";
 
 const password = z.string().min(12, "use at least 12 characters").max(200);
 // Names stand in emails that we send to others, so they cannot hold an address to open.
 const label = (max: number) => z.string().trim().min(2).max(max).refine((s) => !/[\r\n<>]|:\/\/|www\.|[a-z0-9-]{3,}\.(com|net|org|info|biz|xyz|top|site|online|link|click|shop|live|app|dev|io|ru|cn)\b/i.test(s), "write a name, without a web address or a new line");
-const person = label(120);
+export const person = label(120);
 const ARGON = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
 const BAD_LOGIN = "Wrong email or password. After five wrong tries, sign-in from a new browser is locked for 15 minutes. You can also choose a new password with the link below.";
 const BAD_CODE = "That code did not work. Wait for a new one and try again.";
@@ -131,6 +131,10 @@ export class Auth {
       await q("delete from sessions where token_hash = $1", [s.tokenHash]); // a fresh token after the second step
       const t = await this.startSession(q, s.userId, req, true);
       await audit(q, s, "login", { detail: { with: how } });
+      // Someone who has signed in before, now from a browser that has not: the owner hears of it, wherever they are.
+      const was = readCookie(req, deviceName(this.c));
+      if (u.totp_confirmed_at && !(was && (await q("select 1 from known_devices where user_id = $1 and token_hash = $2", [s.userId, sha256(was)])).length))
+        this.mail.later(s.email, "New sign-in to your account", `Your Auxzon Legal account was opened from a browser that was not used before: ${browser(req.headers["user-agent"] ?? "").name}.\n\nIf this was you, there is nothing to do. If not, choose a new password now, which signs out every device, and tell a partner of your firm:\n\n${this.mail.page("/forgot")}`);
       return { token: t, recovery, device: await this.remember(q, s.userId, req) };
     });
     if (!r) throw new UnauthorizedException(BAD_CODE);
@@ -159,13 +163,39 @@ export class Auth {
       if (known) this.mail.later(mail, "Reset your Auxzon Legal password", `Open this link within one hour to choose a new password:\n\n${this.mail.link("/reset", t)}\n\nIf you did not ask for this, ignore this email.`);
     });
   }
+  /** The answer is the same whether or not the new address already has an account. Both addresses are told. */
+  async askEmail(s: Session, mail: string) {
+    await this.db.identity(async (q) => {
+      const known = (await q("select 1 from users where email = $1", [mail])).length > 0;
+      await q("select pg_advisory_xact_lock(hashtextextended($1, 0))", [mail]);
+      if ((await q("select count(*)::int as n from email_tokens where purpose = 'email' and expires_at > now() and user_id = $1", [s.userId]))[0].n >= 3) throw new BadRequestException("You asked for this three times in an hour. Use the newest link, or try again later.");
+      if ((await q("select count(*)::int as n from email_tokens where purpose = 'email' and expires_at > now() and email = $1", [mail]))[0].n >= 3) return; // nobody can flood one inbox
+      const t = token(); await q("update email_tokens set used_at = now() where user_id = $1 and used_at is null", [s.userId]); // only the newest link works
+      await q("insert into email_tokens (purpose, email, token_hash, user_id, expires_at) values ('email', $1, $2, $3, now() + interval '1 hour')", [mail, sha256(t), s.userId]);
+      await audit(q, { firmId: s.home, userId: s.userId, ip: s.ip }, "email.asked");
+      if (known) this.mail.later(mail, "This address already has an account", "Someone asked to use this address for their Auxzon Legal account. It already has one, so nothing was changed.");
+      else this.mail.later(mail, "Confirm your new email address", `Open this link within one hour to use this address for your Auxzon Legal account:\n\n${this.mail.link("/email", t)}\n\nIf you did not ask for this, ignore this email.`);
+      this.mail.later(s.email, "Your email address is being changed", `Someone signed in to your Auxzon Legal account asked to use another email address for it. If this was not you, choose a new password now, which also stops the change:\n\n${this.mail.page("/forgot")}`);
+    });
+  }
+  async changeEmail(t: string) {
+    return this.db.identity(async (q) => {
+      const r = await this.redeem(q, "email", t), [u] = await q("select id, firm_id, email from users where id = $1 and active for update", [r.user_id]); if (!u) throw new BadRequestException(BAD_LINK);
+      if ((await q("select 1 from users where email = $1", [r.email])).length) throw new BadRequestException(BAD_LINK);
+      await q("update users set email = $2 where id = $1", [u.id, r.email]).catch((e) => { throw e.code === "23505" ? new BadRequestException(BAD_LINK) : e; });
+      await q("update email_tokens set used_at = now() where email = $1 and purpose = 'reset' and used_at is null", [u.email]);
+      await audit(q, { firmId: u.firm_id, userId: u.id, ip: "" }, "email.changed", { entityId: u.id, detail: { was: u.email, email: r.email } });
+      this.mail.later(u.email, "Your email address was changed", "Your Auxzon Legal account now uses another email address, and this one no longer opens it. If you did not do this, tell a partner of your firm at once.");
+      return { email: r.email };
+    });
+  }
   private async redeem(q: Q, purpose: string, t: string) {
     const [r] = await q("update email_tokens set used_at = now() where token_hash = $1 and purpose = $2 and used_at is null and expires_at > now() returning *", [sha256(t), purpose]);
     if (!r) throw new BadRequestException(BAD_LINK);
     return r;
   }
-  private async addUser(q: Q, firmId: string, mail: string, name: string, role: string, pwHash: string) {
-    const [u] = await q("insert into users (firm_id, email, name, role, password_hash) values ($1,$2,$3,$4,$5) on conflict (email) do nothing returning id", [firmId, mail, name, role, pwHash])
+  private async addUser(q: Q, firmId: string, mail: string, name: string, role: string, pwHash: string, download = true) {
+    const [u] = await q("insert into users (firm_id, email, name, role, password_hash, may_download) values ($1,$2,$3,$4,$5,$6) on conflict (email) do nothing returning id", [firmId, mail, name, role, pwHash, download])
       .catch((e) => { throw e.code === "AX001" ? new BadRequestException("This firm has no free place left. Ask a partner of the firm to make room.") : e; });
     if (!u) throw new BadRequestException("This email already has an account. Each email can belong to one firm.");
     return u.id as string;
@@ -184,7 +214,7 @@ export class Auth {
     const h = await hash(b.password, ARGON);
     return this.db.identity(async (q) => {
       const r = await this.redeem(q, "invite", b.token);
-      const userId = await this.addUser(q, r.firm_id, r.email, b.name, r.role, h);
+      const userId = await this.addUser(q, r.firm_id, r.email, b.name, r.role, h, r.may_download);
       await audit(q, { firmId: r.firm_id, userId, ip: req.ip ?? "" }, "team.joined", { entityId: userId, detail: { role: r.role } });
       return this.startSession(q, userId, req, false);
     });
@@ -197,6 +227,7 @@ export class Auth {
       if (!u) throw new BadRequestException(BAD_LINK);
       await q("delete from sessions where user_id = $1", [u.id]); await q("delete from known_devices where user_id = $1", [u.id]);
       await q("update email_tokens set used_at = now() where email = $1 and purpose = 'reset' and used_at is null", [r.email]);
+      await q("update email_tokens set used_at = now() where user_id = $1 and used_at is null", [u.id]); // a change of address that somebody else may have asked for
       await audit(q, { firmId: u.firm_id, userId: u.id, ip: req.ip ?? "" }, "password.reset");
       this.mail.later(r.email, "Your password was changed", `The password of your Auxzon Legal account was changed, and you were signed out everywhere. If this was not you, choose a new one now and tell a partner of your firm:\n\n${this.mail.page("/forgot")}`);
       return this.remember(q, u.id, req); // whoever can read the email is the owner, so a stranger cannot lock this browser out again
@@ -257,7 +288,7 @@ export class AuthController {
 
   @BeforeTwoStep() @Get("me")
   async me(@Me() s: Session) {
-    const [f] = s.mfa ? await this.db.as(s, (q) => q("select f.name, f.delete_after, ai_percent() as ai, f.plan, f.plan_until::text as plan_until, case when not f.support and not f.renews then f.plan_until - today_india() end as plan_left, u.reminders, u.task_mail from firms f left join users u on u.id = $1", [s.userId])) : [], firm = f?.name ?? null;
-    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled, staff: s.mfa && s.staff, supportUntil: s.until, closing: f?.delete_after ?? null, reminders: f?.reminders ?? null, taskMail: f?.task_mail ?? null, aiPercent: f?.ai ?? null, plan: s.until ? null : f?.plan ?? null, planUntil: f?.plan_until ?? null, planLeft: s.until ? null : f?.plan_left ?? null, dictation: !!this.speech };
+    const [f] = s.mfa ? await this.db.as(s, (q) => q("select f.name, f.delete_after, ai_percent() as ai, f.plan, f.plan_until::text as plan_until, case when not f.support and not f.renews then f.plan_until - today_india() end as plan_left, u.reminders, u.task_mail, u.phone, u.enrolment from firms f left join users u on u.id = $1", [s.userId])) : [], firm = f?.name ?? null;
+    return { id: s.userId, name: s.name, email: s.email, role: s.role, firm, twoStepDone: s.mfa, twoStepSetUp: s.enrolled, staff: s.mfa && s.staff, supportUntil: s.until, closing: f?.delete_after ?? null, reminders: f?.reminders ?? null, taskMail: f?.task_mail ?? null, aiPercent: f?.ai ?? null, plan: s.until ? null : f?.plan ?? null, planUntil: f?.plan_until ?? null, planLeft: s.until ? null : f?.plan_left ?? null, dictation: !!this.speech, phone: f?.phone ?? "", enrolment: f?.enrolment ?? "", mayDownload: s.download };
   }
 }

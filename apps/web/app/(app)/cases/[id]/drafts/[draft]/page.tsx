@@ -32,11 +32,11 @@ export default function Draft() {
   return <>
     <Head title={d.label} crumbs={[["/cases", "Cases"], [`/cases/${id}`, c.title], [`/cases/${id}/drafts`, "Drafts"]]} sub={`Format: ${d.format_name}${d.answers ? `. Answers: ${d.answers}` : ""}`} tags={cur && !edit && (cur.approved_by ? <Badge tone="good">Approved by {cur.approved_by}</Badge> : <Badge tone="warn">Not approved</Badge>)}>
       {!edit && <>
-        {cur && <a className="button" href={`/api${base}/word?v=${d.n}`}><Download size={16} />Word</a>}
-        {cur && <a className="button" href={`/api${base}/pdf?v=${d.n}`}><Download size={16} />PDF</a>}
+        {cur && me.mayDownload && <a className="button" href={`/api${base}/word?v=${d.n}`}><Download size={16} />Word</a>}
+        {cur && me.mayDownload && <a className="button" href={`/api${base}/pdf?v=${d.n}`}><Download size={16} />PDF</a>}
         {cur && newest && !against && lawyer && <button onClick={() => { setEdit({ was: lines, base: d.n, lines }); }}><Pencil size={16} />Edit</button>}
         {cur && newest && !against && lead && !cur.approved_by && <button className="primary" disabled={!!d.stops.length} onClick={approve}><BadgeCheck size={16} />Approve</button>}
-        <Menu label="More actions for this draft" items={[...(cur ? [{ label: "Word with sources, for the office", icon: FileText, href: `/api${base}/word?v=${d.n}&notes=1` }, { label: "PDF with sources, for the office", icon: FileText, href: `/api${base}/pdf?v=${d.n}&notes=1` }] : []), ...(lead || (d.mine && !ever) ? [{ label: "Delete draft", icon: Trash2, danger: true, run: () => confirm({ title: "Delete this draft?", body: "All its versions will be deleted for everyone.", action: "Delete", run: async () => { await api(base, "DELETE"); router.push(`/cases/${id}/drafts`); toast("Draft deleted"); } }) }] : [])]} /></>}
+        {((cur && me.mayDownload) || lead || (d.mine && !ever)) && <Menu label="More actions for this draft" items={[...(cur && me.mayDownload ? [{ label: "Word with sources, for the office", icon: FileText, href: `/api${base}/word?v=${d.n}&notes=1` }, { label: "PDF with sources, for the office", icon: FileText, href: `/api${base}/pdf?v=${d.n}&notes=1` }] : []), ...(lead || (d.mine && !ever) ? [{ label: "Delete draft", icon: Trash2, danger: true, run: () => confirm({ title: "Delete this draft?", body: "All its versions will be deleted for everyone.", action: "Delete", run: async () => { await api(base, "DELETE"); router.push(`/cases/${id}/drafts`); toast("Draft deleted"); } }) }] : [])]} />}</>}
     </Head>
     {!edit && a.note}
     {busy && <p className="note info" role="status"><Badge tone="info" busy>Drafting</Badge>The AI is writing the first draft. This can take several minutes. You can leave this page.</p>}
