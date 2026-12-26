@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Bill, Billing } from "@/lib/billing";
 import { Badge, Head, Loading, Panel, Problem } from "@/lib/ui";
 
-const KINDS = [["transcribe", "Pages read"], ["chronology", "Chronologies"], ["answer", "Questions"], ["draft", "Drafts"], ["order", "Orders read"], ["update notes", "Client messages and notes"], ["summary clauses check", "Paper reviews"], ["strategy", "Strategies"], ["research", "Law questions"], ["digest", "Judgment summaries"], ["translate", "Pages translated"], ["dictate", "Dictations"]] as const;
+const KINDS = [["transcribe", "Pages read"], ["chronology", "Chronologies"], ["answer", "Questions"], ["draft", "Drafts"], ["order", "Orders read"], ["update notes", "Client notes"], ["summary clauses check", "Paper reviews"], ["strategy", "Strategies"], ["research", "Law questions"], ["digest", "Judgment summaries"], ["translate", "Pages translated"], ["dictate", "Dictations"]] as const;
 const gb = (n: number) => (n < 1e9 ? size(n) : `${(+(n / 1e9).toFixed(1)).toLocaleString("en-IN")} GB`);
 const name = (m: string) => new Date(m + "T00:00:00Z").toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 
