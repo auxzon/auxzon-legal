@@ -62,7 +62,7 @@ try {
   assert.match((await call("GET", `${at}/pages/1`)).text, /The rent was paid on 4 May 2026/);
   assert.ok((await call("GET", `${at}/pages/1/picture`)).length > 1000, "the page has a picture");
   const draft = (await call("GET", `/matters/${sample}/drafts`)).drafts[0].id, head = async (p, n = 4) => (await call("GET", p)).subarray(0, n).toString("latin1");
-  assert.equal(await head(`/matters/${sample}/drafts/${draft}/pdf`), "%PDF"); assert.equal(await head(`/matters/${sample}/drafts/${draft}/word`, 2), "PK"); assert.equal(await head(`/matters/${id}/export`, 2), "PK");
+  assert.equal(await head(`/matters/${sample}/drafts/${draft}/pdf?v=1`), "%PDF"); assert.equal(await head(`/matters/${sample}/drafts/${draft}/word?v=1`, 2), "PK"); assert.equal(await head(`/matters/${id}/export`, 2), "PK");
   console.log("\nUsed it: signed up, sample case, a case, a PDF that was read, a draft as PDF and Word, and a case export.\n");
   await stop(k); k = await start();
   assert.match((await call("GET", `${at}/pages/1`)).text, /The rent was paid/); assert.equal((await call("GET", "/matters")).length, 2);
