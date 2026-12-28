@@ -3,7 +3,7 @@
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { strFromU8, unzipSync } from "fflate";
 import { writeSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 
 export type How = "file" | "scan" | "font";
 export interface PageText { text: string; how: How }
@@ -26,9 +26,9 @@ export function wrongLetters(t: string) {
 
 async function openPdf(data: Uint8Array) {
   const pdfjs: typeof import("pdfjs-dist") = require("pdfjs-dist/legacy/build/pdf.mjs");
-  const at = dirname(require.resolve("pdfjs-dist/package.json"));
+  const at = dirname(require.resolve("pdfjs-dist/package.json")).replaceAll("\\", "/"); // it takes only forward slashes, on Windows too
   try {
-    const doc = await pdfjs.getDocument({ data: new Uint8Array(data), maxImageSize: MAX_PIXELS, stopAtErrors: false, verbosity: 0, useSystemFonts: true, standardFontDataUrl: join(at, "standard_fonts/"), cMapUrl: join(at, "cmaps/"), wasmUrl: join(at, "wasm/") }).promise;
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(data), maxImageSize: MAX_PIXELS, stopAtErrors: false, verbosity: 0, useSystemFonts: true, standardFontDataUrl: `${at}/standard_fonts/`, cMapUrl: `${at}/cmaps/`, wasmUrl: `${at}/wasm/` }).promise;
     if (doc.numPages > MAX_PAGES) throw new Tell(`This file has ${doc.numPages} pages. The limit is ${MAX_PAGES}. Split it and add the parts.`);
     return { doc, pdfjs };
   } catch (e: any) {

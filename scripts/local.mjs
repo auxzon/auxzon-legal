@@ -39,7 +39,12 @@ AI_PROVIDER=none
 const env = { ...process.env, ...parseEnv(readFileSync(file, "utf8")) }, port = Number(new URL(env.DATABASE_OWNER_URL).port);
 
 const open = (p) => new Promise((yes) => { const s = connect({ port: p, host: "localhost" }); s.once("connect", () => { s.destroy(); yes(true); }); s.once("error", () => yes(false)); });
-for (const [p, what] of [[3000, "web app"], [Number(env.API_PORT), "API"], [port, "database"]]) if (await open(p)) stop(`Port ${p}, which the ${what} needs, is already in use. Is this app already running in another window? Close it and try again.`);
+const db = join(own, "database"), win = process.platform === "win32";
+const tool = win && await import("@embedded-postgres/windows-x64").then(({ pg_ctl }) => (...a) => spawnSync(pg_ctl, [...a, "-D", db, "-w", "-t", "60"], { stdio: "ignore" }).status === 0);
+for (const [p, what] of [[3000, "web app"], [Number(env.API_PORT), "API"]]) if (await open(p)) stop(`Port ${p}, which the ${what} needs, is already in use. Is this app already running in another window? Close it and try again.`);
+// On Windows the database stays when the window is closed without Ctrl and C.
+if (win && existsSync(db) && tool("status")) tool("stop", "-m", "fast");
+if (await open(port)) stop(`Port ${port}, which the database needs, is already in use. Is this app already running in another window? Close it and try again.`);
 
 const kids = [];
 let stopDb, ending = false;
@@ -62,14 +67,14 @@ const newest = (d) => Math.max(...readdirSync(d, { withFileTypes: true }).filter
 const stale = (d, made) => !existsSync(made) || statSync(made).mtimeMs < newest(d);
 
 try {
-  const { default: Postgres } = await import("embedded-postgres"), db = join(own, "database"), said = [], fresh = !existsSync(join(db, "PG_VERSION")), win = process.platform === "win32";
+  const { default: Postgres } = await import("embedded-postgres"), said = [], fresh = !existsSync(join(db, "PG_VERSION"));
   console.log(fresh ? "Setting up the database" : "Starting the database");
   const pg = new Postgres({ databaseDir: db, user: "auxzon_owner", password: "dev-owner", port, persistent: true, authMethod: "scram-sha-256", initdbFlags: ["--encoding=UTF8", "--locale=C"], postgresFlags: ["-c", "listen_addresses=localhost"], createPostgresUser: false, onLog: (m) => said.push(m), onError: (m) => said.push(m) });
   try {
     if (fresh) await pg.initialise();
     // On Windows the database will not run for an administrator, unless its own tool starts it, and that tool also stops it properly.
     if (win) {
-      const { pg_ctl } = await import("@embedded-postgres/windows-x64"), log = join(own, "database.log"), tool = (...a) => spawnSync(pg_ctl, [...a, "-D", db, "-w", "-t", "60"], { stdio: "ignore" }).status === 0;
+      const log = join(own, "database.log");
       stopDb = () => tool("stop", "-m", "fast");
       if (!tool("start", "-l", log, "-o", `-p ${port} -c listen_addresses=localhost`)) throw new Error(existsSync(log) ? readFileSync(log, "utf8").slice(-2000) : "");
     } else { await pg.start(); stopDb = () => pg.stop().catch(() => {}); }

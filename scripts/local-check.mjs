@@ -53,7 +53,7 @@ try {
   const token = /signup\S*#(\S+)/.exec(out)?.[1]; assert.ok(token, "the sign-up link is printed");
   await call("POST", "/auth/signup/complete", { token, firm: "Check", name: "Check Person", password });
   const { secret } = await call("POST", "/auth/two-step/setup"); await call("POST", "/auth/two-step", { code: code(secret) });
-  await call("POST", "/sample-case", {});
+  const sample = (await call("POST", "/sample-case", {})).id;
   const { id } = await call("POST", "/matters", { title: "One v. Two", caseNumber: "", court: "", side: "", about: "" });
   const f = new FormData(); f.set("file", new Blob([pdf("The rent was paid on 4 May 2026.")]), "receipt.pdf");
   const doc = (await call("POST", `/matters/${id}/documents`, f)).id, at = `/matters/${id}/documents/${doc}`;
@@ -61,7 +61,9 @@ try {
   assert.equal(d.job.status, "done", JSON.stringify(d.job));
   assert.match((await call("GET", `${at}/pages/1`)).text, /The rent was paid on 4 May 2026/);
   assert.ok((await call("GET", `${at}/pages/1/picture`)).length > 1000, "the page has a picture");
-  console.log("\nUsed it: signed up, sample case, a case, and a PDF that was read.\n");
+  const draft = (await call("GET", `/matters/${sample}/drafts`)).drafts[0].id, head = async (p, n = 4) => (await call("GET", p)).subarray(0, n).toString("latin1");
+  assert.equal(await head(`/matters/${sample}/drafts/${draft}/pdf`), "%PDF"); assert.equal(await head(`/matters/${sample}/drafts/${draft}/word`, 2), "PK"); assert.equal(await head(`/matters/${id}/export`, 2), "PK");
+  console.log("\nUsed it: signed up, sample case, a case, a PDF that was read, a draft as PDF and Word, and a case export.\n");
   await stop(k); k = await start();
   assert.match((await call("GET", `${at}/pages/1`)).text, /The rent was paid/); assert.equal((await call("GET", "/matters")).length, 2);
   console.log("\nIt works, and everything was still there after a restart.");
