@@ -71,6 +71,8 @@ npm install
 npm run local
 ```
 
+On Windows you can open `Start on Windows.cmd` instead of typing the two commands.
+
 The first start takes a few minutes. Then open http://localhost:3000/signup.
 
 - The sign-up link is printed in the same window, because no email is sent.

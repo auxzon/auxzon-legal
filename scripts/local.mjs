@@ -1,6 +1,6 @@
 // Runs the whole app on one computer, for trying it out: npm run local
 // Everything it makes is in .local/ (settings and database) and .data/ (papers). Delete both to start again from nothing.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -42,11 +42,11 @@ const open = (p) => new Promise((yes) => { const s = connect({ port: p, host: "l
 for (const [p, what] of [[3000, "web app"], [Number(env.API_PORT), "API"], [port, "database"]]) if (await open(p)) stop(`Port ${p}, which the ${what} needs, is already in use. Is this app already running in another window? Close it and try again.`);
 
 const kids = [];
-let pg, ending = false;
+let stopDb, ending = false;
 async function end(code) {
   if (ending) return; ending = true;
   for (const k of kids) k.kill();
-  await pg?.stop().catch(() => {});
+  await stopDb?.();
   process.exit(code);
 }
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { console.log("\nStopping. Your cases are kept for next time."); end(0); });
@@ -62,11 +62,19 @@ const newest = (d) => Math.max(...readdirSync(d, { withFileTypes: true }).filter
 const stale = (d, made) => !existsSync(made) || statSync(made).mtimeMs < newest(d);
 
 try {
-  const { default: Postgres } = await import("embedded-postgres"), db = join(own, "database"), said = [], fresh = !existsSync(join(db, "PG_VERSION"));
+  const { default: Postgres } = await import("embedded-postgres"), db = join(own, "database"), said = [], fresh = !existsSync(join(db, "PG_VERSION")), win = process.platform === "win32";
   console.log(fresh ? "Setting up the database" : "Starting the database");
-  pg = new Postgres({ databaseDir: db, user: "auxzon_owner", password: "dev-owner", port, persistent: true, authMethod: "scram-sha-256", initdbFlags: ["--encoding=UTF8", "--locale=C"], postgresFlags: ["-c", "listen_addresses=localhost"], createPostgresUser: false, onLog: (m) => said.push(m), onError: (m) => said.push(m) });
-  try { if (fresh) await pg.initialise(); await pg.start(); } catch (e) { throw new Error(`${said.join("\n")}\n${e ?? ""}\nThe database did not start.`); }
-  const c = pg.getPgClient("postgres", "localhost"); await c.connect(); const has = (await c.query("select 1 from pg_database where datname = 'auxzon_legal'")).rowCount; await c.end(); if (!has) await pg.createDatabase("auxzon_legal");
+  const pg = new Postgres({ databaseDir: db, user: "auxzon_owner", password: "dev-owner", port, persistent: true, authMethod: "scram-sha-256", initdbFlags: ["--encoding=UTF8", "--locale=C"], postgresFlags: ["-c", "listen_addresses=localhost"], createPostgresUser: false, onLog: (m) => said.push(m), onError: (m) => said.push(m) });
+  try {
+    if (fresh) await pg.initialise();
+    // On Windows the database will not run for an administrator, unless its own tool starts it, and that tool also stops it properly.
+    if (win) {
+      const { pg_ctl } = await import("@embedded-postgres/windows-x64"), log = join(own, "database.log"), tool = (...a) => spawnSync(pg_ctl, [...a, "-D", db, "-w", "-t", "60"], { stdio: "ignore" }).status === 0;
+      stopDb = () => tool("stop", "-m", "fast");
+      if (!tool("start", "-l", log, "-o", `-p ${port} -c listen_addresses=localhost`)) throw new Error(existsSync(log) ? readFileSync(log, "utf8").slice(-2000) : "");
+    } else { await pg.start(); stopDb = () => pg.stop().catch(() => {}); }
+  } catch (e) { throw new Error(`${said.join("\n")}\n${e ?? ""}\nThe database did not start.${win ? " If nothing above says why, install Microsoft's Visual C++ files from https://aka.ms/vs/17/release/vc_redist.x64.exe and try again." : ""}`); }
+  const c = pg.getPgClient("postgres", "localhost"); await c.connect(); if (!(await c.query("select 1 from pg_database where datname = 'auxzon_legal'")).rowCount) await c.query("create database auxzon_legal"); await c.end();
 
   if (stale(api, join(api, "dist/src/main.js"))) await step("Building the API", api, [tsc, "-p", "tsconfig.json"]);
   await step("Bringing the database up to date", api, ["dist/src/migrate.js"]);
