@@ -8,6 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "local": "node scripts/local.mjs",
     "migrate": "npm run migrate -w apps/api",
     "dev:api": "npm run dev -w apps/api",
     "dev:web": "npm run dev -w apps/web",
@@ -19,5 +20,8 @@
     "backup": "npm run backup -w apps/api",
     "restore": "npm run restore -w apps/api --",
     "check-data": "npm run check-data -w apps/api"
+  },
+  "devDependencies": {
+    "embedded-postgres": "16.16.0-beta.19"
   }
 }

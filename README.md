@@ -59,7 +59,27 @@ Case workspace for Indian advocates and law firms. The aim: upload a case bundle
 
 An earlier clickable prototype, on an invented case, is in [`prototype/`](prototype).
 
-## Run it locally
+## Try it on your computer
+
+You need [Node.js](https://nodejs.org) 22 or later and nothing else.
+
+```bash
+npm install
+```
+
+```bash
+npm run local
+```
+
+The first start takes a few minutes. Then open http://localhost:3000/signup.
+
+- The sign-up link is printed in the same window, because no email is sent.
+- Signing in needs an authenticator app on your phone, such as Google Authenticator.
+- AI is off and payments are pretended. The sample case on the Cases page shows finished AI work.
+- **Use invented papers only.** This is for trying the app, and is not a safe place for client data.
+- Everything stays on your computer, in `.local/` and `.data/`. Delete both to start again from nothing.
+
+## Run it for development
 
 You need Node 22 or later and Docker (or your own PostgreSQL 16).
 
@@ -87,7 +107,7 @@ Open http://localhost:3000. Without a mail server, emails such as the sign-up li
 
 ## Turn on AI
 
-AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY`, `AI_MODEL`, `AI_PRICE_IN` and `AI_PRICE_OUT` in `.env`. The two prices are the model's price in US dollars for a million tokens, in and out. **Use invented papers only for now.** Page pictures, for a chronology or a question the text of the case, and for a draft the accepted entries, the format, your instructions and the paper being answered, then go to Anthropic's API, and some models keep requests for up to 30 days, so check the terms of the model you choose. If a safety filter declines a page, Anthropic retries it on another of its own models.
+AI is off until you set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY`, `AI_MODEL`, `AI_PRICE_IN` and `AI_PRICE_OUT` in `.env`, or in `.local/settings.env` if you use `npm run local`. The two prices are the model's price in US dollars for a million tokens, in and out. **Use invented papers only for now.** Page pictures, for a chronology or a question the text of the case, and for a draft the accepted entries, the format, your instructions and the paper being answered, then go to Anthropic's API, and some models keep requests for up to 30 days, so check the terms of the model you choose. If a safety filter declines a page, Anthropic retries it on another of its own models.
 
 ## Test
 

@@ -30,8 +30,8 @@ function killAll(uid: number) {
  */
 export function readOne(from: Readable, to: Writable, uid?: number): Promise<void> {
   return new Promise((done) => {
-    // No settings: the child never sees passwords or keys. A library asks where the home folder is, and these users have none.
-    const p = spawn(process.execPath, [...FLAGS, CHILD], { env: { HOME: "/nonexistent" }, cwd: "/", stdio: ["pipe", "ignore", "pipe", "pipe"], ...(uid !== undefined && { uid, gid: uid }) });
+    // No settings: the child never sees passwords or keys. Windows cannot start a program without SystemRoot. A library asks where the home folder is, and these users have none.
+    const p = spawn(process.execPath, [...FLAGS, CHILD], { env: { HOME: "/nonexistent", ...(process.platform === "win32" && { SystemRoot: process.env.SystemRoot }) }, cwd: "/", stdio: ["pipe", "ignore", "pipe", "pipe"], ...(uid !== undefined && { uid, gid: uid }) });
     const kill = () => { p.kill("SIGKILL"); }, answer = p.stdio[3] as Readable; let err = "", said = false;
     const timer = setTimeout(kill, LONGEST + 20_000);
     p.on("error", (e) => { err = e.message; });
