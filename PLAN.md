@@ -53,7 +53,7 @@ Auxzon Legal should **know the case**. The advocate uploads the bundle once. Aft
 
 ## Modules: what is built and what is next
 
-Checked against the code on 25 December 2026. The order below comes before hosting and the real AI service, as Auxzon decided. Until then every module is built and tested with a stand-in for the AI.
+Checked against the code on 26 December 2026. The order below comes before hosting and the real AI service, as Auxzon decided. Until then every module is built and tested with a stand-in for the AI.
 
 | Module | Built | Missing |
 | --- | --- | --- |

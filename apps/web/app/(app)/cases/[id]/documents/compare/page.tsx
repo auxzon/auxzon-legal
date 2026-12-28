@@ -6,7 +6,7 @@ import { Suspense, useState } from "react";
 import { plural, useApi } from "@/lib/api";
 import { noCase, useCase } from "@/lib/case";
 import { words } from "@/lib/compare";
-import { Empty, Head, Loading, Panel, Problem, Select } from "@/lib/ui";
+import { Empty, Head, Loading, Missing, Panel, Problem, Select } from "@/lib/ui";
 
 interface Side { id: string; title: string; unread: number; unchecked: number }
 interface Result { a: Side; b: Side; same: number; apart: boolean; changes: { before: string; after: string; from: number; to: number; near: string }[] }
@@ -15,7 +15,7 @@ export default function Page() { return <Suspense><Two /></Suspense>; }
 function Two() {
   const { id } = useParams<{ id: string }>(), get = useSearchParams(), router = useRouter(), { data: m, error } = useCase(id), [[a, b], setTwo] = useState([get.get("a") ?? "", get.get("b") ?? ""] as [string, string]), ready = a && b && a !== b;
   const r = useApi<Result>(ready ? `/matters/${id}/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}` : null), d = r.data && r.data.a.id === a && r.data.b.id === b ? r.data : undefined;
-  if (!m) return error ? <Problem>{noCase(error)}</Problem> : <Loading />;
+  if (!m) return error ? <Missing>{noCase(error)}</Missing> : <Loading />;
   const go = (a: string, b: string) => { setTwo([a, b]); router.replace(`/cases/${id}/documents/compare?a=${a}&b=${b}`, { scroll: false }); }, at = (x: Side, n: number) => <Link href={`/cases/${id}/documents/${x.id}?page=${n}`}>Page {n}</Link>;
   const pick = (label: string, value: string, set: (v: string) => void) => <Select label={label} value={value} onChange={(e) => set(e.target.value)}><option value="">Choose a paper</option>{m.documents.map((x: any) => <option key={x.id} value={x.id} disabled={x.pages === x.unread}>{x.title}{x.pages === x.unread ? " (not read)" : ""}</option>)}</Select>;
   const low = d && [d.a, d.b].filter((x) => x.unread || x.unchecked);

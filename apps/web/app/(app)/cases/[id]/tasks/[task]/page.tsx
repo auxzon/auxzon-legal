@@ -6,12 +6,12 @@ import { useState } from "react";
 import { day, moment, useApi } from "@/lib/api";
 import { long } from "@/lib/hearings";
 import { State, TaskDialog } from "@/lib/tasks";
-import { api, Avatar, Dialog, Form, Head, Loading, Menu, Panel, Problem, useMe, useTools } from "@/lib/ui";
+import { api, Avatar, Dialog, Form, Head, Loading, Menu, Missing, Panel, useMe, useTools } from "@/lib/ui";
 
 const DID: Record<string, string> = { submitted: "handed in the work", returned: "returned it", approved: "approved it", comment: "commented" };
 export default function TaskPage() {
   const { id, task } = useParams<{ id: string; task: string }>(), base = `/matters/${id}/tasks/${task}`, me = useMe(), router = useRouter(), { toast, confirm } = useTools(), { data: t, error, reload } = useApi(base), { data: m } = useApi(`/matters/${id}`), [open, setOpen] = useState<"submitted" | "returned" | "approved" | "edit" | null>(null), [n, setN] = useState(0);
-  if (error && !t) return <Problem>{error === "Not found." ? "This task does not exist, or it is not for you to see." : error}</Problem>;
+  if (error && !t) return <Missing>{error === "Not found." ? "This task does not exist, or it is not for you to see." : error}</Missing>;
   if (!t || !m) return <Loading />;
   const lead = me.role === "partner" || me.role === "senior", owns = lead || (t.given && me.role === "junior"), live = m.status === "open", step = async (step: string, v: object, said: string) => { await api(`${base}/step`, "POST", { step, ...v }); setOpen(null); await reload(); toast(said); };
   const approve = live && t.review && (t.status === "submitted" || (t.mine && t.status !== "approved")), back = live && t.review && !t.mine && (t.status === "submitted" || t.status === "approved"), hand = live && t.mine && !t.given && (t.status === "open" || t.status === "returned");

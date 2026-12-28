@@ -4,6 +4,7 @@ dist/
 .env
 .env.local
 .data/
+.local/
 *.tsbuildinfo
 next-env.d.ts
 

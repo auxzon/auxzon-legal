@@ -52,7 +52,7 @@ export class ClientsController {
   }
   @Get("clients/:id")
   get(@Me() me: Session, @Param("id") c: string) {
-    return this.db.as(me, async (q) => ({ ...(await this.one(q, c)), cases: await q("select m.id, m.title, m.case_number, m.court, m.status from parties p join matters m on m.id = p.matter_id where p.client_id = $1 order by m.status desc, m.updated_at desc", [c]) }));
+    return this.db.as(me, async (q) => ({ ...(await this.one(q, c)), cases: await q("select m.id, m.title, m.case_number, m.court, m.status, case when m.status = 'open' then (select min(h.on_date)::text from hearings h where h.matter_id = m.id and h.on_date >= today_india()) end as next from parties p join matters m on m.id = p.matter_id where p.client_id = $1 order by m.status desc, m.updated_at desc", [c]) }));
   }
   /** With a case, the client is put on it at the same time. */
   @Throttle({ default: { limit: 60, ttl: 60_000 } }) @Roles("partner", "senior", "junior") @Post("clients")

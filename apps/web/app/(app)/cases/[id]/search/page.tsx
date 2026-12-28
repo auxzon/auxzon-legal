@@ -5,12 +5,12 @@ import { useParams } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { plural } from "@/lib/api";
 import { CaseHead, noCase, useCase } from "@/lib/case";
-import { api, Empty, Loading, Panel, Problem, useAction } from "@/lib/ui";
+import { api, Empty, Loading, Missing, Panel, useAction } from "@/lib/ui";
 
 interface Hit { doc: string; title: string; n: number; before: string; hit: string; after: string }
 export default function Find() {
   const { id } = useParams<{ id: string }>(), { data: m, error } = useCase(id), a = useAction(), [r, setR] = useState<{ words: string; total: number; unread: number; hits: Hit[] }>();
-  if (error && !m) return <Problem>{noCase(error)}</Problem>;
+  if (error && !m) return <Missing>{noCase(error)}</Missing>;
   if (!m) return <><CaseHead id={id} tab="Search" /><Loading /></>;
   const go = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const words = String(new FormData(e.currentTarget).get("words")); a.run(async () => { const found = await api<{ total: number; unread: number; hits: Hit[] }>(`/matters/${id}/search`, "POST", { words }); setR({ words, ...found }); }); };
   return <>

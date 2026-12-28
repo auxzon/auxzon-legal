@@ -5,12 +5,12 @@ import { useState } from "react";
 import { useApi } from "@/lib/api";
 import { CaseHead, noCase, useCase } from "@/lib/case";
 import { Task, TaskDialog, TaskTable } from "@/lib/tasks";
-import { Empty, Loading, Problem, useMe, useTools } from "@/lib/ui";
+import { Empty, Loading, Missing, useMe, useTools } from "@/lib/ui";
 
 export default function CaseTasks() {
   const { id } = useParams<{ id: string }>(), me = useMe(), { toast } = useTools(), { data: m, reload: header } = useCase(id), { data, error, reload: again } = useApi<Task[]>(`/matters/${id}/tasks`), [add, setAdd] = useState(false);
   const reload = () => Promise.all([again(), header()]); // the heading of the case shows the next date and counts the tasks
-  if (error) return <Problem>{noCase(error)}</Problem>;
+  if (error) return <Missing>{noCase(error)}</Missing>;
   if (!m || !data) return <><CaseHead id={id} tab="Tasks" /><Loading /></>;
   const may = !me.supportUntil && m.status === "open" && ["partner", "senior", "junior"].includes(me.role);
   return <>

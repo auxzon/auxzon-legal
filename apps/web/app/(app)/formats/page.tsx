@@ -3,7 +3,7 @@ import { BadgeCheck, FileUp, Pencil, ScrollText, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { day, useApi } from "@/lib/api";
 import { DraftKind, Kinds } from "@/lib/check";
-import { api, Badge, Dialog, Empty, Field, Form, Head, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Dialog, Empty, Field, Form, Head, Loading, Menu, Missing, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
 
 interface Format { id: string; kind: string; name: string; text: string; rev: number; mine: boolean; own: boolean; by: string; approved_by: string | null; approved_at: string | null }
 export default function Formats() {
@@ -36,7 +36,7 @@ interface Part { lines: { text: string; align: "left" | "center" | "right"; bold
 /** What was read from the Word file, so a partner sees it before approving. */
 function Paper({ id }: { id: string }) {
   const { data, error } = useApi<{ look: { font: string | null; size: number | null; first: Part | null; header: Part | null; footer: Part | null } | null }>(`/formats/${id}/look`), k = data?.look;
-  if (error) return <Problem>{error}</Problem>;
+  if (error) return <Missing>{error}</Missing>;
   if (!k) return null;
   const parts = ([["First page", k.first], [k.first ? "Later pages" : "Top of each page", k.header], ["Bottom of each page", k.footer]] as const).filter((x) => x[1]);
   return <div className="paper"><p className="soft">{k.font ?? "Times New Roman"}{k.size && `, ${k.size} point`}{!parts.length && ". This file has no letterhead or footer."}</p>

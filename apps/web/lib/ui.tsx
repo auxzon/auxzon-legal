@@ -1,5 +1,5 @@
 "use client";
-import { Check, ChevronDown, Ellipsis, Eye, EyeOff, FileText, LoaderCircle, X } from "lucide-react";
+import { Check, ChevronDown, Ellipsis, Eye, EyeOff, FileQuestion, FileText, LoaderCircle, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ComponentType, createContext, FormEvent, Fragment, ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -34,6 +34,8 @@ export const Panel = ({ title, note, action, children, flush }: { title?: ReactN
 export const Empty = ({ icon: Icon, title, children }: { icon: ComponentType<{ size?: number; strokeWidth?: number }>; title: string; children?: ReactNode }) =>
   <div className="empty"><Icon size={28} strokeWidth={1.5} /><h2>{title}</h2>{children && <div className="soft">{children}</div>}</div>;
 export const Loading = ({ rows = 5 }: { rows?: number }) => <div className="loading" role="status" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <i key={i} />)}</div>;
+/** In place of a whole page that cannot be shown: what is wrong, and a way on. */
+export const Missing = ({ children }: { children: ReactNode }) => <section className="panel"><div className="empty" role="alert"><FileQuestion size={28} strokeWidth={1.5} /><h1>This page cannot be opened</h1><div className="soft">{children}</div><Link className="button" href="/">Go to the dashboard</Link></div></section>;
 export const Problem = ({ children }: { children: ReactNode }) => <p className="error" role="alert">{children}</p>;
 
 /** Runs one action at a time and shows its error beside the control that caused it. */

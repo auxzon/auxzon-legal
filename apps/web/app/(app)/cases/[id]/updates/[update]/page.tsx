@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { moment, useApi, working } from "@/lib/api";
 import { long } from "@/lib/hearings";
-import { api, Head, Loading, Menu, Panel, Problem, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
+import { api, Head, Loading, Menu, Missing, Panel, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 import { LANG, State } from "@/lib/updates";
 
 export default function Update() {
@@ -13,7 +13,7 @@ export default function Update() {
   const busy = working({ status: d?.job } as any) || (d?.status === "sending" && !d.stuck);
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
   useUnsaved(!!edit && (edit.subject !== d?.subject || edit.text !== d?.text));
-  if (error && !d) return <Problem>{error === "Not found." ? "This update does not exist, or you are not assigned to its case." : error}</Problem>;
+  if (error && !d) return <Missing>{error === "Not found." ? "This update does not exist, or you are not assigned to its case." : error}</Missing>;
   if (!d) return <Loading />;
   const lawyer = !me.supportUntil && ["partner", "senior", "junior"].includes(me.role), lead = me.role === "partner" || me.role === "senior", open = d.status === "draft" || d.status === "failed", written = d.text !== undefined, ready = written && !edit && (open || d.stuck) && !d.todo && d.client;
   const send = (how: "email" | "other") => confirm({ title: how === "email" ? `Send this to ${d.client}?` : "Record that the client was told?", safe: true, action: how === "email" ? "Approve and send" : "Approve and record", body: <>

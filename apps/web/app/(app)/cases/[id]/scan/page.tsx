@@ -4,7 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { day, plural, size, useApi } from "@/lib/api";
 import { FULL, Shot, shot, toPdf } from "@/lib/scan";
-import { hold, api, Empty, Field, Head, Loading, Panel, Problem, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Empty, Field, Head, hold, Loading, Missing, Panel, useAction, useMe, useTools } from "@/lib/ui";
 
 export default function Scan() {
   const { id } = useParams<{ id: string }>(), me = useMe(), router = useRouter(), { toast, confirm } = useTools(), { data: m, error } = useApi(`/matters/${id}`), [shots, setShots] = useState<Shot[]>([]), [name, setName] = useState(() => `Scan ${day(new Date().toISOString())}`), [now, setNow] = useState(""), a = useAction();
@@ -28,7 +28,7 @@ export default function Scan() {
   }, [any]);
   const drop = (to: string) => (any ? confirm({ title: "Leave without adding these pages?", body: `${plural(shots.length, "page")} will be lost. They are only on this screen.`, action: "Leave", run: async () => { done.current = true; router.push(to); } }) : router.push(to));
   ask.current = () => { if (!document.querySelector("dialog[open]")) drop(back); };
-  if (error && !m) return <Problem>{error === "Not found." ? "This case does not exist, or you are not assigned to it." : error}</Problem>;
+  if (error && !m) return <Missing>{error === "Not found." ? "This case does not exist, or you are not assigned to it." : error}</Missing>;
   if (!m) return <Loading />;
   const take = (files: File[]) => a.run(async () => {
     const at = again.current, got: Shot[] = [], bad: string[] = []; let sum = total - (at === null ? 0 : shots.find((s) => s.id === at)?.jpeg.size ?? 0), full = false; again.current = null;

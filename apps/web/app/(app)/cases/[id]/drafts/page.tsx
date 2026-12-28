@@ -7,14 +7,14 @@ import { Suspense, useEffect, useState } from "react";
 import { day, plural, useApi, working } from "@/lib/api";
 import { CaseHead, noCase } from "@/lib/case";
 import { DraftKind, Kinds, StartCheck } from "@/lib/check";
-import { api, Badge, Dialog, Empty, Form, Loading, Panel, Problem, Select, useMe } from "@/lib/ui";
+import { api, Badge, Dialog, Empty, Form, Loading, Missing, Panel, Select, useMe } from "@/lib/ui";
 
 export default function Page() { return <Suspense><Drafts /></Suspense>; }
 function Drafts() {
   const router = useRouter(), asked = useSearchParams().get("check") === "1", [check, setCheck] = useState(asked), { id } = useParams<{ id: string }>(), me = useMe(), { data: c, error, reload } = useApi(`/matters/${id}/drafts`), { data: f } = useApi("/formats"), [open, setOpen] = useState(false);
   const lawyer = ["partner", "senior", "junior"].includes(me.role), busy = c?.drafts.some((d: any) => working(d));
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  if (error && !c) return <Problem>{noCase(error)}</Problem>;
+  if (error && !c) return <Missing>{noCase(error)}</Missing>;
   if (!c || !f) return <><CaseHead id={id} tab="Drafts" /><Loading /></>;
   const label = (k: string) => f.kinds.find((x: any) => x.kind === k)?.label, can = lawyer && c.ai && c.ai_allowed;
   return <>

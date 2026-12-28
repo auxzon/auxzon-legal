@@ -7,7 +7,7 @@ import { day, plural, reading, Tone, useApi, working } from "@/lib/api";
 import { Kind, Review, TYPES } from "@/lib/papers";
 import { Translation } from "@/lib/translation";
 import { blank, marked, Pager, Picture } from "@/lib/viewer";
-import { api, Badge, Dialog, Form, Head, Loading, Problem, Select, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
+import { api, Badge, Dialog, Form, Head, Loading, Missing, Select, useAction, useMe, useTools, useUnsaved } from "@/lib/ui";
 
 const HOW: Record<string, [Tone, string, string]> = {
   file: ["good", "From the file", "This text was stored in the file itself."], ai: ["info", "Read by AI", "Compare it with the page before relying on it."],
@@ -21,7 +21,7 @@ function Paper() {
   const { data: d, error, reload } = useApi(base), a = useAction(), [editing, setEditing] = useState(false), [typing, setTyping] = useState(false), { toast } = useTools(), lawyer = ["partner", "senior", "junior"].includes(me.role), busy = working(d?.job);
   const n = Math.min(Math.max(1, Math.trunc(Number(useSearchParams().get("page"))) || 1), d?.pages.length || 1), here = d?.pages[n - 1], source = useSearchParams().get("source"), asked = useSearchParams().get("view"), view = asked === "summary" || asked === "clauses" || asked === "check" || asked === "translation" ? asked : "pages";
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  if (error && !d) return <Problem>{error === "Not found." ? "This document does not exist, or you are not assigned to its case." : error}</Problem>;
+  if (error && !d) return <Missing>{error === "Not found." ? "This document does not exist, or you are not assigned to its case." : error}</Missing>;
   if (!d) return <Loading />;
   const go = (p: number) => router.replace(`/cases/${id}/documents/${doc}?page=${p}`, { scroll: false }), picture = d.mime === "application/pdf" || d.mime.startsWith("image/");
   const read = (pages?: number[]) => api(base + "/read", "POST", pages ? { pages } : {}).then(reload);
@@ -54,7 +54,7 @@ function Text({ base, n, source, edit, again, done, onEdit }: { onEdit: (on: boo
   const { data: p, error, reload } = useApi(`${base}/pages/${n}${source ? `?source=${encodeURIComponent(source)}` : ""}`), { toast, confirm } = useTools(), [draft, setDraft] = useState<string | null>(null), [old, setOld] = useState(false), a = useAction(), spot = useRef<HTMLElement>(null), changed = draft !== null && draft !== p?.text, at: [number, number] | null | undefined = p?.mark;
   useUnsaved(changed); useEffect(() => { onEdit(draft !== null); return () => onEdit(false); }, [draft !== null]);
   useEffect(() => { spot.current?.scrollIntoView({ block: "center" }); }, [at?.[0]]);
-  if (error && !p) return <Problem>{error}</Problem>;
+  if (error && !p) return <Missing>{error}</Missing>;
   if (!p) return <section className="words"><Loading rows={4} /></section>;
   const unread = blank(p.how), [tone, label, say] = p.how === "person" ? ["good", "Checked", `Checked by ${p.by} on ${day(p.at)}.`] as [Tone, string, string] : HOW[p.how]!;
   const save = () => a.run(async () => { await api(`${base}/pages/${n}`, "PATCH", { text: draft }); setDraft(null); toast(`Page ${n} saved as checked`); await reload(); await done(); });

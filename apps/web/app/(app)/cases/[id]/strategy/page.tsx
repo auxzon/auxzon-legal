@@ -7,7 +7,7 @@ import { day, plural, useApi, working } from "@/lib/api";
 import { CaseHead, noCase } from "@/lib/case";
 import { Area, Entry, HeldBack, State, useCite } from "@/lib/entries";
 import { Judgments, Sources } from "@/lib/sources";
-import { api, Badge, Dialog, Empty, Field, Form, Loading, Menu, Panel, Problem, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
+import { api, Badge, Dialog, Empty, Field, Form, Loading, Menu, Missing, Panel, Select, Switch, useAction, useMe, useTools } from "@/lib/ui";
 
 type Type = "Strength" | "Weakness" | "Argument" | "Gap" | "Question" | "Law";
 /** For each kind: its button, the labels of its form, and what the reply is called on the screen. */
@@ -24,7 +24,7 @@ export default function Strategy() {
   const { id } = useParams<{ id: string }>(), me = useMe(), { toast, confirm } = useTools(), { data: c, error, reload } = useApi(`/matters/${id}/strategy`), a = useAction(), lawyer = ["partner", "senior", "junior"].includes(me.role);
   const [tab, setTab] = useState(0), [only, setOnly] = useState("all"), [open, setOpen] = useState<{ type: Type; entry?: Entry } | "word" | null>(null), busy = working(c?.job);
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  if (error && !c) return <Problem>{noCase(error)}</Problem>;
+  if (error && !c) return <Missing>{noCase(error)}</Missing>;
   if (!c) return <><CaseHead id={id} tab="Strategy" /><Loading /></>;
   const base = `/matters/${id}/strategy`, items: Entry[] = c.items, count = (k: Type[]) => items.filter((i) => k.includes(i.body.type as Type) && i.state !== "rejected").length, fresh = items.filter((i) => i.state === "new").length;
   const list = (k: Type) => items.filter((i) => i.body.type === k && (only === "all" ? i.state !== "rejected" : i.state === only)), [, types, Icon] = TABS[tab]!;

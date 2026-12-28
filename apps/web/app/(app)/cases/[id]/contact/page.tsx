@@ -7,12 +7,12 @@ import { plural, useApi, working } from "@/lib/api";
 import { CaseHead, noCase, useCase } from "@/lib/case";
 import { ClientParts, Contact, ContactDialog, Summed, TALK } from "@/lib/desk";
 import { short } from "@/lib/hearings";
-import { Badge, Empty, Loading, Problem, useMe } from "@/lib/ui";
+import { Badge, Empty, Loading, Missing, useMe } from "@/lib/ui";
 
 export default function Contacts() {
   const { id } = useParams<{ id: string }>(), me = useMe(), router = useRouter(), { data: m } = useCase(id), { data, error, reload } = useApi<{ contacts: Contact[]; clients: any[] }>(`/matters/${id}/contacts`), [add, setAdd] = useState(false), busy = data?.contacts.some((c) => working({ status: c.job } as any));
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [busy, reload]);
-  if (error) return <Problem>{noCase(error)}</Problem>;
+  if (error) return <Missing>{noCase(error)}</Missing>;
   if (!m || !data) return <><CaseHead id={id} tab="Client" /><Loading /></>;
   return <>
     <CaseHead id={id} tab="Client">{!me.supportUntil && <button className="primary" onClick={() => setAdd(true)}><Plus size={17} />Record a call or meeting</button>}</CaseHead>
